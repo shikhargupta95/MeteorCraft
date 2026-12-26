@@ -141,6 +141,28 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
         np.testing.assert_allclose(chart_pixels(world, chart), pixels, atol=1e-6)
         self.assertIsNone(panorama.photo_chart({**model, "kind": "equidistant"}))
 
+    def test_a_model_fitting_only_part_of_the_image_is_not_a_photo_chart(self):
+        rng = np.random.default_rng(5)
+        size = [3000, 1000]  # a wide panorama; the bottom band is ground with no stars
+        stars = rng.uniform([0, 0], [3000, 700], (400, 2))
+        everywhere = np.arange(len(stars))
+        left_only = np.flatnonzero(stars[:, 0] < 1500)
+        self.assertTrue(panorama._covers(stars, everywhere, size))
+        self.assertFalse(panorama._covers(stars, left_only, size))
+
+    def test_lens_terms_never_fold_outside_rays_back_onto_the_photo(self):
+        # external-pano.tif's solve: the lens curve turns at 51.5 degrees undistorted, a ray ~43 degrees off
+        # axis; the photo's corners are at ~42 degrees. Rays beyond the turn must not map onto the photo.
+        chart = dict(kind=0, size=[6048, 4024], center=[3023.5, 2011.5], scale=3358., pose=np.eye(3).tolist(),
+                     distortion=[.1068, -.3862])
+        off_axis = np.deg2rad([10., 30., 42., 45., 60.])
+        rays = np.column_stack([np.sin(off_axis), np.zeros(5), np.cos(off_axis)])
+        pixels = chart_pixels(rays, chart)
+        self.assertTrue(np.isfinite(pixels[:3]).all())
+        self.assertTrue(np.isnan(pixels[3:]).all())
+        from meteor_align.stitch_meteor import chart_rays
+        np.testing.assert_allclose(chart_rays(pixels[:3], chart), rays[:3], atol=1e-9)
+
     def test_single_photo_base_is_charted_from_its_own_solve(self):
         with TemporaryDirectory() as folder:
             record, model, pixels, seen = self.photo_base(folder)

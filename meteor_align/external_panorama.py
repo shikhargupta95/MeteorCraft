@@ -70,6 +70,15 @@ def photo_chart(model):
                 distortion=params[6:8].tolist())
 
 
+def _covers(points, matched, size, cells=4):
+    """Every grid cell with 5+ detected stars has a catalog match: a model fitting only part of a
+    wider image (a panorama) leaves its outer sky cells unmatched, while chance matches are rare."""
+    index = np.clip((np.asarray(points) / size * cells).astype(int), 0, cells - 1) @ [1, cells]
+    detected = np.bincount(index, minlength=cells * cells)
+    hit = np.bincount(index[matched], minlength=cells * cells)
+    return bool((hit[detected >= 5] > 0).all())
+
+
 def _photo_base(record, catalog, hip, cancelled):
     """A single-photo base's chart from its own plate solve, checked on catalog stars that solve reserved.
 
@@ -86,11 +95,13 @@ def _photo_base(record, catalog, hip, cancelled):
     unit = _unit(record["size"])
     reserved = hip % 4 == 0
     i, used, _ = _pairs(chart, catalog[~reserved], points, cKDTree(points), 2.1 * unit)
-    world, stars = catalog[reserved], points[np.setdiff1d(np.arange(len(points)), used)]
+    rest = np.setdiff1d(np.arange(len(points)), used)
+    world, stars = catalog[reserved], points[rest]
     tree = cKDTree(stars)
-    h, _, d = _pairs(chart, world, stars, tree, 2.6 * unit)
+    h, j, d = _pairs(chart, world, stars, tree, 2.6 * unit)
     if (len(i) < 12 or len(h) < 5 or np.median(d) > 1.55 * unit or np.percentile(d, 95) > 3 * unit
-            or _excess(chart, world, stars, tree, 2.6 * unit, d) < 3.3):
+            or _excess(chart, world, stars, tree, 2.6 * unit, d) < 3.3
+            or not _covers(points, np.r_[used, rest[j]], record["size"])):
         return None
     chart.update(verification=_quality(len(i), d), stars=np.round(points, 2).tolist())
     return chart
@@ -106,35 +117,40 @@ def verify_photo_frame(photo, points, chart):
     targets = np.asarray(chart["stars"], dtype=float)  # the base's own detected stars, not canvas peaks
     rays = camera_rays(points, np.asarray(photo["size"]), photo["kind"], photo["focal"],
                        np.asarray(photo["params"])) @ np.asarray(photo["orientation"])
-    source, target, _ = _pairs(chart, rays, targets, cKDTree(targets), 3 * unit)
-    order = np.argsort(source)
-    source, target = source[order], target[order]
-    hold = np.arange(len(source)) % 4 == 0
-    train = np.flatnonzero(~hold)
-    if len(train) < 10 or hold.sum() < 5:
-        raise ValueError(tr("外部全景重叠星场的共同星点不足（拟合星 {v0} 颗，独立核对星 {v1} 颗）。",
-                            v0=len(train), v1=int(hold.sum())))
-    base = chart_rays(targets[target], chart)
-    for _ in range(3):  # Drop training outliers (wrong pairs), then refit.
-        turn = rotation(rays[source[train]], base[train])
-        error = np.linalg.norm(chart_pixels(rays[source[train]] @ turn, chart) - targets[target[train]], axis=1)
-        middle = np.median(error)
-        keep = error <= max(middle + 3 * 1.4826 * np.median(np.abs(error - middle)), 1.5 * unit)
-        if keep.all() or keep.sum() < 10:
+    # Every 4th frame star is held out before any pairing, so it never influences the fit.
+    held = np.arange(len(points)) % 4 == 0
+    train_ids, held_ids = np.flatnonzero(~held), np.flatnonzero(held)
+    tree = cKDTree(targets)
+    turn = np.eye(3)
+    for radius in (3, 2.3, 2.3):  # coarse pairs from the frame's own solve, then re-pair with the fitted pose
+        i, target, _ = _pairs(chart, rays[train_ids] @ turn, targets, tree, radius * unit)
+        source = train_ids[i]
+        if len(source) < 10:
             break
-        train = train[keep]
+        turn = turn @ rotation(rays[source] @ turn, chart_rays(targets[target], chart))
+    available = np.setdiff1d(np.arange(len(targets)), target)
+    test_stars = targets[available]
+    test_tree = cKDTree(test_stars)
+    world = rays[held_ids] @ turn
+    h, j, d = _pairs(chart, world, test_stars, test_tree, 2.6 * unit)
+    if len(source) < 10 or len(h) < 5:
+        raise ValueError(tr("外部全景重叠星场的共同星点不足（拟合星 {v0} 颗，独立核对星 {v1} 颗）。",
+                            v0=len(source), v1=len(h)))
     model = dict(camera={**photo, "orientation": (np.asarray(photo["orientation"]) @ turn).tolist()}, chart=chart)
-    measured = targets[target[hold]]
-    predicted = forward(points[source[hold]], model)
+    measured = test_stars[j]
+    predicted = forward(points[held_ids[h]], model)
     errors = np.linalg.norm(measured - predicted, axis=1)
-    if (not np.isfinite(errors).all() or np.median(errors) > 1.6 * unit
+    excess = _excess(chart, world, test_stars, test_tree, 2.6 * unit, d)
+    if (excess < 3.1 or not np.isfinite(errors).all() or np.median(errors) > 1.6 * unit
             or np.percentile(errors, 95) > 3 * unit):
         raise ValueError(tr("外部全景的 {v0} 颗独立星核对未通过，无法可靠对齐。", v0=len(errors)))
     model["original_pairs"] = [dict(source=points[s].tolist(), canvas=targets[t].tolist())
-                               for s, t in zip(source[train], target[train])]
+                               for s, t in zip(source, target)]
     model["holdout"] = [dict(source=points[s].tolist(), target=m.tolist(), predicted=p.tolist())
-                        for s, m, p in zip(source[hold], measured, predicted)]
-    return model, _quality(len(train), errors)
+                        for s, m, p in zip(held_ids[h], measured, predicted)]
+    metrics = _quality(len(source), errors)
+    metrics["excess_sigma"] = float(excess)
+    return model, metrics
 
 
 def _triangles(points, neighbors=9):
