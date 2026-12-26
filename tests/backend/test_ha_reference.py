@@ -94,10 +94,12 @@ class NativeHaCanvasTests(unittest.TestCase):
 
 class NativeHaGuardTests(unittest.TestCase):
     def test_native_size_comes_from_the_record_or_the_adopted_composition(self):
-        self.assertEqual(ha_reference._native_size(dict(native_size=(61, 41)), b"", None, {}, None), (61, 41))
-        self.assertEqual(ha_reference._native_size(dict(canvas_policy="x", size=[2400, 100]), b"", None,
-                                                   dict(size=[24, 16]), None), (24, 16))
-        with patch.object(ha_reference.desktop_stitch, "_export_layout", return_value="layout") as layout, \
+        with patch.object(ha_reference.desktop_framing, "unpack", return_value=(b"", None)):
+            self.assertEqual(ha_reference._native_size(dict(native_size=(61, 41)), b"", None, {}, None), (61, 41))
+        with patch.object(ha_reference.desktop_framing, "unpack", return_value=(b"", dict(native=[24, 16]))):
+            self.assertEqual(ha_reference._native_size({}, b"", None, {}, None), (24, 16))
+        with patch.object(ha_reference.desktop_framing, "unpack", return_value=(b"pto", None)), \
+             patch.object(ha_reference.desktop_stitch, "_export_layout", return_value="layout") as layout, \
              patch.object(ha_reference.desktop_stitch, "_Native"), \
              patch.object(ha_reference.desktop_stitch, "_native_size", return_value=(80, 48)):
             self.assertEqual(ha_reference._native_size(dict(size=[10, 10]), b"pto", None, dict(size=[20, 12]), None),
