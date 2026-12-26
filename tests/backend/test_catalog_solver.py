@@ -139,6 +139,39 @@ class HintedSolveTest(SyntheticSkyCase):
         pairs = json.loads((self.root / 'masked_validation.json').read_text('utf-8'))['pairs']
         self.assertLess(max(p['pixel'][1] for p in pairs), 601)
 
+    def test_shared_lens_profile_is_kept_while_the_pointing_is_refitted(self):
+        path, pixels, visible = self.frame('shared.tif')
+        with patch.object(self.solver, 'fixed_profile_record', (self.record, self.path), create=True):
+            record, _ = self.solver.solve(path, self.root / 'shared', initial_state=self.state)
+        self.assert_maps_the_sky(dict(record, _path=path), pixels, visible)
+        profiles = [cs.bound_model(r, p).camera_calibration_profile.scale_x_px
+                    for r, p in ((self.record, self.path), (record, path))]
+        self.assertAlmostEqual(*profiles)
+        small, _, _ = self.frame('other-size.tif', size=(1200, 800))
+        center, matrix = self.state
+        scaled = (center, np.diag([.8, .8, 1.]) @ matrix)
+        with patch.object(self.solver, 'fixed_profile_record', (self.record, self.path), create=True):
+            with self.assertRaisesRegex(ValueError, '尺寸不一致'):
+                self.solver.solve(small, self.root / 'mismatch', initial_state=scaled)
+        self.assertFalse((self.root / 'mismatch.json').exists())
+
+    def test_seed_from_a_model_uses_only_stars_inside_the_sky_mask(self):
+        mask = np.zeros((100, 150), bool)
+        mask[:, :75] = True
+        center, matrix = self.solver.state_from_model(self.record, self.path, sky_mask=mask)
+        projected = cs.transform_points(matrix, cs.plane(self.catalog[:, 1:3], center))
+        left = self.visible & (self.pixels[:, 0] < 750)
+        self.assertLess(np.median(np.linalg.norm(projected[left] - self.pixels[left], axis=1)), 2)
+
+    def test_gaussian_core_centroids_solve_the_same_frame(self):
+        with patch.dict(self.solver.settings, centroid_method='gaussian_core'):
+            record, _ = self.solver.solve(self.path, self.root / 'gaussian', initial_state=self.state)
+        self.assert_maps_the_sky(dict(record, _path=self.path), self.pixels, self.visible)
+
+    def test_observation_date_outside_the_supported_years_is_refused(self):
+        with self.assertRaisesRegex(ValueError, '1900'):
+            cs.validate_settings(dict(SETTINGS, date='1850-01-01'))
+
     def test_wrong_seed_publishes_nothing(self):
         center, matrix = self.state
         wrong = np.array([[1, 0, 400.], [0, 1, 300.], [0, 0, 1.]]) @ matrix @ np.diag([-1., 1, 1])

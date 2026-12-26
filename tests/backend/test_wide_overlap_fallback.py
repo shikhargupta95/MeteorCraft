@@ -130,3 +130,67 @@ class WideOverlapFallbackTest(unittest.TestCase):
 if __name__ == '__main__':
     unittest.main()
 
+
+
+class BatchRouteTest(unittest.TestCase):
+    """Sequence and terrain candidates are offered to the solver; a crash is reported, not raised."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        rows = []
+        for name, role in (('anchor', 'mixed'), ('target', 'sky')):
+            path = self.root / (name + '.tif')
+            tifffile.imwrite(path, np.zeros((40, 40, 3), np.uint16), photometric='rgb', description='[1]')
+            rows.append(dict(id=name, path=str(path), content_role=role))
+        rows[0]['astrometry'] = dict(image_signature=signature(rows[0]['path']), sky_region=dict(method='manual'),
+                                     origin='anchor-model.json')
+        self.project = dict(sources=rows)
+        self.states = []
+
+    def run_batch(self, solves=True, sequence=(), terrain=None, on_result=lambda *_: None):
+        suite = self
+
+        class Solver:
+            def __init__(self, settings, *_):
+                self.settings = settings
+
+            def solve(self, path, _output, **kwargs):
+                suite.states.append(kwargs.get('initial_state'))
+                if not solves or kwargs.get('initial_state') is None:
+                    raise ValueError('synthetic refusal')
+                return dict(image_signature=signature(path), origin='model.json'), None
+
+        with patch('meteor_align.batch_solver.model_current', side_effect=lambda record, _path: bool(record)), \
+             patch('meteor_align.batch_solver.make_sky_region', return_value=(np.ones((4, 4), bool), dict(method='manual'))), \
+             patch('meteor_align.seed_match.match_seed', side_effect=ValueError('no overlap')), \
+             patch('meteor_align.sequence_seed.hypotheses', return_value=list(sequence)), \
+             patch('meteor_align.sequence_seed.refine', return_value='refined'), \
+             patch('meteor_align.terrain_seed.terrain_states', side_effect=terrain or (lambda *_: {})):
+            return run_batch_job(self.project, dict(reuse_existing=True), self.root / 'out', on_result,
+                                 lambda _: None, lambda: False, Solver)
+
+    def test_measured_sequence_candidate_is_solved_and_labelled(self):
+        report = self.run_batch(sequence=[(0, [0], np.eye(3), 0)])
+        self.assertEqual(report['status'], 'completed')
+        self.assertEqual(self.states, ['refined'])
+        self.assertEqual(self.project['sources'][1]['astrometry']['seed_provenance']['anchors'], ['anchor'])
+
+    def test_terrain_states_are_verified_by_the_catalogue_and_cached(self):
+        report = self.run_batch(terrain=lambda *_: {'target': ([1., 2.], np.eye(3))})
+        self.assertEqual(report['status'], 'completed')
+        self.assertIn('地景辅助星表验证', [a['method'] for a in report['attempts']])
+        self.assertEqual(list(self.project['terrain_seed_cache']['states']), ['target'])
+
+    def test_terrain_failure_is_reported_and_the_batch_continues(self):
+        def fail(*_):
+            raise ValueError('terrain broke')
+        report = self.run_batch(terrain=fail)
+        self.assertEqual((report['status'], report['terrain_error']), ('completed_with_failures', 'terrain broke'))
+
+    def test_unexpected_error_ends_as_a_failed_report(self):
+        def crash(*_):
+            raise RuntimeError('disk full')
+        report = self.run_batch(on_result=crash)
+        self.assertEqual((report['status'], report['reason']), ('failed', 'disk full'))
