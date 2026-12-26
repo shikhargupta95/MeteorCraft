@@ -19,6 +19,8 @@ from meteor_align.stitch_meteor import base_identity, chart_rays, forward, is_ba
 from meteor_align.stitch_meteor_layer import (
     _render, display_meteor_pixels, preview_composite, projected_regions,
 )
+from meteorcraft_ui.application.export import DEFAULT_SETTINGS, input_snapshot
+from meteorcraft_ui.backend.project import ProjectBackend
 
 W, H = 240, 160
 LENS = [-.08, .012]
@@ -172,6 +174,21 @@ class SinglePhotoCompositeTests(unittest.TestCase):
         for call in (lambda: formal.reviewed_plan(alone), lambda: _render(alone, running)):
             with self.assertRaisesRegex(ValueError, "底图"):
                 call()
+
+    def test_export_check_of_the_app_says_why_the_base_frame_is_left_out(self):
+        backend = ProjectBackend(Path(__file__).resolve().parents[2])
+        out = self.root / "out"
+        out.mkdir()
+        settings = dict(DEFAULT_SETTINGS, output_directory=str(out))
+        own = self.row(self.target, "own", [dict(self.candidates[0])])
+        reports = []
+        for rows in ((own,), (own, self.row(self.source))):
+            snapshot = input_snapshot(self.scene(*rows), self.root / "project.json", backend, "B", settings)
+            request = dict(snapshot, kind="export_inspect", export_settings=settings, files_dir=self.root / "files")
+            reports.append(backend.export.run(request, lambda *_: None, running)["inspection"])
+        self.assertEqual([r["can_export"] for r in reports], [False, True])
+        self.assertIn("没有可合成的流星", reports[0]["message"])
+        self.assertIn("1 条流星已在底图中", reports[1]["message"])
 
     def test_base_frame_is_recognised_by_path_or_identical_content(self):
         copy, edited = self.root / "copy.tif", self.root / "edited.tif"

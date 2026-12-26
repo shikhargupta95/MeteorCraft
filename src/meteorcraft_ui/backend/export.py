@@ -173,7 +173,8 @@ class ExportBackend:
             parent = _delivery_parent(request, self.storage.persistent_path)
             report.update(can_export=True, message=tr("已就绪。"))
             if plan.in_base:
-                report["message"] += tr("底图本身原片上的 {v0} 条流星已在底图中，不重复合成。", v0=plan.in_base)
+                report["message"] = " ".join((report["message"],
+                                              tr("底图本身原片上的 {v0} 条流星已在底图中，不重复合成。", v0=plan.in_base)))
         except (OSError, ValueError) as error:
             report["message"] = str(error)
         values = dict(inspection=report, _verified_dependencies=deps)
