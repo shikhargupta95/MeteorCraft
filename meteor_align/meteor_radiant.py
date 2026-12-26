@@ -18,7 +18,7 @@ from .stitch_meteor_layer import projected_regions
 from .stitch_stars import camera_rays, engine, monotone, rotation
 
 _SOURCE_PIXELS = 2  # detection's own endpoint error, a floor under a very good alignment
-_SAME = 5.  # deg: a stored tick belongs to the radiant this close to it
+_SAME = 2.  # deg: a stored tick belongs to the radiant this close to it; narrower than a radiant's own width
 
 
 def endpoints(polygon):

@@ -271,6 +271,13 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(record["ticks"], ticks)
         self.assertEqual(module.set_tick(ticks, second, None), [t for t in ticks if not t[2]])
 
+    def test_a_tick_leaves_a_neighbouring_radiant_alone(self):
+        record = dict(radiants=[dict(ra_deg=100., dec_deg=0.), dict(ra_deg=104., dec_deg=0.)],
+                      ticks=module.set_tick(None, (104, 0), True))
+        record["ticks"] = module.set_tick(record["ticks"], (100, 0), False)
+        module.apply_ticks(record)
+        self.assertEqual([row["ticked"] for row in record["radiants"]], [False, True])
+
     def test_a_radiant_is_named_from_the_capture_date(self):
         with patch.object(module, "_night", lambda found: date(2026, 11, 17)):  # the synthetic radiant: Leonids
             self.assertEqual(select(sources())["radiants"][0]["shower"], "LEO")

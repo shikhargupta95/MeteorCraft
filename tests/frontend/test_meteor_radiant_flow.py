@@ -172,6 +172,11 @@ class SelectionFlowTests(Flow):
                            (dict(radiant_distance_deg=20.), "偶现"), (dict(), "人工")):
             self.assertIn(word, meteor_lists._reason(dict(item, target=[1]), True))
         self.assertIn("之外", meteor_lists._reason(dict(radiant_id=1, radiant_distance_deg=.4, auto=True, decision="rejected"), True))
+        old = dict(found=True)  # saved before radiants were listed
+        outside = dict(radiant_id=1, radiant_distance_deg=.4, auto=True, decision="rejected")
+        frames = {"a": dict(path="a.tif", stitch_alignment=dict(candidates=[dict(outside, id="c", target=[1])]))}
+        row = meteor_lists.candidate_rows(frames, old)[0]
+        self.assertEqual((row[3], "之外" in row[4]), ("ok", True))
         rows = meteor_lists.frame_rows({"a": dict(path="a.tif", meteor_enabled=False),
                                         "b": dict(path="b.tif", status="待处理", error="没有共同星点"),
                                         "c": dict(path="c.tif")})

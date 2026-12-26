@@ -47,7 +47,10 @@ def radiant_summary(radiant):
 
 def _ticked(radiant):
     """The radiant_id numbers whose members are selected."""
-    return {number for number, row in enumerate((radiant or {}).get("radiants") or (), 1) if row["ticked"]}
+    rows = (radiant or {}).get("radiants")
+    if rows is None:  # saved before radiants were listed: only the main one was selected
+        return {1}
+    return {number for number, row in enumerate(rows, 1) if row["ticked"]}
 
 
 def _reason(candidate, found, ticked=frozenset((1,))):
