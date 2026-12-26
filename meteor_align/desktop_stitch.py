@@ -1101,11 +1101,21 @@ def _blend(native, layout, count, profile, progress, *, compression='LZW', previ
                    f'--compression={compression.lower()}', '-d', '16', '-f', f'{width}x{height}+{x0}+{y0}',
                    *(['--wrap=horizontal'] if layout.wrap else ()), '-o', output,
                    '--', *(layer.name for layer in layers))
-        if preview_seams is None:
-            native.run('blend', 'enblend', *args, progress=_layer_progress(
-                progress, rb'loading next image: layer-(\d+)\.tif', tr('自动选缝与多频段融合'), count, 38, 78))
-        else:
-            preview_seams.blend(native, args)
+        def blend(args):
+            if preview_seams is None:
+                native.run('blend', 'enblend', *args, progress=_layer_progress(
+                    progress, rb'loading next image: layer-(\d+)\.tif', tr('自动选缝与多频段融合'), count, 38, 78))
+            else:
+                preview_seams.blend(native, args)
+        try:
+            blend(args)
+        except ValueError:
+            log = native.folder / 'blend.log'
+            if not log.is_file() or b'mask is entirely black' not in log.read_bytes():
+                raise
+            # Layers that a second pass leaves almost fully covered add a sliver Enblend's 1/8 mask grid drops.
+            _check_cancelled(native.cancelled)
+            blend(('--fine-mask', *args))
         stage(progress, 80, tr('核对融合输出的透明覆盖与色彩配置'))
         _verify_blend(output, (width, height), profile, union, position, native.cancelled, native.timings)
     if preview_seams is not None:
