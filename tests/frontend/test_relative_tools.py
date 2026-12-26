@@ -71,6 +71,21 @@ class RelativeToolsTest(unittest.TestCase):
             finally:
                 session.close()
 
+    def test_missing_sources_and_unusable_bases_are_refused(self):
+        with self.assertRaises(ProjectError):
+            actions.source_for({"sources": [{"id": "a"}]}, "b")
+        selected = {"flavor": "external", "image": "base.tif", "image_signature": [1]}
+        project = {"reference": "base.tif", "meteorcraft_ui": {"selected_reference": selected}}
+
+        def unreadable(path):
+            raise OSError("gone")
+
+        for signature in (unreadable, lambda path: [2]):
+            with patch("meteor_align.project.signature", signature), self.assertRaises(ProjectError):
+                actions.reference_for(project)
+        with self.assertRaises(ProjectError):
+            actions.set_material_roles(None, (), [], "water")
+
     def test_group_dialog_reserves_task_until_commit_or_cancel(self):
         from meteorcraft_ui.app import ProjectController
         from meteorcraft_ui.relative_tools import install

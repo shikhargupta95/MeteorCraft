@@ -14,7 +14,8 @@ import tifffile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtGui, QtWidgets as W
 from meteorcraft_ui.qt_runtime import prepare_qt
-from meteorcraft_ui.ui.relative_tools import StarPairsDialog, StitchReviewDialog, _StitchReviewPhoto
+from meteorcraft_ui.ui.relative_tools import (
+    ExportDialog, GroupDialog, RelativePreviewDialog, StarPairsDialog, StitchReviewDialog, _StitchReviewPhoto)
 from tests.tempcache import cache_root
 
 
@@ -113,6 +114,20 @@ class ContinuousReviewTests(unittest.TestCase):
         self.assertEqual(dialog.status.text(), "星点不足")
         dialog._reset()
         self.assertEqual(dialog.points, [[], []])
+
+    def test_group_export_and_preview_dialogs(self):
+        group = GroupDialog(None, {"name": "g", "anchor_id": "b"}, [{"id": "a"}, {"id": "b"}])
+        self.assertEqual(group.values(), {"name": "g", "camera": "", "lens": "", "position": "", "anchor_id": "b"})
+        preview = RelativePreviewDialog(None, "preview", np.zeros((8, 8, 3), np.uint8), ["a"])
+        self.assertTrue(any("1" in text.text() for text in preview.findChildren(W.QLabel)))
+        export = ExportDialog(None, ((64, 64), None, [({"id": "a"}, "clipped", "ok")]))
+        self.assertFalse(export.findChild(W.QPlainTextEdit).toPlainText() == "")
+        confirm = next(button for button in export.findChildren(W.QPushButton) if "文件夹" in button.text())
+        self.assertFalse(confirm.isEnabled())
+        export.clip.setChecked(True)
+        self.assertTrue(confirm.isEnabled())
+        for dialog in (group, preview, export):
+            dialog.close()
 
     def wait(self, ready):
         deadline = time.monotonic() + 20
