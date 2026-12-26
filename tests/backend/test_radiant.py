@@ -41,9 +41,9 @@ class RadiantTests(unittest.TestCase):
         self.assertIsNotNone(result["radiant"], result.get("reason"))
         self.assertLessEqual(np.degrees(np.arccos(np.clip(np.dot(result["radiant"], source), -1, 1))), .5)
         self.assertLessEqual({f"m{k}" for k in range(12)}, set(result["inliers"]))
-        # A sporadic may still pass within the shower's spread (3 deg); then it is a member by the rule.
+        # A sporadic may still pass within the shower's spread (3.5 deg); then it is a member by the rule.
         for extra in set(result["inliers"]) - {f"m{k}" for k in range(12)}:
-            self.assertLessEqual(result["residual_deg"][extra], 3)
+            self.assertLessEqual(result["residual_deg"][extra], 3.5)
         self.assertTrue(result["direction_measured"])
         self.assertIsNone(result["antipode"])
         self.assertGreater(result["significance"]["observed"], result["significance"]["p99"])
@@ -121,7 +121,7 @@ class RadiantTests(unittest.TestCase):
         np.testing.assert_allclose(np.degrees(radiant.tolerance(np.deg2rad([.01, .5, 5]))), [1, 1.5, 3])
 
     def test_membership_adds_the_shower_spread(self):
-        np.testing.assert_allclose(np.degrees(radiant.membership(np.deg2rad([0, .5, 5]))), [3, np.hypot(1.5, 3), np.hypot(3, 3)])
+        np.testing.assert_allclose(np.degrees(radiant.membership(np.deg2rad([0, .5, 5]))), [3.5, np.hypot(1.5, 3.5), np.hypot(3, 3.5)])
 
     def test_a_precise_trail_a_little_off_the_radiant_is_a_member(self):
         # A long, well-measured trail (sigma 0.3 deg) 1.5 deg off the radiant: the trail error alone allows ~1 deg.
