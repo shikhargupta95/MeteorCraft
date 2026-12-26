@@ -2658,5 +2658,8 @@
  "；独立星表检验支持含天空，结合区域模型确定地景处理": "; independent catalog validation supports sky; the region model decides the foreground handling",
  "；请在定位设置中补充，不需要填写赤经赤纬": "; add them in the auto-locate settings. No right ascension or declination is needed",
  "并行定位流星照片 {v0}/{v1}": "Aligning meteor photos in parallel {v0}/{v1}",
- "并行定位流星照片失败，改为逐帧定位：%s": "Parallel alignment of meteor photos failed; aligning one at a time: %s"
+ "并行定位流星照片失败，改为逐帧定位：%s": "Parallel alignment of meteor photos failed; aligning one at a time: %s",
+ "参与照片": "Photos in this stitch",
+ "色彩异常原片：{names}": "Colour outlier photos: {names}",
+ "色彩与相邻原片不一致，涉及 {percent}% 的重叠区域": "Colour disagrees with neighbours on {percent}% of the overlap"
 }

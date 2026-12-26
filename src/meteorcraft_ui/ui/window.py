@@ -352,6 +352,9 @@ class MainWindow(QMainWindow):
         self._set_task_state("processing", running, done, total, message, stopping)
 
     def _set_task_state(self, kind, running, done, total, message, stopping):
+        if running:
+            from .. import diagnostics
+            diagnostics.stage(kind, message)
         if not running and kind and self._task_kind not in ("", kind):
             return
         self._task_kind = kind if running else ""

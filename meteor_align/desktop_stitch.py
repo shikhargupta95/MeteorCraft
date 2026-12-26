@@ -10,6 +10,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 import io
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -1140,6 +1141,12 @@ def _blend(native, layout, count, profile, progress, *, compression='LZW', previ
     stage(progress, 3, tr("重投影原片 · {count} 张", count=count))
     layers = _remap_layers(native, layout, count, compression, progress)
     odd = _odd_colour_layers(layers, native.cancelled)
+    # Kept on the run for render_preview's result: the progress line alone is replaced within a second.
+    native.colour_outliers = [dict(path=str(paths[i]) if i < len(paths) else None, index=i, share=round(share, 3))
+                              for i, share in odd]
+    logging.getLogger(__name__).info('colour check: %d layers, outliers %s', count,
+                                     [(Path(row['path']).name if row['path'] else row['index'], row['share'])
+                                      for row in native.colour_outliers] or 'none')
     if odd:
         names = '、'.join(Path(paths[i]).stem if i < len(paths) else str(i + 1) for i, _ in odd)
         progress(tr('色彩异常原片：{names}。其地面或天空色调与相邻原片不一致，融合后可能出现色块或接缝，预览与导出的缝位可能不同。不会自动剔除：直接去掉可能留下覆盖缺口或暴露邻片的偏色，请检查成片后再决定是否取消勾选。', names=names))
@@ -1485,5 +1492,6 @@ def render_preview(paths, mode, projection, workdir, progress, cancelled, *, ali
             raise
     profile_name = ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(profile))).strip()
     return dict(source_profile_name=profile_name, alignment=published[0], tiff=published[1], image=published[2], projection=selected,
-                composition=composition, native_size=native_size, used_proxy_matches=used_proxy_matches)
+                composition=composition, native_size=native_size, used_proxy_matches=used_proxy_matches,
+                colour_outliers=getattr(native, 'colour_outliers', []))
 
