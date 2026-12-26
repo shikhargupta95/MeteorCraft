@@ -546,7 +546,7 @@ class StitchController(QtCore.QObject):
         from meteor_align.desktop_stitch import mercator_notice
         notices = [mercator_notice(self.composition)]
         if self.colour_outliers:
-            names = "、".join(Path(row["path"]).stem for row in self.colour_outliers)
+            names = tr("、").join(Path(row["path"]).stem for row in self.colour_outliers)
             notices.append(tr("色彩异常原片：{names}", names=names))
         notices = list(filter(None, notices))
         if self.outcome and notices:
@@ -555,14 +555,16 @@ class StitchController(QtCore.QObject):
         return self.outcome
 
     def _show_photos(self, project):
-        shares = {Path(row["path"]).resolve(): row["share"] for row in self.colour_outliers or ()}
+        # By position in the selection, which the shown verdicts always belong to; paths may be spelled differently.
+        selection = _selection(project)
+        shares = {selection[row["index"]]: row["share"] for row in self.colour_outliers or ()}
         rows = []
         for source in project.get("sources", []):
             if source.get("usage") not in ("base", "both"):
                 continue
             path = Path(source["path"])
             checked = bool(source.get("base_enabled", source.get("enabled", True)))
-            share = shares.get(path.resolve())
+            share = shares.get(path)
             status = ("neutral" if self.colour_outliers is None or not checked
                       else "ok" if share is None else "warning")
             tip = str(path)
