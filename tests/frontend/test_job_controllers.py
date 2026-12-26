@@ -12,7 +12,7 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from meteor_align import ha_adoption, meteor_viewport
-from meteorcraft_ui import exports, processing, recovery, tasks, viewport_detail
+from meteorcraft_ui import exports, meteors, processing, recovery, tasks, viewport_detail
 from meteorcraft_ui.qt_runtime import prepare_qt
 from tests.tempcache import cache_root
 
@@ -495,6 +495,73 @@ class ProcessingTests(Base):
         process.state.return_value = QtCore.QProcess.Running
         self.processing._kill()
         process.kill.assert_called_once_with()
+
+
+class MeteorTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.meteors = meteors.MeteorController(self.controller)
+        self.page = self.window._meteors
+        self.page.manual_dialog.isVisible.return_value = False
+        self.page.manual_image_record = {"source_id": "a", "source_size": [4, 3], "signature": "s"}
+
+    def test_review_changes_refresh_and_report_failures(self):
+        self.meteors.decide("a", "c", "rejected")
+        self.meteors.decide_many("a", "rejected")
+        self.meteors.parameters("a", {"feather_px": 1})
+        self.meteors.manual_parameters("a", {"expansion_px": 1})
+        self.meteors.undo_manual("a")
+        self.assertEqual(self.controller._refresh.call_count, 5)
+        self.session.set_meteor_candidate_decision.side_effect = ValueError("决定失败")
+        self.session.undo_manual_selection.side_effect = ValueError("撤销失败")
+        self.meteors.decide("a", "c", "rejected")
+        self.meteors.undo_manual("a")
+        self.assertEqual(self.shown(), ["决定失败", "撤销失败"])
+        self.controller.busy = True
+        for call in (lambda: self.meteors.decide("a", "c", "kept"), lambda: self.meteors.undo_manual("a"),
+                     lambda: self.meteors.start("meteor_detect"), lambda: self.meteors.begin_manual("a", False),
+                     lambda: self.meteors.apply_manual({}, [])):
+            call()
+        self.assertEqual(self.controller._refresh.call_count, 5)
+        self.controller.processing.start.assert_not_called()
+
+    def test_manual_edit_requires_the_photo_that_is_on_screen(self):
+        self.session.create_manual_edit.return_value = {"source_id": "a", "source_size": (4, 3), "signature": "s"}
+        self.meteors.begin_manual("a", True)
+        self.page.start_manual_edit.assert_called_once()
+        self.session.create_manual_edit.return_value = {"source_id": "a", "source_size": (4, 3), "signature": "new"}
+        self.meteors.begin_manual("a", True)
+        self.page.start_manual_edit.assert_called_once()
+        self.page.retry_preview.assert_called_once_with()
+        self.assertIn("原图已变化", self.shown()[-1])
+
+    def test_manual_apply_reports_where_the_user_is_editing(self):
+        self.meteors.apply_manual({}, [])
+        self.page.manual_committed.assert_called_once_with(
+            self.session.apply_manual_edit.return_value, appending=True, modifying=False)
+        self.session.apply_manual_edit.side_effect = ValueError("保存失败")
+        self.meteors.apply_manual({}, [])
+        self.assertEqual(self.shown(), ["保存失败"])
+        self.page.manual_dialog.isVisible.return_value = True
+        self.meteors.apply_manual({}, [])
+        self.page.manual_dialog.set_error.assert_called_once_with("保存失败")
+
+    def test_a_task_or_preview_that_cannot_start_is_reported(self):
+        self.page.generated_target = False
+        self.controller.processing.start.return_value = False
+        self.meteors.start("meteor_detect")
+        self.meteors.preview("a", "", "source")
+        self.meteors.flush()
+        kinds = [c.args[0]["kind"] for c in self.window.set_meteor_task_result.call_args_list]
+        self.assertEqual(kinds, ["meteor_detect", "meteor_preview"])
+
+    def test_undecodable_preview_pixels_are_reported(self):
+        for pixels in (None, np.zeros((2, 2), np.uint8), np.zeros((2, 2, 3), np.float32)):
+            self.meteors._show_pixels(pixels, {"source_id": "a"})
+        self.assertEqual(len(self.shown()), 3)
+        self.window.set_meteor_preview.assert_not_called()
+        self.meteors._show_pixels(np.zeros((2, 2, 4), np.uint8), {})
+        self.assertEqual(self.window.set_meteor_preview.call_args.args[0].width(), 2)
 
 
 if __name__ == "__main__":
