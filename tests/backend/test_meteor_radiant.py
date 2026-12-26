@@ -321,6 +321,58 @@ class UserRadiantTests(unittest.TestCase):
         self.assertEqual([item["radiant_id"] for item in items(rows)[-2:]], [1, 1])
 
 
+class NotMeteorTests(unittest.TestCase):
+    def test_a_smear_and_a_blinking_light_are_rejected_and_do_not_vote(self):
+        rows = sources()
+        items(rows)[0]["smear"] = True
+        items(rows)[1]["blinks"] = True
+        record = select(rows)
+        self.assertEqual([(item.get("not_meteor"), item["decision"], item.get("radiant_id"))
+                          for item in items(rows)[:2]],
+                         [("star_smear", "rejected", None), ("aircraft", "rejected", None)])
+        self.assertEqual((record["candidates"], record["trails"], record["inliers"]), (13, 13, 10))
+
+    def test_they_stay_rejected_without_a_radiant_and_without_orientation(self):
+        rows = sources(3, 0)
+        items(rows)[0]["smear"] = True
+        self.assertFalse(select(rows)["found"])
+        self.assertEqual(items(rows)[0]["decision"], "rejected")
+        self.assertNotIn("decision", items(rows)[1])
+        with patch.object(module, "icrs_rotation", lambda models: None):
+            select(rows)
+        self.assertEqual((items(rows)[0]["not_meteor"], items(rows)[0]["decision"]), ("star_smear", "rejected"))
+
+    def test_the_users_tick_wins_and_the_trail_still_does_not_vote(self):
+        rows = sources()
+        items(rows)[0].update(smear=True, decision="accepted", manual=True)
+        record = select(rows)
+        self.assertEqual((items(rows)[0]["decision"], items(rows)[0]["not_meteor"], record["inliers"]),
+                         ("accepted", "star_smear", 11))
+
+    def test_a_hand_drawn_selection_is_never_judged(self):
+        rows = sources()
+        items(rows)[0].update(id="manual:0", smear=True)
+        select(rows)
+        self.assertNotIn("not_meteor", items(rows)[0])
+
+    def test_a_trail_that_moves_on_between_frames_is_a_satellite(self):
+        rows = sources()
+        axis = np.cross(ray(140, 30), ray(143, 33))
+        axis /= np.linalg.norm(axis)
+        times = {}
+        for index in range(2):  # 2 degrees in 15 s, seen again 16 s later
+            ends = [Rotation.from_rotvec(axis * np.deg2rad(angle)).apply(ray(140, 30))
+                    for angle in (index * 32 / 15, index * 32 / 15 + 2)]
+            rows.append(dict(id=f"s{index}", path=f"s{index}.tif", stitch_alignment=model([candidate(1, ends)])))
+            times[f"s{index}.tif"] = 16. * index
+        with patch.object(module, "frame_metadata", lambda path: {"time_seconds": times.get(path)}):
+            select(rows)
+        self.assertEqual([item.get("not_meteor") for item in items(rows)[-2:]], ["satellite"] * 2)
+        self.assertEqual(sum("not_meteor" in item for item in items(rows)), 2)
+        select(rows[:-1])  # alone it is one trail like any other
+        self.assertNotIn("not_meteor", items(rows)[-2])
+
+
 class AntipodeTests(unittest.TestCase):
     def resolve(self, direction, mask, measured=False):
         result = dict(radiant=direction.tolist(), direction_measured=measured)
