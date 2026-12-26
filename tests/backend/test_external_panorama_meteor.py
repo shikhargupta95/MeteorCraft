@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 import tifffile
 
@@ -197,3 +198,115 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
             record["image_signature"] = signature(image)
             with self.assertRaisesRegex(ValueError, "星点不足"):
                 self.solve(record)
+
+    def test_saved_chart_with_damaged_fields_is_ignored(self):
+        size = [1000, 500]
+        record = dict(size=size, image_signature=["a", 1, 2])
+        quality = dict(training_stars=20, holdout_stars=8, holdout_median_px=.2, holdout_p95_px=.5)
+        chart = dict(kind=2, size=size, scale=300., center=[500, 250], pose=np.eye(3).tolist(),
+                     verification=quality, image_signature=["a", 1, 2])
+        read = lambda **changed: panorama.verified_chart({**record, "external_chart": {**chart, **changed}})
+        self.assertIsNotNone(read())
+        self.assertIsNone(panorama.verified_chart(record))
+        stars = [[float(i), float(i)] for i in range(20)]
+        photo = dict(kind=0, distortion=[0., 0.], stars=stars)
+        self.assertIsNotNone(read(**photo))
+        lens = dict(camera=["Cam", 20, 1000, 500], params=[1., 0, 0, 0, 0])
+        self.assertIsNotNone(read(**photo, lens=lens))
+        for broken in (dict(params=[1., .5, 0, 0, 0]), dict(params=[0., 0, 0, 0, 0]), dict(camera="Cam")):
+            self.assertIsNone(read(**photo, lens={**lens, **broken}))
+        self.assertIsNone(read(lens=lens))  # a lens belongs to a single-photo chart only
+        self.assertIsNone(read(size=[10, 10]))
+        self.assertIsNone(read(center=[1]))
+        self.assertIsNone(read(verification=dict(quality, holdout_p95_px=50.)))
+        self.assertIsNone(read(verification=None))
+
+    def test_only_rectilinear_photo_models_have_a_photo_chart(self):
+        self.assertIsNone(panorama.photo_chart(self.photo))
+
+    def test_bright_pair_search_seeds_a_fit_without_any_triangle_match(self):
+        with TemporaryDirectory() as folder:
+            record, expected = self.make_record(folder, 4)
+            targets, _ = external_peaks(record["image"], lambda: False, limit=2500)
+        size = np.asarray(record["size"], float)
+        seeds = panorama._global_seed(size, targets, self.world, self.mag, self.hip % 4 != 0, (4,), lambda: False)
+        chart = panorama._select_chart(size, seeds, self.world, self.mag, self.hip, targets, (4,), lambda: False)
+        self.assertLess(chart["verification"]["holdout_p95_px"], .45)
+        model = dict(camera=self.photo, chart=chart)
+        np.testing.assert_allclose(forward(self.points, model), expected, atol=.45)
+
+    def test_too_few_stars_or_an_unrelated_sky_give_no_projection(self):
+        size = np.array([960, 960])
+        ids = np.arange(len(self.points))
+        with self.assertRaisesRegex(ValueError, "缺少可靠的共同星点"):
+            panorama.discover(size, np.zeros((5, 2)), self.world, self.mag, self.hip, ids, lambda: False)
+        peaks = np.random.default_rng(9).uniform(50, 900, (300, 2))
+        with self.assertRaisesRegex(ValueError, "缺少可靠的共同星点"):
+            panorama.discover(size, peaks, self.world, self.mag, self.hip, ids, lambda: False)
+        faint = np.full(len(self.mag), 6.)
+        self.assertEqual(panorama._global_seed(size, peaks, self.world, faint, self.hip % 4 != 0,
+                                               (4,), lambda: False), [])
+
+    def test_equally_good_projections_are_reported_as_ambiguous(self):
+        with TemporaryDirectory() as folder:
+            record, _ = self.make_record(folder, 4)
+            size = np.asarray(record["size"], float)
+            targets, _ = external_peaks(record["image"], lambda: False, limit=2500)
+        train = self.hip % 4 != 0
+        seeds = panorama._triangle_seeds(self.world[train][:160], targets[:200], size, lambda: False)
+        with self.assertRaisesRegex(ValueError, "不足以区分"):
+            panorama._select_chart(size, seeds, self.world, self.mag, self.hip, targets, (4, 4), lambda: False)
+        self.assertIsNone(panorama._select_chart(size, [], self.world, self.mag, self.hip, targets, (4,), lambda: False))
+
+    def test_pairing_is_empty_without_stars_on_the_canvas(self):
+        chart = dict(kind=0, size=[100, 100], center=[50, 50], scale=100., pose=np.eye(3).tolist())
+        behind = np.array([[0., 0., -1.]])
+        for world in (np.empty((0, 3)), behind):
+            targets = np.zeros((2, 2))
+            found = panorama._pairs(chart, world, targets, cKDTree(targets), 5)
+            self.assertEqual([len(v) for v in found], [0, 0, 0])
+
+    def correction_case(self, distortion, points=96):
+        chart = dict(kind=0, size=[1100, 760], center=[550, 380], scale=620., pose=np.eye(3).tolist())
+        photo = dict(kind="rectilinear", size=[1100, 760], focal=620., params=[0.] * 8, orientation=np.eye(3).tolist())
+        model = dict(camera=photo, chart=chart)
+        xy = np.random.default_rng(3).uniform([50, 50], [1050, 710], (points, 2))
+        predicted = forward(xy, model)
+        panorama._correct_photo(model, xy, predicted + distortion(predicted), np.arange(points))
+        return model, xy, predicted
+
+    def test_smooth_residual_is_corrected_only_when_it_generalises(self):
+        def bend(xy):
+            u = (xy[:, 0] - 550) / 198
+            return np.column_stack([.8 * u * u + .5, .4 * u])
+
+        model, xy, predicted = self.correction_case(bend)
+        np.testing.assert_allclose(forward(xy, model), predicted + bend(predicted), atol=.05)
+        noise = np.random.default_rng(4).normal(0, .2, (96, 2))
+        self.assertNotIn("correction", self.correction_case(lambda xy: noise)[0])
+        self.assertNotIn("correction", self.correction_case(bend, points=30)[0])
+        self.assertNotIn("correction", self.correction_case(lambda xy: bend(xy) * 40)[0])
+
+    def test_solve_refuses_a_base_that_changed(self):
+        with TemporaryDirectory() as folder:
+            record, _ = self.make_record(folder, 4)
+            with self.assertRaisesRegex(ValueError, "重新选择底图"):
+                self.solve({**record, "image_signature": ["stale"]})
+            real, calls = panorama.signature, []
+
+            def changing(path):
+                calls.append(path)
+                return real(path) + [1] * (len(calls) > 1)
+
+            with patch.object(panorama, "signature", changing), self.assertRaisesRegex(ValueError, "定位期间"):
+                self.solve(record)
+
+    def test_unsolvable_photo_base_and_frames_give_no_chart(self):
+        with patch.object(panorama, "solve_photo", side_effect=ValueError("no stars")):
+            self.assertIsNone(panorama._photo_base(dict(image="x"), self.world, self.hip, lambda: False))
+        with TemporaryDirectory() as folder:
+            record, model, pixels, _ = self.photo_base(folder)
+        unrelated = np.random.default_rng(8).uniform(30, 700, (200, 2))
+        self.assertIsNone(panorama._checked_photo_chart(record, model, unrelated, self.world, self.hip))
+        self.assertIsNone(panorama._checked_photo_chart({**record, "size": [1, 1]}, model, pixels,
+                                                        self.world, self.hip))
