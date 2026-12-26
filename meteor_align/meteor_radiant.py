@@ -41,6 +41,9 @@ def icrs_rotation(models):
     # Only an external chart's pose ends in ICRS; a locally framed panorama's pose stays in its own frame.
     if any("image_signature" in model["chart"] for model in models):
         return np.eye(3)
+    named = [row for model in models for key in ("holdout", "original_pairs") for row in model.get(key, ()) if "hip" in row]
+    if not named:  # nothing to rotate with: skip loading the star catalog (tens of MB) altogether
+        return None
     index = {int(hip): row for row, hip in enumerate(np.asarray(engine().star_catalog_IDs).reshape(-1))}
     rays, stars = [], []
     for model in models:
