@@ -20,7 +20,8 @@ class SettingsBackend:
                 "settings_dir": str(self.storage.settings_home()),
                 "cache_limit_bytes": self.storage.PROJECT_CACHE_LIMIT,
                 "cache_limit_mib": self.storage.DEFAULT_CACHE_MB,
-                "effective_workers": self.performance.workers(), "busy": self.storage.is_busy()}
+                "effective_workers": self.performance.workers(), "cores": self.performance.machine_limits()[0],
+                "star_choices": self.performance.star_choices(), "busy": self.storage.is_busy()}
 
     def load(self):
         return self._describe(self.storage.config())

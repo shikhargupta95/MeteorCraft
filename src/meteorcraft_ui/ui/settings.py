@@ -2,7 +2,7 @@
 
 from PyQt5.QtCore import QSize, Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit, QPlainTextEdit,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit, QPlainTextEdit,
     QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -285,6 +285,15 @@ class SettingsPage(QWidget):
         self.workers = _spin(1, 32, tr("最大并发数"))
         self.workers.valueChanged.connect(self._changed)
         form.addRow(self.worker_label, self.workers)
+        self.star_processes = QComboBox()
+        self.star_processes.setObjectName("settingsValue")
+        self.star_processes.setAccessibleName(tr("星点检测进程数"))
+        self.star_processes.setFixedWidth(114)
+        self.star_processes.currentIndexChanged.connect(self._changed)
+        form.addRow(_field_label(tr("星点检测进程数")), self.star_processes)
+        self.star_limit = label("—", "numeric")
+        self.star_limit.setToolTip(tr("本机核心数，以及按当前可用内存可同时运行的进程数"))
+        form.addRow(_field_label(tr("本机并行上限")), self.star_limit)
         self.effective = label("—", "numeric")
         self.effective.setToolTip(tr("当前已保存设置在现有资源下的并行上限"))
         form.addRow(_field_label(tr("当前并行上限")), self.effective)
@@ -365,13 +374,14 @@ class SettingsPage(QWidget):
         return {
             "performance_mode": self._mode,
             "max_workers": self.workers.value(),
+            "star_processes": self.star_processes.currentData(),
             "gpu_sky": self.gpu_sky.isChecked(),
             "cache_mb": self.storage["cache"].limit.value(),
             "logs_mb": self.storage["logs"].limit.value(),
         }
 
     def set_settings(self, record, preserve_draft=False):
-        record = {"gpu_sky": True, **record}
+        record = {"gpu_sky": True, "star_processes": "auto", **record}
         current = self.values()
         draft = {key: current[key] for key, value in self._saved.items() if current[key] != value}
         self._saved = {key: record[key] for key in current}
@@ -381,13 +391,24 @@ class SettingsPage(QWidget):
         self._mode = values["performance_mode"]
         self.modes[self._mode].setChecked(True)
         self.gpu_sky.setChecked(values["gpu_sky"])
+        self.workers.setRange(1, record["cores"])
         self.workers.setValue(values["max_workers"])
+        self._fill_star_processes(record["star_choices"], values["star_processes"])
+        self.star_limit.setText(tr("{cores} 核 · 当前最多 {now} 个进程", cores=record["cores"], now=record["star_choices"][-1]))
         self.effective.setText(str(record["effective_workers"]))
         for kind, card in self.storage.items():
             card.limit.setValue(values[f"{kind}_mb"])
             card.set_directory(record[f"{kind}_dir"])
         self._updating = False
         self._refresh_access()
+
+    def _fill_star_processes(self, choices, selected):
+        self.star_processes.clear()
+        self.star_processes.addItem(tr("自动"), "auto")
+        # A value saved on a bigger machine stays visible; it is clamped when a job runs.
+        for count in sorted({*choices, *([selected] if selected != "auto" else [])}):
+            self.star_processes.addItem(str(count), count)
+        self.star_processes.setCurrentIndex(self.star_processes.findData(selected))
 
     def set_usage(self, kind, record):
         self.storage[kind].set_usage(record)
@@ -423,6 +444,7 @@ class SettingsPage(QWidget):
         self.worker_label.setVisible(custom)
         self.workers.setVisible(custom)
         self.workers.setEnabled(loaded and not busy and custom)
+        self.star_processes.setEnabled(loaded and not busy)
         for card in self.storage.values():
             card.set_access(loaded, busy)
             card.calculate.setEnabled(loaded and not self._worker_busy and not self._project_busy)

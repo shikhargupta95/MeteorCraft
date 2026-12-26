@@ -20,8 +20,8 @@ MIB = 1024 ** 2
 CACHE_FOLDERS = {"cache": "backend", "logs": "backend-logs"}
 DEFAULT_CACHE_MB = (PROJECT_CACHE_LIMIT + MIB - 1) // MIB
 REPARSE_POINT = 0x400
-EDITABLE_SETTINGS = frozenset(("performance_mode", "max_workers", "gpu_sky", "wheel_detail", "press_loupe", "cache_mb", "logs_mb"))
-_DEFAULT_SETTINGS = dict(cache_mb=DEFAULT_CACHE_MB, logs_mb=200, performance_mode="auto", max_workers=4,
+EDITABLE_SETTINGS = frozenset(("performance_mode", "max_workers", "star_processes", "gpu_sky", "wheel_detail", "press_loupe", "cache_mb", "logs_mb"))
+_DEFAULT_SETTINGS = dict(cache_mb=DEFAULT_CACHE_MB, logs_mb=200, performance_mode="auto", max_workers=4, star_processes="auto",
                          gpu_sky=True, wheel_detail=True, press_loupe=True)
 
 
@@ -78,8 +78,11 @@ def _validate_config(value, *, legacy=False):
         raise ValueError(tr("GPU 天空分割设置必须为布尔值。"))
     if value["performance_mode"] not in ("auto", "eco", "custom"):
         raise ValueError(tr("未知性能模式。"))
-    if type(value["max_workers"]) is not int or not 1 <= value["max_workers"] <= 32:
-        raise ValueError(tr("最大并发数须为 1–32 的整数。"))
+    if type(value["max_workers"]) is not int or value["max_workers"] < 1:
+        raise ValueError(tr("最大并发数须为不小于 1 的整数。"))
+    star = value["star_processes"]
+    if star != "auto" and (type(star) is not int or star < 1):
+        raise ValueError(tr("星点检测进程数须为“auto”或不小于 1 的整数。"))
     for kind in CACHE_FOLDERS:
         key = kind + "_mb"
         maximum = 5120 if legacy else DEFAULT_CACHE_MB
