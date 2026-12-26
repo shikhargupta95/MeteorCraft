@@ -102,6 +102,8 @@ def run(job, owner):
 
 
 if __name__ == "__main__":
+    from meteor_align.storage import install_logging
+    install_logging()
     owner = plain_checkpoint_path(task_data_path(Path(sys.argv[2])))
     owner = export_task_directory(owner.parent, owner.name)
     entry = plain_checkpoint_path(Path(sys.argv[1]))

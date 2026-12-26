@@ -56,6 +56,7 @@ def _infer(blob, use_gpu):
                 _gpu_session = ort.InferenceSession(data, options, providers=["DmlExecutionProvider", "CPUExecutionProvider"])
                 if "DmlExecutionProvider" not in _gpu_session.get_providers():
                     raise RuntimeError(tr("DirectML 初始化失败"))
+                logging.getLogger(__name__).info("sky segmentation on the GPU (DirectML)")
             mask = _gpu_session.run(["1959"], {"input.1": blob})[0].squeeze()
             if not _valid_mask(mask):
                 raise ValueError(tr("GPU 天空概率图无效"))

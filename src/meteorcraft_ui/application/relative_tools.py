@@ -433,6 +433,10 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 outcomes.append((name, tr("待处理 · ") + str(error)))
         stitch_meteor.check(cancelled)
         report(tr("照片检查完成"))
+        import logging
+        log = logging.getLogger(__name__)
+        for name, outcome in outcomes:  # one line per frame: aligned (holdout stars, P95), kept, or the reason
+            log.info("align %s: %s", name, outcome)
         return project, deps, outcomes
     return RelativeBackend(session._backend).solve(project, ids, cancelled, progress)
 
