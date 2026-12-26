@@ -179,7 +179,7 @@ def review_regions(project, flags, *, include_clear=False):
     for row in project.get("sources", ()):
         if row.get("usage") not in ("meteor", "both") or not row.get("meteor_enabled", row.get("enabled", True)):
             continue
-        if is_base_frame(row, project["meteorcraft_ui"]["selected_reference"]):
+        if is_base_frame(row, (project.get("meteorcraft_ui") or {}).get("selected_reference") or {}):
             continue
         model = row.get("stitch_alignment") or {}
         for candidate in model.get("candidates", ()):
