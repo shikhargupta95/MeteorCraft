@@ -83,7 +83,7 @@ class MotionTests(unittest.TestCase):
     def test_meteors_on_one_great_circle_do_not_count(self):
         first = trail("a", 0, 0)
         for other in (trail("b", .5, 16), trail("b", 12, 16), trail("b", 2.13, 16, length=6.),
-                      trail("b", 2.13, 16, tilt=3.), trail("b", 2.13, 0), trail("b", 2.13 * 20, 320),
+                      trail("b", 2.13, 16, tilt=.8), trail("b", 2.13, 0), trail("b", 2.13 * 20, 320),
                       dict(trail("b", 2.13, 16), time=None)):
             self.assertEqual(module.moving_objects([first, other]), set(), other)
 

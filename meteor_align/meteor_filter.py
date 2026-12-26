@@ -110,12 +110,15 @@ def _angle(a, b):
     return np.arctan2(np.linalg.norm(np.cross(a, b)), np.dot(a, b))
 
 
-def moving_objects(trails, *, window=120.):
+def moving_objects(trails, *, window=80.):
     """Ids of trails that are one object still moving in another frame: a satellite or an aircraft.
 
     trails: [{id, start, end (ICRS unit rays), time (s), exposure (s)}]. Such an object keeps its speed,
     so a second frame `dt` later shows it on the same great circle, about as long, and
     length / exposure * dt further on. A meteor is gone within a second and does none of that.
+
+    Two meteors of one shower can share a great circle too, so it must match closely: the real satellite
+    was within 0.13 deg, the closest pair of Geminids that passed every other test 0.97 deg.
     """
     rows = []
     for trail in trails:
@@ -132,10 +135,10 @@ def moving_objects(trails, *, window=120.):
             gap = later - time
             if gap > window:
                 break
-            if gap <= 0 or not .6 <= size / length <= 1.67:
+            if gap <= 0 or not .7 <= size / length <= 1.45:
                 continue
             off = max(abs(normal @ first), abs(normal @ last), abs(plane @ start), abs(plane @ end))
             expected = (length + size) / 2 / exposure * gap
-            if off <= np.sin(np.deg2rad(1)) and abs(_angle(middle, centre) / expected - 1) <= .25:
+            if off <= np.sin(np.deg2rad(.4)) and abs(_angle(middle, centre) / expected - 1) <= .2:
                 found.update((key, other))
     return found
