@@ -38,6 +38,8 @@ def main(request_path, output):
 
 
 if __name__ == "__main__":
+    from meteor_align.storage import install_logging
+    install_logging()
     output = task_data_path(Path(sys.argv[2]))
     try:
         main(Path(sys.argv[1]), output)

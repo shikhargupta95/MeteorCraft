@@ -90,6 +90,8 @@ def main(argv: list[str] | None = None) -> int:
             session.close()
             return 0
         from . import __version__
+        from meteor_align.storage import install_logging
+        install_logging()
         with diagnostics.capture_uncaught():
             from .app import run
             diagnostics.record(tr("启动"), f"MeteorCraft {__version__} · Python {sys.version.split()[0]}")

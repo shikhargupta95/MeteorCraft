@@ -4,11 +4,13 @@ from .i18n import tr
 from contextlib import contextmanager
 import errno
 import json
+import logging
 import os
 import re
 from pathlib import Path
 import shutil
 import stat
+import threading
 from tempfile import TemporaryDirectory
 import time
 import uuid
@@ -730,6 +732,39 @@ def log_event(message):
         path = cache_file(_managed("logs") / time.strftime("software-%Y%m%d.log"))
         with path.open("ab") as stream:
             stream.write(payload)
+
+
+class _SoftwareLog(logging.Handler):
+    """Writes the app's log records into the managed, size-limited software log."""
+    _busy = threading.local()
+
+    def emit(self, entry):
+        if getattr(self._busy, "on", False):  # a record raised while writing the log must not recurse
+            return
+        self._busy.on = True
+        try:
+            text = self.format(entry)
+            log_event(f"[{entry.levelname} {entry.name}] {text[:8000]}")
+        except Exception:
+            pass  # logging must never break the caller
+        finally:
+            self._busy.on = False
+
+
+def install_logging():
+    """Route the app's own loggers (meteor_align.*, meteorcraft_ui.*) into the software log.
+
+    INFO by default, so decisions and stages are on record for diagnosis; METEOR_LOG_LEVEL
+    (DEBUG, INFO, WARNING, ...) overrides it. Third-party loggers are left alone.
+    """
+    if not os.environ.get("METEOR_CACHE_ROOT"):
+        return
+    level = getattr(logging, os.environ.get("METEOR_LOG_LEVEL", "INFO").upper(), logging.INFO)
+    for name in ("meteor_align", "meteorcraft_ui"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(h, _SoftwareLog) for h in logger.handlers):
+            logger.addHandler(_SoftwareLog())
+        logger.setLevel(level)
 
 
 def scratch_root():

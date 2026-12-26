@@ -104,6 +104,8 @@ class TaskController(QtCore.QObject):
             return
         if stopping:
             done, total = self.current.get("done", 0), self.current.get("total", 0)
+        from . import diagnostics
+        diagnostics.stage(self.current.get("name", ""), message)
         self.current.update(done=done, total=total, message=message,
                             phase=self.current.get("phase", "") if stopping else message,
                             state="stopping" if stopping else "running",

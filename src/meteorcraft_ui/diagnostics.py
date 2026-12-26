@@ -1,6 +1,7 @@
 """Best-effort software diagnostics in MeteorCraft's managed local log directory."""
 from meteor_align.i18n import tr
 from contextlib import contextmanager
+import logging
 import os
 from pathlib import Path
 import sys
@@ -25,6 +26,16 @@ def record(category, error, trace=None):
     except Exception:
         # Logging must not replace the original error or break the Qt event loop.
         pass
+
+
+_last_stage = [None]
+
+
+def stage(source, message):
+    """Log a progress line once per change, so the log shows each stage and when it started."""
+    if message and message != _last_stage[0]:
+        _last_stage[0] = message
+        logging.getLogger("meteorcraft_ui.stage").info("%s · %s", source, message)
 
 
 @contextmanager
