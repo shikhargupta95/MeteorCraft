@@ -352,7 +352,7 @@ class PanoramaPreparation(QtCore.QObject):
         context_layout.addWidget(self.materials)
         reference_card, self._reference_layout = detail_group(tr("底图来源"))
         options.addWidget(reference_card)
-        self.external_import = QtWidgets.QPushButton(tr("导入外部全景 TIFF"))
+        self.external_import = QtWidgets.QPushButton(tr("导入底图 TIFF（全景或单张）"))
         self._reference_layout.addWidget(self.external_import)
         self.calibrate_reference = QtWidgets.QPushButton(tr("自动定位外部共同底图…"))
         self.calibrate_reference.hide()
@@ -474,7 +474,7 @@ class PanoramaPreparation(QtCore.QObject):
         self.materials.setEnabled(not busy)
         self.materials.setVisible(count < 2 or bool(outcome and outcome[0] == "预览未完成"))
         if count < 2:
-            title, message = tr("添加底图照片"), tr("请在素材页选入至少两张相互重叠的照片。")
+            title, message = tr("添加底图照片"), tr("请在素材页选入至少两张相互重叠的照片，或在下方导入全景或单张照片作为底图。")
         elif not mode:
             title, message = tr("选择底图类型"), tr("已选入 {count} 张照片。请选择局部接片或 360° 全景。", count=count)
         elif outcome:

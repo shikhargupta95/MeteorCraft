@@ -32,7 +32,7 @@ from ..application.ha import DEFAULT_SETTINGS
 PREVIEW_MODES = {"emission": tr("原图与星云"), "composite": tr("合成预览")}
 VIEW_NAMES = {"raw": tr("Hα 原图"), "base": tr("原底图"), "emission": tr("星云信号"), "composite": tr("合成效果")}
 PANORAMA_LINK = tr("前往全景底图")
-PANORAMA_HINT = tr("请先在全景底图页生成底图或导入外部全景 TIFF。")
+PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。")
 ADOPT_LINK = tr("采用 Hα 底图并前往流星处理")
 MANUAL_LINK = tr("手工配对星点并重试")
 LIVE_PREVIEW_TEXT = {"emission": tr("正在更新星云信号预览…"), "composite": tr("正在更新合成预览…")}

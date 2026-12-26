@@ -373,7 +373,7 @@ class ReferenceActions(QtCore.QObject):
         if captured is None:
             return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self.window, tr("选择外部全景 TIFF"), str(captured[1].parent), "TIFF (*.tif *.tiff)")
+            self.window, tr("选择底图 TIFF（全景或单张照片）"), str(captured[1].parent), "TIFF (*.tif *.tiff)")
         if path:
             self._start(captured, tr("正在核对外部共同底图…"),
                         lambda cancelled: actions.inspect_image(self.session, path),
