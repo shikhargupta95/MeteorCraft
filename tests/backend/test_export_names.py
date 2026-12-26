@@ -1,4 +1,5 @@
 """Delivery file names follow the interface language; checkers accept either language."""
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -10,8 +11,9 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import tifffile
 
-from meteor_align import export_checkpoint, export_names, formal_meteor_export as formal, stitch_meteor_layer
+from meteor_align import export_checkpoint, export_names, formal_meteor_export as formal, ha_image, stitch_meteor_layer
 from meteor_align.i18n import LANGUAGES, _catalog
+from meteorcraft_ui.backend import ha_output
 from meteorcraft_ui.backend.relative_tools import RelativeBackend
 
 TABLES = (export_names.FORMAL, export_names.CELESTIAL, export_names.PAIR, export_names.HA,
@@ -126,6 +128,33 @@ class WriterNameTests(unittest.TestCase):
                     result = stitch_meteor_layer.export({}, folder)
                 self.assertTrue(result.name.startswith(prefix), result.name)
                 self.assertEqual({p.name for p in result.iterdir()}, expected)
+
+    def test_formal_pair_folder_prefix(self):
+        @contextmanager
+        def workspace(destination, *args, **kwargs):
+            (destination.parent / "stage").mkdir()
+            yield destination.parent, destination.parent / "stage"
+
+        plan = formal.PairPlan(b"", (8, 8), {}, [], [], [])
+        options = dict(format="tiff", bits=16, color="source")
+        for code, prefix in (("zh", "流星双图-"), ("en", "meteor_pair-")):
+            with lang(code), TemporaryDirectory() as folder, self.subTest(code=code):
+                with patch.object(formal, "workspace", workspace), patch.object(formal, "write_pair"), \
+                        patch.object(formal, "requirements", lambda *a: (0, 0)):
+                    result = formal.export_pair(plan, options, folder, None, lambda *a: None, lambda: False,
+                                                rendered_base=Path(folder) / "base")
+                self.assertTrue(result.name.startswith(prefix), result.name)
+
+    def test_aligned_hydrogen_alpha_suffixes(self):
+        layer = dict(path="photo.tif", mode="identity")
+        for code, monochrome, expected in (("zh", False, "photo_Ha_对齐.tif"), ("zh", True, "photo_Ha_单通道.tif"),
+                                           ("en", False, "photo_Ha_aligned.tif"), ("en", True, "photo_Ha_mono.tif")):
+            with lang(code), TemporaryDirectory() as folder, self.subTest(code=code, monochrome=monochrome):
+                with patch.object(ha_output, "check_source"), \
+                        patch.object(ha_image, "export_aligned", lambda base, source, model, out, **kw: out):
+                    rows = ha_output.export_layers("base.tif", [layer], Path(folder), lambda: False,
+                                                   lambda text: None, monochrome=monochrome)
+                self.assertEqual(Path(rows[0]["output"]).name, expected)
 
     def test_relative_layer_names(self):
         def write(*paths):
