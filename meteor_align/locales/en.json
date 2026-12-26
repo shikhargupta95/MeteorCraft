@@ -2300,6 +2300,7 @@
  "请勾选至少一张已配准 Hα 照片参与合成。": "Tick at least one registered Hα photo to include in the composite.",
  "请勾选要导出的 TIFF。": "Tick the TIFFs to export.",
  "全景底图 TIFF（16 位）": "Panorama base TIFF (16-bit)",
+ "采用底图并前往导出": "Adopt base and go to Export",
  "请在 Hα 页勾选至少一个已配准的叠加图层。": "On the Hα page, tick at least one registered overlay layer.",
  "请在两幅图上按相同顺序选择至少 8 对星点": "Select at least 8 pairs of stars in the same order on both images",
  "请在原图与选区视图等待当前照片加载。": "Wait for the current photo to load in the Original and selections view.",

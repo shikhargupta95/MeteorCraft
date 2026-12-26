@@ -218,6 +218,12 @@ class MaterialControllerTests(unittest.TestCase):
             self.window._navigate("panorama")
             page.skip_ha.click()
             self.assertEqual(self.window.current_page, "meteors")
+            self.window._navigate("panorama")
+            page.export_adopt.click()
+            self.assertEqual(self.window.current_page, "export")
+            self.window._navigate("panorama")
+            page.skip_ha.click()  # the export shortcut must not stick to the next adoption
+            self.assertEqual(self.window.current_page, "meteors")
             self.session.set_material_enabled(item, "ha", False)
             self.controller._refresh()
             self.window._navigate("panorama")

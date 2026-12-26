@@ -34,6 +34,8 @@ class ReferenceActions(QtCore.QObject):
         panorama = self.window._panorama
         panorama.adopt_button.clicked.connect(lambda: self._advance(panorama.has_ha))
         panorama.skip_ha.clicked.connect(lambda: self._advance(False))
+        panorama.export_adopt.clicked.connect(lambda: self._advance(False, to_export=True))
+        self._to_export = False
         panorama.external_import.clicked.connect(self.choose_reference)
         self.align = self.menu.addAction(tr("重新进行星点对齐"), lambda: controller.relative_tools.solve(None))
         self.model = self.menu.addAction(tr("导入共同底图天球模型…"), self.choose_model)
@@ -303,6 +305,10 @@ class ReferenceActions(QtCore.QObject):
             self.window.set_processing_state(True, message=message)
 
     def _after_adopt(self, via_ha):
+        if self._to_export:
+            self._to_export = False
+            self.window.open_export("B")
+            return
         self.window._navigate("ha" if via_ha else "meteors")
 
     def _confirm_base_change(self):
@@ -311,7 +317,8 @@ class ReferenceActions(QtCore.QObject):
         if page is not None:
             page.confirm_base_adoption()
 
-    def _advance(self, via_ha):
+    def _advance(self, via_ha, to_export=False):
+        self._to_export = to_export  # shortcut: cleared on the next advance, not when adoption fails
         if self.window._panorama.showing_external:
             self._after_adopt(via_ha)
         else:
