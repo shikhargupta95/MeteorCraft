@@ -26,7 +26,7 @@ def tolerance(sigma):
     return np.maximum(np.deg2rad(1), np.minimum(3 * np.asarray(sigma, dtype=float), np.deg2rad(3)))
 
 
-SPREAD = np.deg2rad(3)  # a shower's radiant is not a point: its members scatter by a few degrees on the sky
+SPREAD = np.deg2rad(3.5)  # a shower's radiant is not a point: its members scatter by a few degrees on the sky
 
 
 def membership(sigma):
