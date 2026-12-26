@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from meteor_align import parallel_align
 
@@ -12,7 +13,9 @@ class ParallelAlignTests(unittest.TestCase):
             record = dict(flavor="external", image=str(Path(folder) / "missing-base.tif"), image_signature=["x"])
             jobs = [(f"frame-{i}", str(Path(folder) / f"frame-{i}.tif"), record) for i in range(3)]
             reported = []
-            result = parallel_align.align(jobs, 2, done=reported.append)
+            with self.assertLogs("meteor_align.parallel_align", "INFO") as logs:
+                result = parallel_align.align(jobs, 2, done=reported.append)
+        self.assertRegex(logs.output[0], r"pool: 2 processes, 3 jobs, \d+\.\ds")
         self.assertEqual(set(result), {"frame-0", "frame-1", "frame-2"})
         for value, reason in result.values():
             self.assertIsNone(value)
@@ -27,6 +30,13 @@ class ParallelAlignTests(unittest.TestCase):
 
         with self.assertRaises(InterruptedError):
             parallel_align.align([("a", "a.tif", record), ("b", "b.tif", record)], 2, check)
+
+    def test_pool_failure_logs_the_reason_for_going_serial(self):
+        with patch.object(parallel_align, "ProcessPoolExecutor", side_effect=OSError("no more processes")), \
+                self.assertLogs("meteor_align.parallel_align", "INFO") as logs, \
+                self.assertRaises(parallel_align.PoolFailed):
+            parallel_align.align([("a", "a.tif", {}), ("b", "b.tif", {})], 2)
+        self.assertIn("2 jobs; going serial: no more processes", logs.output[0])
 
 
 if __name__ == "__main__":
