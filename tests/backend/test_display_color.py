@@ -2,12 +2,14 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+import imagecodecs
 import numpy as np
 from PIL import ImageCms
 import tifffile
 
-from meteor_align.display_color import (display_pixels, embedded_profile, tiff_color_options,
+from meteor_align.display_color import (display_pixels, embedded_profile, matching_blend_profiles, tiff_color_options,
                                         tiff_is_linear_srgb)
 from meteor_align.final_export import image_info
 from tests.tempcache import cache_root
@@ -54,3 +56,27 @@ class DisplayColorTests(unittest.TestCase):
                 if metadata is not None or profile is not None:
                     self.assertEqual(image_info(copy, allow_alpha=True),
                                      ([64, 48], "linear" if linear else "srgb"))
+
+
+class DisplayFallbackTests(unittest.TestCase):
+    def test_adobe_rgb_is_converted_for_the_screen_with_alpha_intact(self):
+        adobe = imagecodecs.cms_profile("adobergb")
+        pixels = np.uint16([[[0, 40000, 0, 32768]]])
+        with patch.object(ImageCms, "getProfileDescription", return_value="Adobe RGB (1998)"):
+            shown = display_pixels(pixels, False, adobe)
+        plain = display_pixels(pixels, False)
+        self.assertEqual(plain[0, 0, 3], shown[0, 0, 3])
+        self.assertNotEqual(plain[0, 0, :3].tolist(), shown[0, 0, :3].tolist())
+
+    def test_unreadable_metadata_is_not_linear_and_unrelated_profiles_do_not_match(self):
+        with TemporaryDirectory(dir=cache_root()) as folder:
+            path = Path(folder) / "a.tif"
+            tifffile.imwrite(path, np.zeros((4, 4, 3), np.uint16), photometric="rgb",
+                             metadata=None, description="holiday")
+            self.assertFalse(tiff_is_linear_srgb(path))
+        self.assertFalse(matching_blend_profiles(b"one", None))
+        self.assertFalse(matching_blend_profiles(b"one", b"two"))
+
+
+if __name__ == '__main__':
+    unittest.main()
