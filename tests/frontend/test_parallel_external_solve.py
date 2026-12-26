@@ -10,7 +10,7 @@ from meteorcraft_ui.application import relative_tools
 
 
 class ParallelExternalSolveTests(unittest.TestCase):
-    def run_solve(self, folder, saved_chart):
+    def run_solve(self, folder, saved_chart, camera_chart=False):
         folder = Path(folder)
         image = folder / "base.tif"
         image.write_bytes(b"base")
@@ -35,6 +35,7 @@ class ParallelExternalSolveTests(unittest.TestCase):
 
         with (patch.object(relative_tools, "RelativeBackend", return_value=backend),
               patch.object(external_panorama, "verified_chart", side_effect=lambda r: r.get("external_chart")),
+              patch.object(external_panorama, "camera_chart", return_value=chart if camera_chart else None),
               patch.object(external_panorama, "solve", return_value=({"chart": chart}, metrics, chart)) as serial,
               patch.object(stitch_meteor, "locate_candidates", return_value=[dict(id="serial")]) as locate,
               patch.object(performance, "workers", return_value=4),
@@ -63,6 +64,11 @@ class ParallelExternalSolveTests(unittest.TestCase):
         self.assertEqual(serial, [str(paths["a"]), str(paths["d"])])
         self.assertEqual([c["id"] for c in sources["a"]["stitch_alignment"]["candidates"]], ["serial"])
         self.assertEqual([c["id"] for c in sources["b"]["stitch_alignment"]["candidates"]], ["pooled"])
+
+    def test_a_shared_camera_lens_chart_is_saved_before_any_frame_is_solved(self):
+        with TemporaryDirectory() as folder:
+            sources, outcomes, pooled, serial, located, paths = self.run_solve(folder, False, camera_chart=True)
+        self.assertEqual(pooled, ["a", "b", "c", "d"])
 
 
 if __name__ == "__main__":
