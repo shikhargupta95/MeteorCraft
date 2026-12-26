@@ -124,4 +124,6 @@ The [Windows 1.2.3 release notes](./docs/releases/v1.2.3.md) cover all changes s
 
 ## License and credits
 
+By MenYa, EnderBull and shikhargupta95.
+
 MeteorCraft is licensed under the [GNU GPL v3](./LICENSE). Thanks to the maintainers of Hugin, Enblend, Qt, PyQt, OpenCV, the sky segmentation model and star catalogues, and to the photographers who shared their work and feedback. See [third-party notices](./THIRD_PARTY_NOTICES.md).

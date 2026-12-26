@@ -124,4 +124,6 @@ py -3.10-64 -m venv .venv
 
 ## 许可与致谢
 
+作者：门涯（MenYa）、EnderBull、shikhargupta95。
+
 项目采用 [GNU GPL v3](./LICENSE)。感谢 Hugin、Enblend、Qt、PyQt、OpenCV、天空分割与星表项目的维护者，以及提供实拍素材和反馈的摄影师。详见[第三方声明](./THIRD_PARTY_NOTICES.md)。
