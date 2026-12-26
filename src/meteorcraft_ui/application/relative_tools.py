@@ -307,10 +307,11 @@ def _parallel_alignments(sources, ids, record, backend, identity, cancelled, rep
     processes = performance.workers(parallel_align.JOB_BYTES, limit=len(jobs))
     if processes < 2 or len(jobs) < 2:
         return {}
+    message = lambda count: tr("并行定位流星照片 {v0}/{v1}", v0=count, v1=len(jobs))
+    report(message(0))
     try:
-        return parallel_align.align(
-            jobs, processes, lambda: stitch_meteor.check(cancelled),
-            lambda count: report(tr("并行定位流星照片 {v0}/{v1}", v0=count, v1=len(jobs))))
+        return parallel_align.align(jobs, processes, lambda: stitch_meteor.check(cancelled),
+                                    lambda count: report(message(count), pooled=count))
     except parallel_align.PoolFailed as error:
         logging.getLogger(__name__).warning(tr("并行定位流星照片失败，改为逐帧定位：%s"), error)
         return {}
@@ -345,9 +346,10 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
         prepared = None
         aligned = None  # frames aligned in worker processes once the external chart is verified
         outcomes = []
-        def report(message, stage=0):
+        def report(message, stage=0, pooled=0):
+            # pooled: frames already finished by worker processes, ahead of the outcome list
             if counted:
-                counted(message, 2 * len(outcomes) + stage, 2 * len(ids))
+                counted(message, 2 * (len(outcomes) + pooled) + stage, 2 * len(ids))
             elif progress:
                 progress(message)
 
