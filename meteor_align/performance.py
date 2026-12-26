@@ -13,6 +13,28 @@ def workers(bytes_per_job=512*1024**2,limit=None):
     free=available_memory();memory=1 if free is None else max(1,int(max(0,free-max(2*1024**3,free*.25))//max(bytes_per_job,1)))
     return max(1,min(requested,memory,limit or requested))
 
+STAR_JOB_BYTES=1024**3  # shortcut: estimate per star-detection worker, replace with the measured peak RSS
+_CHOICES=(1,2,4,6,8,12,16,24,32,48,64)
+
+def machine_limits(bytes_per_job=512*1024**2):
+    """Logical cores, and how many jobs of this size fit in memory right now (at most the cores)."""
+    cores=max(1,os.cpu_count() or 1);free=available_memory()
+    if free is None:return cores,cores
+    fits=int(max(0,free-max(2*1024**3,free*.25))//max(bytes_per_job,1))
+    return cores,max(1,min(cores,fits))
+
+def star_choices():
+    ceiling=machine_limits(STAR_JOB_BYTES)[1]
+    return [n for n in _CHOICES if n<ceiling]+[ceiling]
+
+def star_processes(frames):
+    """Processes for faint-star detection: the saved choice, clamped to this machine's current ceiling."""
+    from .storage import config
+    c=config();ceiling=machine_limits(STAR_JOB_BYTES)[1]
+    if c.get('performance_mode')=='eco':return 1
+    saved=c.get('star_processes','auto')
+    return max(1,min(frames,ceiling if saved=='auto' else min(saved,ceiling)))
+
 def ordered_map(fn,items,bytes_per_job=512*1024**2,limit=None):
     count=workers(bytes_per_job,limit);iterator=iter(items)
     if count==1:
