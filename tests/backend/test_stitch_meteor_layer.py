@@ -1,5 +1,4 @@
 """Small-sample meteor delivery: untouched sky and normal straight-alpha composition."""
-import os
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +17,7 @@ from meteor_align.stitch_meteor_layer import export
 from meteor_align.target_sky import reviewed_mask
 from meteor_align import target_sky, formal_meteor_export as formal
 from meteor_align import stitch_meteor_layer as meteor_layer
+from tests.tempcache import cache_root
 
 
 class StitchLayerTest(unittest.TestCase):
@@ -92,9 +92,7 @@ class StitchLayerTest(unittest.TestCase):
                 self.check_confirmed_trail(alpha_type)
 
     def check_confirmed_trail(self, alpha_type):
-        root = Path(os.getenv("METEORCRAFT_TEST_CACHE_ROOT", ".cache/meteor-layer-tests"))
-        root.mkdir(parents=True,exist_ok=True)
-        with TemporaryDirectory(dir=root) as folder:
+        with TemporaryDirectory(dir=cache_root()) as folder:
             out = Path(folder).resolve()
             source, target, pto = out/"photo.tif", out/"base.tif", out/"geometry.pto"
             profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()

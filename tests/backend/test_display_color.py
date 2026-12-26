@@ -1,5 +1,4 @@
 """Color transfer and metadata propagation in panorama display copies."""
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,14 +10,12 @@ import tifffile
 from meteor_align.display_color import (display_pixels, embedded_profile, tiff_color_options,
                                         tiff_is_linear_srgb)
 from meteor_align.final_export import image_info
+from tests.tempcache import cache_root
 
 
 class DisplayColorTests(unittest.TestCase):
     def setUp(self):
-        default_root = Path(__file__).resolve().parents[2] / ".cache" / "real-display"
-        cache_root = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", default_root))
-        cache_root.mkdir(parents=True, exist_ok=True)
-        temporary = TemporaryDirectory(prefix="display-color-", dir=cache_root)
+        temporary = TemporaryDirectory(prefix="display-color-", dir=cache_root())
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.rgba = np.broadcast_to(np.uint16([6554, 6554, 6554, 32768]), (48, 64, 4)).copy()

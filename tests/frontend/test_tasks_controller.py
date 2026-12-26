@@ -13,6 +13,7 @@ from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application.session import ProjectSession
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui.window import MainWindow
+from tests.tempcache import cache_root
 
 
 class TaskControllerTests(unittest.TestCase):
@@ -21,8 +22,7 @@ class TaskControllerTests(unittest.TestCase):
         prepare_qt()
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         cls.root = Path(__file__).resolve().parents[2]
-        cls.cache = Path(os.environ["METEORCRAFT_TEST_CACHE_ROOT"])
-        cls.cache.mkdir(parents=True, exist_ok=True)
+        cls.cache = cache_root()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=self.cache)

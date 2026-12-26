@@ -12,13 +12,12 @@ import numpy as np
 
 from meteor_align import stitch_meteor, storage
 from meteor_align.project import signature
+from tests.tempcache import cache_root
 
 
 class StitchFieldReuseTests(unittest.TestCase):
     def test_disk_hit_bad_record_and_changed_dependencies(self):
-        root = Path(os.environ.get('METEORCRAFT_TEST_CACHE_ROOT', '.cache/meteor-stitch-tests')).resolve()
-        root.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=root) as folder:
+        with TemporaryDirectory(dir=cache_root()) as folder:
             folder = Path(folder)
             pto, original, image, executable = (folder / name for name in ('a.pto', 'in.tif', 'out.tif', 'trafo'))
             original.write_bytes(b'raw')

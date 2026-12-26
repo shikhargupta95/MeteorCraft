@@ -20,6 +20,7 @@ from meteorcraft_ui.application.session import ProjectSession
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui.relative_tools import StitchReviewDialog
 from meteorcraft_ui.ui.window import MainWindow
+from tests.tempcache import cache_root
 
 
 def chart_for(record, kind=0):
@@ -37,9 +38,7 @@ class ExternalMeteorUiTests(unittest.TestCase):
 
     def setUp(self):
         root = Path(__file__).resolve().parents[2]
-        cache = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", root / ".cache" / "external-tiff-meteor"))
-        cache.mkdir(exist_ok=True, parents=True)
-        folder = TemporaryDirectory(dir=cache)
+        folder = TemporaryDirectory(dir=cache_root())
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.session = ProjectSession(root)

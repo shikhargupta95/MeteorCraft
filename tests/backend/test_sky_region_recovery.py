@@ -1,6 +1,5 @@
 """A candidate region can narrow star search but cannot validate a model."""
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -13,6 +12,7 @@ from meteor_align import analysis_cache, sky_region, sky_segment
 from meteor_align.batch_solver import run_batch_job
 from meteor_align.catalog_solver import CatalogSolver, validate_settings
 from meteor_align.project import signature
+from tests.tempcache import cache_root
 
 
 class SearchOnlySolver(CatalogSolver):
@@ -33,10 +33,7 @@ class SearchOnlySolver(CatalogSolver):
 
 class SkyRegionRecoveryTests(TestCase):
     def setUp(self):
-        root = Path(__file__).resolve().parents[2]
-        cache = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", root / ".cache" / "sky-recovery"))
-        cache.mkdir(parents=True, exist_ok=True)
-        temp = TemporaryDirectory(dir=cache, prefix="sky-recovery-")
+        temp = TemporaryDirectory(dir=cache_root(), prefix="sky-recovery-")
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
         self.photo = self.folder / "input.tif"

@@ -15,14 +15,13 @@ import tifffile
 from tests.frontend.package_fixture import read_project, write_project
 from meteorcraft_ui.application import calibration_actions, reference_actions
 from meteorcraft_ui.application.session import ProjectError, ProjectSession
+from tests.tempcache import cache_root
 
 
 class MeteorSessionTest(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[2]
-        cache = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", root / ".cache" / "meteor-data"))
-        cache.mkdir(parents=True, exist_ok=True)
-        temp = TemporaryDirectory(prefix="meteor-session-", dir=cache)
+        temp = TemporaryDirectory(prefix="meteor-session-", dir=cache_root())
         self.addCleanup(temp.cleanup)
         self.root = root
         self.folder = Path(temp.name)

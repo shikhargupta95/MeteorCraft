@@ -21,6 +21,7 @@ from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui.import_dialog import ImportMaterialsDialog
 from meteorcraft_ui.ui.theme import apply_theme
 from meteorcraft_ui.ui.window import MainWindow
+from tests.tempcache import cache_root
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,8 +32,7 @@ class MaterialControllerTests(unittest.TestCase):
         prepare_qt()
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         apply_theme(cls.app)
-        cls.cache = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", ROOT / ".cache" / "materials-tests"))
-        cls.cache.mkdir(parents=True, exist_ok=True)
+        cls.cache = cache_root()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="import-gui-", dir=self.cache)
