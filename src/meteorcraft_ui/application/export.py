@@ -12,7 +12,7 @@ from .preparation import processing_snapshot
 
 EXPORT_KINDS = ("export_inspect", "export_preview", "export_run")
 EXPORT_VIEWS = ("base", "meteors", "composite", "range")
-HA_OUTPUTS = {"ha_merged": tr("单通道 Hα 合并 TIFF"), "ha_aligned": tr("各片独立对齐 Hα TIFF"), "ha_rgb": tr("Hα 合成 RGB TIFF")}
+HA_OUTPUTS = {"base_tif": tr("全景底图 TIFF（16 位）"), "ha_merged": tr("单通道 Hα 合并 TIFF"), "ha_aligned": tr("各片独立对齐 Hα TIFF"), "ha_rgb": tr("Hα 合成 RGB TIFF")}
 DEFAULT_SETTINGS = {"route": "B", "output_directory": "", "background": True, "meteor_layer_only": False,
                     "bits": 16, "percent": 100, "width": None, "include_base": False, "include_meteors": True,
                     **dict.fromkeys(HA_OUTPUTS, False)}
@@ -63,7 +63,7 @@ def input_snapshot(project, path, backend, route, settings=None):
     metadata = mapping(current.get("meteorcraft_ui"))
     selected = mapping(metadata.get("selected_reference"))
     from .ha import shared_state, adopted_record, DEFAULT_SETTINGS as HA_DEFAULTS
-    state = shared_state(current) if metadata.get("ha") else {}
+    state = shared_state(current)
     ready = [row for row in state.get("layers", []) if isinstance(row, dict) and row.get("status") == "ready"
              and row.get("model") and isinstance(row.get("signature"), list) and len(row["signature"]) == 2]
     # Delivery consumes the applied Hα recipe even if a later draft has been edited.
@@ -78,13 +78,7 @@ def input_snapshot(project, path, backend, route, settings=None):
                       separation=row.get("separation", 50),
                       background_samples=row["background_samples"]) for row in effect["layers"]]
     extra = {}
-    if ready and state.get("base"):
-        stitch = adopted_record(current)
-        if stitch:
-            from meteor_align.target_sky import matches
-            stitch["_project_path"] = str(path)
-            if matches(current):
-                stitch["_sky_mask"] = metadata["target_sky_mask"]
+    if state.get("base"):
         has_meteors = any(backend.enabled(row, "meteor") and (
             row.get("polygons") or any(c.get("decision") == "accepted" for c in
                                        (row.get("stitch_alignment") or {}).get("candidates", [])))
@@ -93,8 +87,16 @@ def input_snapshot(project, path, backend, route, settings=None):
             has_meteors = any(c.get("status") == "accepted" for frame in review_for(current).get("frames", {}).values()
                               for c in frame.get("candidates", []))
         ha_only = (not has_meteors or not (settings or {}).get("include_meteors", True))
-        extra = dict(ha=dict(base=state["base"], layers=ready, settings={**HA_DEFAULTS, **state.get("settings", {})},
-                             stitch=stitch), ha_only=ha_only, has_meteors=has_meteors)
+        # An adopted base with nothing else to deliver (no Hα, no meteors) can still export the base itself.
+        if ready or ha_only:
+            stitch = adopted_record(current)
+            if stitch:
+                from meteor_align.target_sky import matches
+                stitch["_project_path"] = str(path)
+                if matches(current):
+                    stitch["_sky_mask"] = metadata["target_sky_mask"]
+            extra = dict(ha=dict(base=state["base"], layers=ready, settings={**HA_DEFAULTS, **state.get("settings", {})},
+                                 stitch=stitch), ha_only=ha_only, has_meteors=has_meteors)
     if spherical_reference(current) or extra.get("ha_only"):
         snapshot = processing_snapshot(current, backend, "meteor", mode)
         return dict(snapshot={"sources": snapshot["sources"], "reference": snapshot.get("reference"),

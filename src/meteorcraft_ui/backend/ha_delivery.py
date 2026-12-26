@@ -1,5 +1,6 @@
 """Stage the selected Hα products together with any requested meteor products."""
 from meteor_align.i18n import tr
+import shutil
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -131,8 +132,8 @@ def run(backend, request, progress, cancelled):
         try:
             parent = _delivery_parent(request, backend.storage.persistent_path)
             if not selected:
-                raise ValueError(tr("请勾选要导出的 Hα TIFF。"))
-            if not included and any(key != "ha_aligned" for key in selected):
+                raise ValueError(tr("请勾选要导出的 TIFF。"))
+            if not included and any(key not in ("ha_aligned", "base_tif") for key in selected):
                 raise ValueError(tr("请在 Hα 页勾选至少一个已配准的叠加图层。"))
             report["items"].extend(dict(key=k, label=HA_OUTPUTS[k], width=size[0], height=size[1], bits=bits)
                                    for k in selected)
@@ -170,11 +171,11 @@ def run(backend, request, progress, cancelled):
                 source_path = base_path = resolve()
                 transform = coordinates(native, size)
                 grid_step, grid_origin = transform
-                if "ha_rgb" in selected:
+                if "ha_rgb" in selected or "base_tif" in selected:
                     # Compute the draft gain in original coordinates so masks, samples
                     # and star protection stay registered even at a custom width.
                     recipe = frozen
-                    if not recipe:
+                    if not recipe and "ha_rgb" in selected:
                         pairs, params = ha_output._composition_options(
                             source_path, included, state["settings"], None, cancelled)
                         plane = root / "gain.tif"
@@ -227,6 +228,10 @@ def run(backend, request, progress, cancelled):
                         if row.get("export_error"):
                             raise ValueError(row["export_error"])
                     paths = [Path(row["output"]) for row in rows]
+                elif key == "base_tif":
+                    path = stage / "全景底图.tif"
+                    shutil.copyfile(base_path, path)
+                    paths = [path]
                 elif key == "ha_rgb":
                     destination = (stage / "Hα_合成.tif" if ref else
                                    ha_output._next_output(stage, source_path.stem + "_Ha_合成"))
@@ -242,10 +247,10 @@ def run(backend, request, progress, cancelled):
                     with tifffile.TiffFile(path) as tif:
                         page = tif.pages[0]
                         if ((page.imagewidth, page.imagelength) != size
-                                or page.bitspersample != bits or page.compression.name != "LZW"
+                                or page.bitspersample != (16 if key == "base_tif" else bits) or page.compression.name != "LZW"
                                 or (key == "ha_merged" and page.samplesperpixel != 1)
                                 or (key == "ha_aligned" and (page.samplesperpixel != 4 or tuple(page.extrasamples) != (2,)))
-                                or (key == "ha_rgb" and page.samplesperpixel not in (3, 4))):
+                                or (key in ("ha_rgb", "base_tif") and page.samplesperpixel not in (3, 4))):
                             raise ValueError(tr("Hα 输出规格不符：{v0}", v0=path.name))
                         files.append(dict(key=key, filename=path.name, bits=page.bitspersample,
                                           width=page.imagewidth, height=page.imagelength))
