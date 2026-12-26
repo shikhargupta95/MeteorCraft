@@ -368,13 +368,15 @@ class _StitchReviewPhoto(W.QWidget):
 
 
 class StitchReviewDialog(W.QDialog):
-    def __init__(self, parent, backend, reference, target, load_source, commit, review_state, preview=None):
+    def __init__(self, parent, backend, reference, target, load_source, commit, review_state, preview=None, warm=None):
         super().__init__(parent)
         self.resize(960, 760)
         self._load_source = load_source
         self._commit = commit
         self._review_state = review_state
         self._preview = preview
+        self._warm = warm
+        self._warming = None
         self._previewed = set()
         self._history = []
         self._photo = None
@@ -415,6 +417,9 @@ class StitchReviewDialog(W.QDialog):
         self.editor = photo.editor
         self._saved = deepcopy(self.editor.rows)
         self.target = (source_id, self.editor.choice.currentText())
+        if self._warm and not self._warming and any(row["id"].startswith("manual:") for row in self.editor.rows):
+            self._warming = _RegionPreviewJob(self._warm, self)
+            self._warming.start()
         self.editor.choice.currentTextChanged.connect(self._selected)
         self.setWindowTitle(tr("星点定位 · {source_id}", source_id=source_id))
         self.message.hide()
@@ -445,6 +450,9 @@ class StitchReviewDialog(W.QDialog):
     def done(self, result):
         if self._photo.preview:
             self._photo.preview.stop()
+        if self._warming:
+            self._warming.cancelled.set()
+            self._warming.wait()
         super().done(result)
 
     def _unpreviewed(self):

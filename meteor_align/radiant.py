@@ -194,9 +194,8 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True, directio
     rng = np.random.default_rng(seed)
     groups = [usable[g] for g in merge_tracks(starts[usable], ends[usable],
                                               None if frames is None else frames[usable], sigma[usable])]
-    if direction is None:
-        result = _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, samples, randomised)
-    else:
+    result = _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, samples, randomised)
+    if direction is not None:  # solved first all the same: it leaves rng where the second radiant expects it
         result = _at(direction, ids, starts, ends, sigma, directed, frames, groups)
     result.update(star_trails=[ids[i] for i in np.flatnonzero(stars)],
                   merged=[[ids[i] for i in g] for g in groups if len(g) > 1])

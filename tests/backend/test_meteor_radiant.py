@@ -256,6 +256,16 @@ class UserRadiantTests(unittest.TestCase):
                          (True, automatic["inliers"], [automatic["ra_deg"], automatic["dec_deg"]]))
         self.assertNotIn("sigma_deg", record)
 
+    def test_the_second_radiant_is_the_same_as_the_automatic_runs(self):
+        rng = np.random.default_rng(9)
+        rows = sources(14, 0)
+        for index in range(7):
+            ends = shower(rng, rng.uniform(8, 20), rng.uniform(4, 8), ray(120, 45))
+            rows.append(dict(id=f"g{index}", path=f"g{index}.tif", stitch_alignment=model([candidate(1, ends)])))
+        automatic = select(rows)
+        record = select(rows, user=[automatic["ra_deg"], automatic["dec_deg"]])
+        self.assertEqual(record["second"], automatic["second"])
+
     def test_a_moved_radiant_reselects_but_never_the_users_own_choices(self):
         rows = sources()
         items(rows)[0].update(decision="accepted", manual=True)

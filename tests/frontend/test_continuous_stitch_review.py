@@ -187,12 +187,13 @@ class PreviewBeforeConfirmTests(unittest.TestCase):
             return np.full((20, 30, 4), 200, np.uint8), False
 
         self.broken = False
+        self.warmed = []
         backend = SimpleNamespace(project=SimpleNamespace(
             read_preview=lambda _: (np.zeros((64, 64, 3), np.uint8), (64, 64)), display_rgb=lambda image: image))
         state = lambda: ([("A", r["id"]) for r in self.sources["A"]["stitch_alignment"]["candidates"]
                           if r.get("decision", "pending") == "pending"], [], [], [], 0)
         self.dialog = StitchReviewDialog(None, backend, "", ("A", "manual:0"), self.sources.__getitem__,
-                                         self.commit, state, preview)
+                                         self.commit, state, preview, self.warmed.append)
         self.addCleanup(self.dialog.close)
 
     def finish(self):
@@ -234,6 +235,10 @@ class PreviewBeforeConfirmTests(unittest.TestCase):
         self.assertIn("天空遮罩", d._photo.preview.status.text())
         d.primary.click()
         self.assertEqual(self.commit.call_count, 1)
+
+    def test_a_hand_added_candidate_warms_the_preview_up_once(self):
+        self.assertTrue(self.dialog._warming.wait(5000))
+        self.assertEqual(len(self.warmed), 1)
 
     def test_other_candidates_need_no_preview_but_can_open_one(self):
         d = self.dialog

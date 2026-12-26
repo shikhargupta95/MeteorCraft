@@ -4,7 +4,7 @@ from meteor_align.i18n import tr
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 
 from PyQt5 import QtCore, QtWidgets as W
 
@@ -143,7 +143,7 @@ class RelativeTools(QtCore.QObject):
 
     def review_stitch(self, source_id, candidate_id=""):
         from meteor_align import stitch_meteor
-        from meteor_align.stitch_meteor_layer import region_preview
+        from meteor_align.stitch_meteor_layer import region_preview, warm_region_preview
         from .ui.relative_tools import StitchReviewDialog
         try:
             captured = self._capture()
@@ -176,11 +176,25 @@ class RelativeTools(QtCore.QObject):
 
             cache = {}  # the decoded base and sky mask, for as long as the dialog is open
 
+            lock = Lock()  # a preview asked for during the warm-up waits for it instead of repeating it
+
+            def locked(cancelled, work):
+                while not lock.acquire(timeout=.1):
+                    stitch_meteor.check(cancelled)
+                try:
+                    return work()
+                finally:
+                    lock.release()
+
             def preview(key, rows, candidate, cancelled):
-                return region_preview(captured[2], key, rows, candidate, cancelled, cache)
+                return locked(cancelled, lambda: region_preview(
+                    captured[2], key, rows, candidate, cancelled, cache))
+
+            def warm(cancelled):
+                locked(cancelled, lambda: warm_region_preview(captured[2], cancelled, cache))
 
             dialog = StitchReviewDialog(self.window, backend, reference, (source_id, candidate_id),
-                                        load_source, commit, page.stitch_review_state, preview)
+                                        load_source, commit, page.stitch_review_state, preview, warm)
             try:
                 if dialog.exec_() == W.QDialog.Accepted:
                     if page.dialog.isVisible():

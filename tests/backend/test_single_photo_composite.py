@@ -195,6 +195,14 @@ class SinglePhotoCompositeTests(unittest.TestCase):
         self.assertEqual(rows[2]["decision"], "pending")  # previewing decides nothing
         self.assertEqual({key[0] for key in cache}, {"base", "sky"})
 
+    def test_warm_up_fills_what_the_region_preview_reads(self):
+        from meteor_align.stitch_meteor_layer import warm_region_preview
+        row = self.row(self.source)
+        scene, cache = self.scene(row), {}
+        warm_region_preview(scene, running, cache)
+        with patch.object(target_sky, "load_meteor_mask", side_effect=AssertionError("decoded again")):
+            region_preview(scene, "frame", row["stitch_alignment"]["candidates"], "M1", running, cache)
+
     def test_region_preview_says_when_nothing_would_show(self):
         row = self.row(self.source)
         rows = row["stitch_alignment"]["candidates"]
