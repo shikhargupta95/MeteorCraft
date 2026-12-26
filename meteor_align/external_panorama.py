@@ -35,6 +35,12 @@ def verified_chart(record):
         quality = chart["verification"]
         size = chart["size"]
         indices = chart.get("fit_peak_indices", [])
+        if "distortion" in chart:  # a single-photo base: lens terms within fit_camera's bounds, its own stars
+            lens, stars = chart["distortion"], np.asarray(chart["stars"], dtype=float)
+            if (chart["kind"] != 0 or type(lens) is not list or len(lens) != 2 or not np.isfinite(lens).all()
+                    or abs(lens[0]) > .7 or abs(lens[1]) > .4 or stars.ndim != 2 or stars.shape[1] != 2
+                    or not 17 <= len(stars) <= 2500 or not np.isfinite(stars).all()):
+                return None
         if (type(indices) is not list or len(indices) > 2500 or
                 any(type(i) is not int or not 0 <= i < 2500 for i in indices)
                 or type(quality["training_stars"]) is not int or type(quality["holdout_stars"]) is not int):
@@ -51,6 +57,84 @@ def verified_chart(record):
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
     return chart
+
+
+def photo_chart(model):
+    """The chart of a single rectilinear photo, exactly as stitch_stars.solve_photo modelled it."""
+    if model["kind"] != "rectilinear":
+        return None
+    size = np.asarray(model["size"], dtype=float)
+    params = np.asarray(model["params"], dtype=float)
+    return dict(kind=0, size=model["size"], center=((size-1)/2 + params[4:6]*size).tolist(),
+                scale=float(model["focal"]*np.exp(params[3])), pose=model["orientation"],
+                distortion=params[6:8].tolist())
+
+
+def _photo_base(record, catalog, hip, cancelled):
+    """A single-photo base's chart from its own plate solve, checked on catalog stars that solve reserved.
+
+    The check uses the stars the solve detected, not the brightest canvas peaks: on a light-polluted
+    base those peaks are mostly not stars (external-pano.tif: 3 holdouts among peaks, 30 among stars).
+    """
+    try:
+        model, points, _ = solve_photo(record["image"], cancelled)
+    except ValueError:
+        return None
+    chart = photo_chart(model)
+    if chart is None or chart["size"] != record["size"]:
+        return None
+    unit = _unit(record["size"])
+    reserved = hip % 4 == 0
+    i, used, _ = _pairs(chart, catalog[~reserved], points, cKDTree(points), 2.1 * unit)
+    world, stars = catalog[reserved], points[np.setdiff1d(np.arange(len(points)), used)]
+    tree = cKDTree(stars)
+    h, _, d = _pairs(chart, world, stars, tree, 2.6 * unit)
+    if (len(i) < 12 or len(h) < 5 or np.median(d) > 1.55 * unit or np.percentile(d, 95) > 3 * unit
+            or _excess(chart, world, stars, tree, 2.6 * unit, d) < 3.3):
+        return None
+    chart.update(verification=_quality(len(i), d), stars=np.round(points, 2).tolist())
+    return chart
+
+
+def verify_photo_frame(photo, points, chart):
+    """Rotate the frame's own solve onto stars it shares with a single-photo base; every 4th pair is held out.
+
+    Rotation only: on 67 frames and three bases a full camera refit was more precise on average but
+    sometimes diverged (p95 up to 209 px), while rotation passed every frame with enough shared stars.
+    """
+    unit = _unit(chart["size"])
+    targets = np.asarray(chart["stars"], dtype=float)  # the base's own detected stars, not canvas peaks
+    rays = camera_rays(points, np.asarray(photo["size"]), photo["kind"], photo["focal"],
+                       np.asarray(photo["params"])) @ np.asarray(photo["orientation"])
+    source, target, _ = _pairs(chart, rays, targets, cKDTree(targets), 3 * unit)
+    order = np.argsort(source)
+    source, target = source[order], target[order]
+    hold = np.arange(len(source)) % 4 == 0
+    train = np.flatnonzero(~hold)
+    if len(train) < 10 or hold.sum() < 5:
+        raise ValueError(tr("外部全景重叠星场的共同星点不足（拟合星 {v0} 颗，独立核对星 {v1} 颗）。",
+                            v0=len(train), v1=int(hold.sum())))
+    base = chart_rays(targets[target], chart)
+    for _ in range(3):  # Drop training outliers (wrong pairs), then refit.
+        turn = rotation(rays[source[train]], base[train])
+        error = np.linalg.norm(chart_pixels(rays[source[train]] @ turn, chart) - targets[target[train]], axis=1)
+        middle = np.median(error)
+        keep = error <= max(middle + 3 * 1.4826 * np.median(np.abs(error - middle)), 1.5 * unit)
+        if keep.all() or keep.sum() < 10:
+            break
+        train = train[keep]
+    model = dict(camera={**photo, "orientation": (np.asarray(photo["orientation"]) @ turn).tolist()}, chart=chart)
+    measured = targets[target[hold]]
+    predicted = forward(points[source[hold]], model)
+    errors = np.linalg.norm(measured - predicted, axis=1)
+    if (not np.isfinite(errors).all() or np.median(errors) > 1.6 * unit
+            or np.percentile(errors, 95) > 3 * unit):
+        raise ValueError(tr("外部全景的 {v0} 颗独立星核对未通过，无法可靠对齐。", v0=len(errors)))
+    model["original_pairs"] = [dict(source=points[s].tolist(), canvas=targets[t].tolist())
+                               for s, t in zip(source[train], target[train])]
+    model["holdout"] = [dict(source=points[s].tolist(), target=m.tolist(), predicted=p.tolist())
+                        for s, m, p in zip(source[hold], measured, predicted)]
+    return model, _quality(len(train), errors)
 
 
 def _triangles(points, neighbors=9):
@@ -466,10 +550,14 @@ def solve(path, record, cancelled, progress):
     chart = verified_chart(record)
     if chart is None:
         progress(tr("正在由共同星点识别外部全景投影"))
-        chart = discover(size, targets, catalog, table[:, 5], hip, ids, cancelled)
+        chart = (_photo_base(record, catalog, hip, cancelled)
+                 or discover(size, targets, catalog, table[:, 5], hip, ids, cancelled))
         chart["image_signature"] = before
     progress(tr("正在外部全景上独立核对留出星"))
-    model, metrics = verify_frame(photo, points, seeds, chart, targets, catalog, table[:, 5], hip, source, ids)
+    if "distortion" in chart:
+        model, metrics = verify_photo_frame(photo, points, chart)
+    else:
+        model, metrics = verify_frame(photo, points, seeds, chart, targets, catalog, table[:, 5], hip, source, ids)
     check(cancelled)
     if signature(record["image"]) != before:
         raise ValueError(tr("定位期间外部全景 TIFF 已变化，请重新选择底图。"))

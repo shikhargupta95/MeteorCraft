@@ -117,6 +117,51 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
                 panorama.verify_frame(self.photo, self.points, self.seeds, chart, random_peaks,
                                       self.world, self.mag, self.hip, order, order)
 
+    def photo_base(self, folder):
+        """A rectilinear single-photo base with lens terms, pointing near the frame."""
+        size = [1100, 760]
+        turn = Rotation.from_euler("yx", [7, -4], degrees=True).as_matrix()
+        model = dict(kind="rectilinear", size=size, focal=620., params=[0, 0, 0, .03, .01, -.012, .06, -.03],
+                     orientation=(turn @ self.photo["orientation"]).tolist())
+        chart = panorama.photo_chart(model)
+        pixels = chart_pixels(self.world, chart)
+        seen = np.isfinite(pixels).all(axis=1) & ((pixels > 30) & (pixels < np.asarray(size) - 30)).all(axis=1)
+        path = Path(folder) / "single-photo.tif"
+        tifffile.imwrite(path, stars_on_canvas(size, pixels[seen], self.mag[seen]), photometric="rgb", extrasamples="unassalpha")
+        record = dict(flavor="external", size=size, image=str(path), image_signature=signature(path))
+        return record, model, pixels[seen], seen
+
+    def test_photo_chart_reproduces_the_camera_model_with_lens_terms(self):
+        with TemporaryDirectory() as folder:
+            _, model, pixels, seen = self.photo_base(folder)
+        chart = panorama.photo_chart(model)
+        world = camera_rays(pixels, np.asarray(model["size"], float), "rectilinear", model["focal"],
+                            np.asarray(model["params"])) @ np.asarray(model["orientation"])
+        np.testing.assert_allclose(world, self.world[seen], atol=1e-9)
+        np.testing.assert_allclose(chart_pixels(world, chart), pixels, atol=1e-6)
+        self.assertIsNone(panorama.photo_chart({**model, "kind": "equidistant"}))
+
+    def test_single_photo_base_is_charted_from_its_own_solve(self):
+        with TemporaryDirectory() as folder:
+            record, model, pixels, seen = self.photo_base(folder)
+            solved = {record["image"]: (model, pixels, self.seeds)}
+            frame = (self.photo, self.points, self.seeds)
+            with (patch.object(panorama, "engine", return_value=self.catalog),
+                  patch.object(panorama, "solve_photo", side_effect=lambda path, _: solved.get(path, frame)),
+                  patch.object(panorama, "discover", side_effect=AssertionError("a single photo needs no discovery"))):
+                result, quality, chart = panorama.solve("source-frame.tif", record, lambda: False, lambda _: None)
+            self.assertEqual(chart["distortion"], model["params"][6:8])
+            self.assertGreaterEqual(quality["holdout_stars"], 5)
+            self.assertLess(quality["holdout_p95_px"], .1)
+            np.testing.assert_allclose(forward(self.points[seen], result), pixels, atol=.1)
+            held = {tuple(row["source"]) for row in result["holdout"]}
+            self.assertFalse(held.intersection(tuple(row["source"]) for row in result["original_pairs"]))
+            record["external_chart"] = json.loads(json.dumps(chart))
+            self.assertEqual(panorama.verified_chart(record), record["external_chart"])
+            for changed in (dict(kind=4), dict(distortion=[.9, 0.]), dict(distortion=[0.]),
+                            dict(stars=[[1., 2.]]), dict(stars=[[float("nan"), 1.]] * 20)):
+                self.assertIsNone(panorama.verified_chart({**record, "external_chart": {**chart, **changed}}))
+
     def test_blank_target_and_invalid_saved_models_are_rejected(self):
         with TemporaryDirectory() as folder:
             record, _ = self.make_record(folder, 2)

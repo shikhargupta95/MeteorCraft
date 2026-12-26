@@ -109,7 +109,26 @@ def chart_rays(points, chart):
     if "axes" in chart:
         plane = plane @ chart["axes"]
     rays = _plane_rays(plane, chart["kind"])
+    if "distortion" in chart:
+        rays = _distort(rays, chart["distortion"])
     return rays @ chart["pose"] if "pose" in chart else rays
+
+
+def _distort(rays, coefficients, inverse=False):
+    """Radial lens terms of stitch_stars.camera_rays on a rectilinear chart (a single-photo base)."""
+    k1, k2 = coefficients
+    rays = np.asarray(rays, dtype=float)
+    radius = np.hypot(rays[:, 0], rays[:, 1])
+    angle = np.arctan2(radius, rays[:, 2])
+    if inverse:
+        target, angle = angle, angle.copy()
+        for _ in range(8):  # Newton on a(1 + k1 a^2 + k2 a^4) = target; monotone per solve_photo
+            angle -= (angle*(1+k1*angle**2+k2*angle**4)-target) / (1+3*k1*angle**2+5*k2*angle**4)
+        moved = angle
+    else:
+        moved = angle*(1+k1*angle**2+k2*angle**4)
+    ratio = np.sin(moved) / np.maximum(radius, 1e-12)
+    return np.column_stack([rays[:, :2]*ratio[:, None], np.cos(moved)])
 
 
 def _plane_rays(plane, kind):
@@ -129,6 +148,8 @@ def _plane_rays(plane, kind):
 def chart_pixels(rays, chart):
     if "pose" in chart:
         rays = np.asarray(rays) @ np.asarray(chart["pose"]).T
+    if "distortion" in chart:
+        rays = _distort(rays, chart["distortion"], inverse=True)
     x,y,z=np.asarray(rays).T
     kind=chart['kind']
     with np.errstate(divide='ignore',invalid='ignore'):
