@@ -182,7 +182,7 @@ class PictureTests(unittest.TestCase):
         blended = store.composite(base, (64, 64), item, source, (64, 64))
         self.assertEqual((200, 100), (blended[30, 30, 0], blended[2, 2, 0]))
         preview = store.composite(base, (64, 64), item, source[..., :3], (64, 64), selected_only=False)
-        self.assertAlmostEqual(200, float(preview[30, 30, 0]), delta=1)
+        self.assertAlmostEqual(150, float(preview[30, 30, 0]), delta=1)  # whole frame at half strength
 
 
 if __name__ == '__main__':
