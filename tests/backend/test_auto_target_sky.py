@@ -112,5 +112,105 @@ class TestAutoSky(unittest.TestCase):
             candidate["decision"] = "rejected"
             np.testing.assert_array_equal(target_sky.load_mask(project,formal=True),matte)
 
+
+def blue_is_sky(rgb):
+    return np.where(rgb[..., 2] > rgb[..., 0], .999, .001).astype(np.float32)
+
+
+class GeneratedMaskTests(unittest.TestCase):
+    """generate() on small adopted images, with the model replaced by a colour rule."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        yy, xx = np.mgrid[:300, :400]
+        self.sky = np.hypot(xx - 200, yy - 150) < 45  # a zenith-centred sky inside a ring of ground
+        self.image = np.where(self.sky[..., None], np.uint8([100, 135, 163]), np.uint8([121, 68, 24]))
+
+    def record(self, pixels=None, name="base.tif", **options):
+        path = self.folder / name
+        pixels = self.image if pixels is None else pixels
+        tifffile.imwrite(path, pixels, photometric="rgb", **options)
+        return dict(image=str(path), size=[pixels.shape[1], pixels.shape[0]], image_signature=signature(path))
+
+    def generate(self, record, chart, predict=blue_is_sky):
+        with patch.object(module, "geometry", return_value=(chart, None, [])), \
+                patch.object(module, "_predict", side_effect=predict) as model:
+            return module.generate(record, lambda: False), model.call_count
+
+    def test_centred_panorama_is_judged_from_radial_views(self):
+        (matte, uncertain), calls = self.generate(self.record(), dict(kind=4, center=[200, 150]))
+        self.assertEqual(calls, 16)
+        self.assertEqual(int(matte[150, 200]), 255)
+        self.assertEqual(int(matte[10, 10]), 0)
+        self.assertGreater((matte[self.sky] == 255).mean(), .97)
+        self.assertGreater((matte[~self.sky] == 0).mean(), .97)
+        self.assertEqual(matte.dtype, np.uint8)
+        self.assertEqual(uncertain.shape, matte.shape)
+
+    def test_views_that_leave_the_image_are_skipped(self):
+        _, calls = self.generate(self.record(), dict(kind=4, center=[200, 150]),
+                                 predict=blue_is_sky)
+        cut = self.image.copy()
+        alpha = np.full((300, 400), 255, np.uint8)
+        alpha[:, 260:] = 0
+        record = self.record(np.dstack((cut, alpha)), "cut.tif", extrasamples="unassalpha")
+        (matte, _), fewer = self.generate(record, dict(kind=4, center=[200, 150]))
+        self.assertLess(fewer, calls)
+        self.assertFalse(matte[:, 260:].any())
+
+    def test_unusable_images_are_refused_with_a_reason(self):
+        chart = dict(kind=0)
+        record = self.record()
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            self.generate(dict(record, image_signature=["stale"]), chart)
+        with self.assertRaisesRegex(ValueError, "尺寸或颜色通道"):
+            self.generate(dict(record, size=[1, 1]), chart)
+        floats = self.record(self.image.astype(np.float32), "float.tif")
+        with self.assertRaisesRegex(ValueError, "位深"):
+            self.generate(floats, chart)
+
+        def broken(_):
+            raise RuntimeError("native inference failed")
+
+        with self.assertRaisesRegex(ValueError, "无法生成天空遮罩"):
+            self.generate(record, chart, predict=broken)
+
+        def touched(rgb):
+            Path(record["image"]).write_bytes(Path(record["image"]).read_bytes() + b"x")
+            return blue_is_sky(rgb)
+
+        with self.assertRaisesRegex(ValueError, "计算遮罩期间"):
+            self.generate(record, chart, predict=touched)
+
+    def test_too_little_coverage_is_refused(self):
+        rgb = np.zeros((300, 400, 3), np.uint16)
+        valid = np.zeros((300, 400), bool)
+        valid[:4, :4] = True
+        with self.assertRaisesRegex(ValueError, "覆盖太小"):
+            module._whole(rgb, valid, lambda: False)
+        valid = np.zeros((300, 400), bool)
+        valid[[0, -1], :10] = True
+        valid[:10, [0, -1]] = True
+        with self.assertRaisesRegex(ValueError, "透明区域过多"):
+            module._whole(rgb, valid, lambda: False)
+
+    def test_model_output_outside_the_probability_range_is_refused(self):
+        with patch.object(module.sky_segment, "_infer", return_value=np.full((320, 320), 2., np.float32)):
+            with self.assertRaisesRegex(ValueError, "输出无效"):
+                module._predict(np.zeros((320, 320, 3), np.uint16))
+
+    def test_native_masks_keep_clear_pixels_clear(self):
+        alpha = np.full((300, 400), 255, np.uint8)
+        alpha[:, :50] = 0
+        record = self.record(np.dstack((self.image, alpha)), "native.tif", extrasamples="unassalpha")
+        small = np.full((150, 200), 255, np.uint8)
+        matte, flags = module._native_masks(record["image"], record["size"], (small, small), lambda: False)
+        self.assertEqual(matte.shape, (300, 400))
+        self.assertFalse(matte[:, :50].any())
+        self.assertTrue((flags[:, 50:] == 255).all())
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

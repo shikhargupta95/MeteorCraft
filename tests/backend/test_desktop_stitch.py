@@ -17,6 +17,7 @@ from scipy.spatial.transform import Rotation
 import pano_fixture as fx
 from meteor_align import desktop_framing as framing
 from meteor_align import desktop_stitch as stitch
+from meteor_align import surround_framing
 from meteor_align.hugin_geometry import tool
 from meteor_align.preview_seams import PreviewSeams
 
@@ -322,6 +323,29 @@ class SurroundingStitch(unittest.TestCase):
         alpha = alpha_channel(plain["tiff"])
         middle = alpha.shape[0] // 2
         self.assertGreater(alpha[middle - 2:middle + 2, middle - 2:middle + 2].min(), 0)
+
+    def test_saved_surround_preview_rotates_with_its_composition(self):
+        with patch("meteor_align.sky_segment.segment_probability", self.segmentation):
+            result = self.preview("surround", None)
+        source = result["tiff"].read_bytes()
+        scale = surround_framing.safe_scale(alpha_channel(result["tiff"]))
+        self.assertTrue(.5 < scale <= 1)
+        folder = self.scene.folder()
+        output, composition, native = surround_framing.rotated_preview(
+            folder, source, result["composition"], result["native_size"], 40., scale)
+        turned = alpha_channel(output)
+        self.assertEqual(turned.shape, alpha_channel(result["tiff"]).shape)
+        _, _, bounds, _, _ = stitch._composition_parts(composition)
+        ys, xs = np.nonzero(turned)
+        self.assertEqual(bounds.tolist(), [[xs.min(), ys.min()], [xs.max(), ys.max()]])
+        self.assertEqual(native, tuple(round(n / scale) for n in result["native_size"]))
+        self.assertNotEqual(composition, result["composition"])
+        with self.assertRaisesRegex(ValueError, "方形底图"):
+            surround_framing.safe_scale(np.zeros((10, 10)))
+        level = self.preview("local", "equirectangular")
+        with self.assertRaisesRegex(ValueError, "小星球"):
+            surround_framing.rotated_preview(self.scene.folder(), level["tiff"].read_bytes(),
+                                             level["composition"], level["native_size"], 10., 1.)
 
     def test_surround_explains_a_missing_model_or_unusable_coverage(self):
         with patch("meteor_align.sky_segment.segment_probability", return_value=None):
