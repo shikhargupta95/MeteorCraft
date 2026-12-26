@@ -368,6 +368,15 @@ class UserRadiantTests(unittest.TestCase):
 
 
 class NotMeteorTests(unittest.TestCase):
+    def test_ticking_a_radiant_never_accepts_a_non_meteor(self):
+        # A non-meteor can carry a stale radiant_id; only the user's own tick may blend it.
+        record = dict(radiants=[dict(ticked=True)])
+        smear = dict(id="c1", radiant_id=1, not_meteor="star_smear", decision="rejected", auto=True)
+        ticked = dict(id="c2", radiant_id=1, not_meteor="satellite", decision="accepted")  # the user's tick
+        with patch.object(module, "_visible", return_value=True):
+            module.decide([(None, smear), (None, ticked)], record, None)
+        self.assertEqual((smear["decision"], ticked["decision"]), ("rejected", "accepted"))
+
     def test_a_smear_and_a_blinking_light_are_rejected_and_do_not_vote(self):
         rows = sources()
         items(rows)[0]["smear"] = True
