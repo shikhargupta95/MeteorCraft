@@ -185,6 +185,21 @@ class DirectTiffAlignmentTests(TestCase):
                                      check, lambda _: None)
         self.assertEqual(cv2.getNumThreads(), threads)
 
+    def test_parallel_thumbnail_features_match_serial_and_keep_order(self):
+        base = cv2.GaussianBlur(self.rng.integers(0, 65536, (400, 500, 3), dtype=np.uint16), (0, 0), 1.5)
+        paths = [self.write(f'f{i}.tif', np.roll(base, 5 * i, axis=1)) for i in range(4)]
+        runs = []
+        for count in (1, 4):
+            messages = []
+            with patch('meteor_align.performance.workers', return_value=count):
+                runs.append((panorama_matches._proxy_features(LuminanceReader(paths), lambda: None,
+                                                              messages.append), messages))
+        (serial, _), (parallel, messages) = runs
+        for a, b in zip(serial, parallel):
+            np.testing.assert_array_equal(a.xy, b.xy)
+            np.testing.assert_array_equal(a.descriptors, b.descriptors)
+        self.assertEqual(sum(m.endswith('/4 张') and '提取' in m for m in messages), 4)
+
     def test_prepare_matches_times_real_pair_matching_without_working_images(self):
         height, width = 384, 512
         pixels = self.rng.integers(0, 65536, (height, width, 3), dtype=np.uint16)

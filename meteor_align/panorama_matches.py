@@ -64,6 +64,7 @@ def _tile_features(proxy, sift, check, mask=None):
 
 
 def _proxy_features(originals, check, progress):
+    from .performance import ordered_map
     indices = range(len(originals.paths))
 
     def read(index):
@@ -73,18 +74,22 @@ def _proxy_features(originals, check, progress):
     with ThreadPoolExecutor(max_workers=4) as pool:
         for number, _ in enumerate(pool.map(read, indices), 1):
             progress(tr("读取原片缩略亮度 · {number}/{v1} 张", number=number, v1=len(indices)))
-    features = []
-    sift = cv2.SIFT_create(nfeatures=3000, contrastThreshold=.012)
-    for index in indices:
+    def extract(index):
         check()
-        progress(tr("提取匹配缩略图特征 · {v0}/{v1} 张", v0=index + 1, v1=len(originals.paths)))
         proxy = originals.get_proxy(index)
+        sift = cv2.SIFT_create(nfeatures=3000, contrastThreshold=.012)
         found = _tile_features(proxy, sift, check, originals.proxy_masks.get(index))
         if found is None:
-            features.append(None)
-            continue
+            return None
         scale = np.asarray(originals.source_size(index)) / proxy.shape[::-1]
-        features.append(_ProxyFeatures(*found, scale))
+        return _ProxyFeatures(*found, scale)
+
+    # Frames are independent and OpenCV releases the GIL, so extract them in threads.
+    features = []
+    with closing(ordered_map(extract, indices)) as results:
+        for number, found in enumerate(results, 1):
+            progress(tr("提取匹配缩略图特征 · {v0}/{v1} 张", v0=number, v1=len(originals.paths)))
+            features.append(found)
     return features
 
 
