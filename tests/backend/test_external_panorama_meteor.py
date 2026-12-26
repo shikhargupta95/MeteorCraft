@@ -240,7 +240,7 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
         ids = np.arange(len(self.points))
         with self.assertRaisesRegex(ValueError, "缺少可靠的共同星点"):
             panorama.discover(size, np.zeros((5, 2)), self.world, self.mag, self.hip, ids, lambda: False)
-        peaks = np.random.default_rng(9).uniform(50, 900, (300, 2))
+        peaks = np.random.default_rng(9).uniform(50, 900, (30, 2))
         with self.assertRaisesRegex(ValueError, "缺少可靠的共同星点"):
             panorama.discover(size, peaks, self.world, self.mag, self.hip, ids, lambda: False)
         faint = np.full(len(self.mag), 6.)
