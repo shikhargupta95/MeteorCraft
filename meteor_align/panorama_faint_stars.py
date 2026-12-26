@@ -1,11 +1,14 @@
 """Verify weak panorama overlaps with native-resolution stellar centroids."""
 
+import logging
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 import sep
 from scipy.spatial import cKDTree
+
+from .i18n import tr
 
 
 @dataclass
@@ -236,6 +239,7 @@ class FaintStarMatcher:
             found = detect_catalogues(self.originals.paths, self.masks, indices, processes, self.check)
         except PoolFailed as error:
             self.stats['faint_star_pool_error'] = str(error)
+            logging.getLogger(__name__).warning(tr("并行检测暗星失败，改为逐帧检测：%s"), error)
             return
         for index in indices:
             self._store(index, found[index])

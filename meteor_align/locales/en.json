@@ -627,6 +627,7 @@
  "圆柱投影": "Cylindrical projection",
  "圆柱投影无法完整展开极点，可选择等距柱状展开或墨卡托取景。": "The cylindrical projection cannot fully unfold the poles. Choose equirectangular or Mercator framing.",
  "圆镜设置必须为布尔值。": "The mirror-ball setting must be a boolean.",
+ "并行检测暗星失败，改为逐帧检测：%s": "Parallel faint-star detection failed; detecting frame by frame: %s",
  "在原片上核对暗星": "Checking faint stars on the source image",
  "在原片上核对暗星 · {v0} / {v1}": "Checking faint stars on the source image · {v0} / {v1}",
  "在原片上补搜弱连接": "Extra search on the source images",

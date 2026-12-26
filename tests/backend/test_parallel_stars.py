@@ -83,8 +83,7 @@ def main():
     # 2. Cancel: the exception passes through unwrapped and the workers are gone.
     kids = []
 
-    class Stop(Exception):
-        pass
+    Stop = InterruptedError  # an OSError subclass: a cancel must never be mistaken for a pool failure
 
     def check():
         import multiprocessing

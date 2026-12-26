@@ -54,7 +54,7 @@ def _detect(index, mask):
 def detect_catalogues(paths, masks, indices, processes, check=lambda: None):
     """Return {frame index: StarCatalogue}. `check` raises to cancel; that is never wrapped."""
     from .desktop_stitch import _WindowsJob
-    result, procs, ok = {}, [], False
+    result, procs, ok, cancelled = {}, [], False, []
     try:
         with (_WindowsJob() if os.name == 'nt' else nullcontext()) as job:
             pool = ProcessPoolExecutor(
@@ -68,7 +68,11 @@ def detect_catalogues(paths, masks, indices, processes, check=lambda: None):
                     for p in procs:
                         job.assign(SimpleNamespace(pid=p.pid, poll=lambda p=p: None if p.is_alive() else 0))
                 while pending:
-                    check()
+                    try:
+                        check()
+                    except BaseException:
+                        cancelled.append(True)  # a cancel may be any exception type (even an OSError)
+                        raise
                     done, pending = wait(pending, timeout=.25, return_when=FIRST_COMPLETED)
                     for future in done:
                         index, catalogue = future.result()
@@ -82,7 +86,9 @@ def detect_catalogues(paths, masks, indices, processes, check=lambda: None):
     except PoolFailed:
         raise
     except Exception as error:
-        if isinstance(error, (OSError, RuntimeError, ValueError, ImportError)) or type(error).__name__ == 'BrokenProcessPool':
+        import cv2
+        if not cancelled and (isinstance(error, (OSError, RuntimeError, ValueError, ImportError, MemoryError, cv2.error))
+                              or type(error).__name__ == 'BrokenProcessPool'):
             raise PoolFailed(f'{error} (worker exit codes {[p.exitcode for p in procs]})') from error
         raise
     return result
