@@ -50,7 +50,7 @@ class ReferenceRegionsTest(unittest.TestCase):
         before = path.read_bytes()
         self._open()
         with self.assertRaisesRegex(ValueError, "RGB TIFF"):
-            self.backend.astrometry.inspect_model(model_path, path)
+            self.backend.astrometry.inspect_model(model_path, path, allow_alpha=False)
         reference_actions.apply(self.session, calibration_actions.capture(self.session),
                                 reference_actions.inspect_image(self.session, path))
         captured = calibration_actions.capture(self.session)
