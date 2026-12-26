@@ -40,7 +40,10 @@ class RadiantTests(unittest.TestCase):
         result = radiant.solve(trails, randomised=60)
         self.assertIsNotNone(result["radiant"], result.get("reason"))
         self.assertLessEqual(np.degrees(np.arccos(np.clip(np.dot(result["radiant"], source), -1, 1))), .5)
-        self.assertEqual(sorted(result["inliers"]), sorted(f"m{k}" for k in range(12)))
+        self.assertLessEqual({f"m{k}" for k in range(12)}, set(result["inliers"]))
+        # A sporadic may still pass within the shower's spread (3 deg); then it is a member by the rule.
+        for extra in set(result["inliers"]) - {f"m{k}" for k in range(12)}:
+            self.assertLessEqual(result["residual_deg"][extra], 3)
         self.assertTrue(result["direction_measured"])
         self.assertIsNone(result["antipode"])
         self.assertGreater(result["significance"]["observed"], result["significance"]["p99"])
@@ -116,6 +119,20 @@ class RadiantTests(unittest.TestCase):
 
     def test_tolerance_is_capped(self):
         np.testing.assert_allclose(np.degrees(radiant.tolerance(np.deg2rad([.01, .5, 5]))), [1, 1.5, 3])
+
+    def test_membership_adds_the_shower_spread(self):
+        np.testing.assert_allclose(np.degrees(radiant.membership(np.deg2rad([0, .5, 5]))), [3, np.hypot(1.5, 3), np.hypot(3, 3)])
+
+    def test_a_precise_trail_a_little_off_the_radiant_is_a_member(self):
+        # A long, well-measured trail (sigma 0.3 deg) 1.5 deg off the radiant: the trail error alone allows ~1 deg.
+        source, trails = self.shower(sporadic=0)
+        pole = np.cross(source, [0, 0, 1.]); pole /= np.linalg.norm(pole)
+        miss = np.cos(np.deg2rad(1.5)) * source + np.sin(np.deg2rad(1.5)) * pole  # the trail's great circle passes here
+        side = np.cross(miss, pole); side /= np.linalg.norm(side)
+        start = np.cos(np.deg2rad(40)) * miss + np.sin(np.deg2rad(40)) * side
+        end = np.cos(np.deg2rad(55)) * miss + np.sin(np.deg2rad(55)) * side
+        trails.append(dict(id="near", start=start, end=end, sigma=np.deg2rad(.3), frame=900))
+        self.assertIn("near", radiant.solve(trails, randomised=30)["inliers"])
 
     def test_too_few_trails(self):
         self.assertIsNone(radiant.solve([])["radiant"])
