@@ -23,6 +23,11 @@ from meteorcraft_ui.ui.relative_tools import ExportDialog, StarPairsDialog
 
 
 class RelativeToolsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Held on the class: a test-local QApplication can be destroyed while its windows are still alive.
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
     def test_manual_anchor_group_matching_delivery_and_reopen(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.assertIsNotNone(app)
