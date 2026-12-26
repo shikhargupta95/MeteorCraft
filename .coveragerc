@@ -5,24 +5,25 @@ parallel = True
 patch = subprocess, _exit
 data_file = .cache/coverage/.coverage
 relative_files = True
-source =
+# By package and with */ omits, so subprocesses started in another directory measure the same scope.
+source_pkgs =
     meteor_align
-    src/meteorcraft_ui
+    meteorcraft_ui
 omit =
-    meteor_align/vendor/*
+    */meteor_align/vendor/*
     # Not imported by the app; kept, not measured.
-    meteor_align/calibration_reuse.py
-    meteor_align/global_background.py
-    meteor_align/gradient_scene.py
-    meteor_align/local_coverage.py
-    meteor_align/panorama_loupe.py
-    meteor_align/panorama_match.py
-    meteor_align/render_result.py
-    meteor_align/ring_hints.py
-    meteor_align/spatial_background.py
-    meteor_align/tiled_panorama.py
-    src/meteorcraft_ui/application/panorama_tasks.py
-    src/meteorcraft_ui/ui/sky_mask_review.py
+    */meteor_align/calibration_reuse.py
+    */meteor_align/global_background.py
+    */meteor_align/gradient_scene.py
+    */meteor_align/local_coverage.py
+    */meteor_align/panorama_loupe.py
+    */meteor_align/panorama_match.py
+    */meteor_align/render_result.py
+    */meteor_align/ring_hints.py
+    */meteor_align/spatial_background.py
+    */meteor_align/tiled_panorama.py
+    */src/meteorcraft_ui/application/panorama_tasks.py
+    */src/meteorcraft_ui/ui/sky_mask_review.py
 
 [report]
 include_namespace_packages = True
