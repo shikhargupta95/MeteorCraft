@@ -1223,6 +1223,8 @@ class MeteorPage(QWidget):
                         hint = " · ".join(filter(None, (hint, tr("完全被前景遮挡：") + tr("、").join(record["occluded"]))))
                     if record.get("outside"):
                         hint = " · ".join(filter(None, (hint, tr("{v0} 条流星位于画布外，未参与合成", v0=len(record['outside'])))))
+                    if record.get("in_base"):
+                        hint = " · ".join(filter(None, (hint, tr("底图本身原片上的 {v0} 条流星已在底图中，不重复合成。", v0=len(record['in_base'])))))
                     return tr("前往检查与导出"), hint, lambda: self.navigate("export")
                 if record.get("state") in PREVIEW_TERMINALS:
                     return tr("重试整组合成预览"), record.get("message") or tr("预览未完成。"), self._group_preview

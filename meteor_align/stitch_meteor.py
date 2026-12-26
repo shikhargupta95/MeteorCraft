@@ -1,5 +1,6 @@
 """Place meteor photographs on the spherical chart of the selected panorama."""
 from .i18n import tr
+import filecmp
 import json
 import logging
 import os
@@ -82,6 +83,21 @@ def all_stitch_candidates_rejected(row):
     return isinstance(candidates, list) and bool(candidates) and all(
         isinstance(candidate, dict) and candidate.get("decision") == "rejected" for candidate in candidates
     )
+
+
+def is_base_frame(source, record):
+    """Whether a source photo is the adopted base image itself, so its trails are already in the base."""
+    base = record.get("image")
+    for path in {source.get("path"), source.get("original_path")}:
+        if not path or not base:
+            continue
+        try:
+            # filecmp also catches a copy of the frame; it stops at the first differing block.
+            if os.path.samefile(path, base) or filecmp.cmp(path, base, shallow=False):
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def check_migrated_sources(project):

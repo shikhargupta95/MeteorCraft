@@ -2661,5 +2661,7 @@
  "并行定位流星照片失败，改为逐帧定位：%s": "Parallel alignment of meteor photos failed; aligning one at a time: %s",
  "参与照片": "Photos in this stitch",
  "色彩异常原片：{names}": "Colour outlier photos: {names}",
- "色彩与相邻原片不一致，涉及 {percent}% 的重叠区域": "Colour disagrees with neighbours on {percent}% of the overlap"
+ "色彩与相邻原片不一致，涉及 {percent}% 的重叠区域": "Colour disagrees with neighbours on {percent}% of the overlap",
+ "保留的流星都来自底图本身的原片，轨迹已在底图中，没有可合成的流星。": "All kept meteors are from the base photo itself. Their trails are already in the base, so there is nothing to composite.",
+ "底图本身原片上的 {v0} 条流星已在底图中，不重复合成。": "{v0} meteors from the base photo itself are already in the base and are not composited again."
 }

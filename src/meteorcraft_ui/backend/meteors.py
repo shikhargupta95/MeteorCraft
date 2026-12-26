@@ -309,11 +309,11 @@ class MeteorBackend:
             if not target_sky.matches(snapshot):
                 raise ValueError(tr("当前底图尚无有效天空遮罩。请生成或导入天空遮罩后重试。"))
             progress(0, 1, tr("正在合成整组已保留的流星。"))
-            occluded, outside = [], []
-            pixels = preview_composite(snapshot, cancelled, occluded=occluded, outside=outside)
+            occluded, outside, in_base = [], [], []
+            pixels = preview_composite(snapshot, cancelled, occluded=occluded, outside=outside, in_base=in_base)
             progress(1, 1, tr("整组合成预览已生成。"))
             return pixels, {**options, "source_size": list(snapshot["meteorcraft_ui"]["selected_reference"]["size"]),
-                            "occluded": occluded, "outside": outside}
+                            "occluded": occluded, "outside": outside, "in_base": in_base}
         source = next((s for s in snapshot["sources"] if s["id"] == options["source_id"]), None)
         if source is None:
             raise ValueError(tr("该素材未参与当前流星处理。"))

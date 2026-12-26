@@ -98,7 +98,7 @@ def cloud_key(record):
         from .external_panorama import verified_chart
         chart = verified_chart(record)
         if chart is not None:
-            chart = {k: chart[k] for k in ("kind", "center", "scale", "axes") if k in chart}
+            chart = {k: chart[k] for k in ("kind", "center", "scale", "axes", "distortion") if k in chart}
     return ["cloud_edges_v1", list(size), chart]
 
 
@@ -171,12 +171,15 @@ def review_flags(record, mask):
 
 def review_regions(project, flags, *, include_clear=False):
     """Include the interpolation margin and curved mapped edges of each retained track."""
+    from .stitch_meteor import is_base_frame
     from .stitch_meteor_layer import projected_regions
     if flags is None and not include_clear:
         return []
     regions = []
     for row in project.get("sources", ()):
         if row.get("usage") not in ("meteor", "both") or not row.get("meteor_enabled", row.get("enabled", True)):
+            continue
+        if is_base_frame(row, (project.get("meteorcraft_ui") or {}).get("selected_reference") or {}):
             continue
         model = row.get("stitch_alignment") or {}
         for candidate in model.get("candidates", ()):
