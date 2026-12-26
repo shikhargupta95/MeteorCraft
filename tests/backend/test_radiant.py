@@ -51,8 +51,12 @@ class RadiantTests(unittest.TestCase):
         source, trails = self.shower(directed=False)
         result = radiant.solve(trails, randomised=60)
         self.assertFalse(result["direction_measured"])
-        candidates = [np.asarray(result["radiant"]), np.asarray(result["antipode"])]
-        self.assertTrue(any(np.degrees(np.arccos(np.clip(c @ source, -1, 1))) <= .5 for c in candidates))
+        # The radiant is the end on the trails' side; the far end is only offered as the antipode.
+        self.assertLessEqual(np.degrees(np.arccos(np.clip(np.dot(result["radiant"], source), -1, 1))), .5)
+        self.assertLessEqual(np.degrees(np.arccos(np.clip(np.dot(result["antipode"], -source), -1, 1))), .5)
+        for seed in range(4):  # not left to the random hypotheses
+            again = radiant.solve(trails, randomised=20, seed=seed)
+            self.assertGreater(np.dot(again["radiant"], source), 0)
 
     def test_one_object_across_frames_votes_once(self):
         source, trails = self.shower(count=4, sporadic=0)
