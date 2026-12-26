@@ -21,7 +21,7 @@ TABLES = (export_names.FORMAL, export_names.CELESTIAL, export_names.PAIR, export
 # Written by 1.2; hard-coded on purpose so the table cannot drift away from them.
 OLD_FORMAL = ("01_全景底图.tif", "02_流星合并透明层.tif", "03_完整合成图.tif")
 OLD_LAYER = ("流星合并层_天球校准.tif", "流星合并层_天球校准_mask.tif")
-EN_FORMAL = ("01_base.tif", "02_meteor_layer.tif", "03_composite.tif")
+EN_FORMAL = ("01_base.tif", "02_meteor_layer.tif", "03_blend.tif")
 EN_LAYER = ("meteor_layer_celestial.tif", "meteor_layer_celestial_mask.tif")
 
 
@@ -94,8 +94,8 @@ class WriterNameTests(unittest.TestCase):
     def test_pair_picks_the_base_only_file_by_role(self):
         icc_base = np.full((15, 32, 4), 12000, np.uint16)
         cases = (("zh", True, {"流星透明层.tif", "流星合成图.tif", "全景底图.tif"}),
-                 ("en", True, {"meteor_layer.tif", "composite.tif", "base.tif"}),
-                 ("en", False, {"meteor_layer.tif", "composite.tif"}))
+                 ("en", True, {"meteor_layer.tif", "blend.tif", "base.tif"}),
+                 ("en", False, {"meteor_layer.tif", "blend.tif"}))
         for code, include_base, expected in cases:
             with lang(code), TemporaryDirectory() as folder, self.subTest(code=code, include_base=include_base):
                 root = Path(folder)
@@ -122,7 +122,7 @@ class WriterNameTests(unittest.TestCase):
     def test_sample_export_names(self):
         pixels = np.zeros((4, 4, 4), np.uint16)
         for code, prefix, expected in (("zh", "流星小样-", {"流星透明层.tif", "流星合成图.tif"}),
-                                       ("en", "meteor_sample-", {"meteor_layer.tif", "composite.tif"})):
+                                       ("en", "meteor_sample-", {"meteor_layer.tif", "blend.tif"})):
             with lang(code), TemporaryDirectory() as folder, self.subTest(code=code):
                 with patch.object(stitch_meteor_layer, "_render", lambda *a: (pixels, pixels, {}, [])):
                     result = stitch_meteor_layer.export({}, folder)
