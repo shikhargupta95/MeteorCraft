@@ -30,6 +30,8 @@ class Vertex(W.QGraphicsEllipseItem):
 
 
 class CandidateEditor(W.QWidget):
+    decided = QtCore.pyqtSignal(str)
+
     def __init__(self, source, parent=None, *, candidate_id=""):
         super().__init__(parent)
         self.rows = deepcopy(source["stitch_alignment"].get("candidates",[]))
@@ -132,6 +134,7 @@ class CandidateEditor(W.QWidget):
             row["decision"] = decision
             self.redraw()
             confirm_review(self.status)
+        self.decided.emit(decision)
 
     def decisions(self):
         for row in self.rows:

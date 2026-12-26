@@ -17,7 +17,7 @@ from meteor_align.meteor_viewport import MeteorViewportSource
 from meteor_align.panorama_output import normalize
 from meteor_align.stitch_meteor import base_identity, chart_rays, forward, is_base_frame
 from meteor_align.stitch_meteor_layer import (
-    _render, display_meteor_pixels, preview_composite, projected_regions,
+    _render, display_meteor_pixels, preview_composite, projected_regions, region_preview,
 )
 from meteorcraft_ui.application.export import DEFAULT_SETTINGS, input_snapshot
 from meteorcraft_ui.backend.project import ProjectBackend
@@ -165,6 +165,48 @@ class SinglePhotoCompositeTests(unittest.TestCase):
         folder = Path(result["staging_directory"])
         self.assertEqual([path.name for path in folder.iterdir()], ["流星透明层.tif"])
         np.testing.assert_array_equal(tifffile.imread(folder / "流星透明层.tif"), full)
+
+    def test_region_preview_equals_that_window_of_the_full_preview(self):
+        from meteor_align import stitch_meteor_layer as layer_module
+        diagonal = [[62, 36], [68, 34], [182, 140], [176, 144]]  # crosses M1 and M2 and leaves their windows
+        self.candidates = [dict(self.candidates[0]), dict(self.candidates[1]),
+                           dict(id="manual:0", source=diagonal, decision="pending")]
+        other = self.row(self.source, "other", [dict(id="O", source=box(50, 133, 190, 148), decision="accepted")])
+        scene = self.scene(self.row(self.source), other)
+        kept = self.scene(self.row(self.source, candidates=[dict(c, decision="accepted") for c in self.candidates]),
+                          other)
+        cache = {}
+        for wanted in ("manual:0", "M1"):
+            rows = scene["sources"][0]["stitch_alignment"]["candidates"]
+            expected = preview_composite(
+                scene if wanted == "M1" else kept, running)
+            windows = []
+            original = layer_module._focus_window
+            with patch.object(layer_module, "_focus_window",
+                              side_effect=lambda *a: windows.append((10, 20, 150, 110)) or windows[-1]):
+                pixels, occluded = region_preview(scene, "frame", rows, wanted, running, cache)
+            self.assertFalse(occluded)
+            np.testing.assert_array_equal(pixels, expected[20:110, 10:150])
+            self.assertTrue((pixels != preview_composite(self.scene(), running)[20:110, 10:150]).any())
+            pixels, _ = region_preview(scene, "frame", rows, wanted, running, cache)
+            left, top, right, bottom = original(rows[2 if wanted == "manual:0" else 0]["source"],
+                                                scene["sources"][0]["stitch_alignment"], (W, H))
+            np.testing.assert_array_equal(pixels, expected[top:bottom, left:right])
+        self.assertEqual(rows[2]["decision"], "pending")  # previewing decides nothing
+        self.assertEqual({key[0] for key in cache}, {"base", "sky"})
+
+    def test_region_preview_says_when_nothing_would_show(self):
+        row = self.row(self.source)
+        rows = row["stitch_alignment"]["candidates"]
+        _, occluded = region_preview(self.scene(row), "frame", rows, "M3", running, {})
+        self.assertTrue(occluded)
+        own = self.row(self.target, "own", [dict(self.candidates[0])])
+        with self.assertRaisesRegex(ValueError, "底图"):
+            region_preview(self.scene(own), "own", own["stitch_alignment"]["candidates"], "M1", running, {})
+        self.camera = dict(self.camera, orientation=[[-1, 0, 0], [0, 1, 0], [0, 0, -1]])
+        row = self.row(self.source)
+        with self.assertRaisesRegex(ValueError, "超出底图范围"):
+            region_preview(self.scene(row), "frame", rows, "M1", running, {})
 
     def test_rejected_candidate_leaves_preview_layer_and_export(self):
         self.candidates[0]["decision"] = "rejected"

@@ -2,6 +2,7 @@
 
 from meteor_align.i18n import tr
 from copy import deepcopy
+from threading import Event
 
 import cv2
 import numpy as np
@@ -223,8 +224,73 @@ class StarPairsDialog(W.QDialog):
             self.overlay.set_image(_image(self.project.display_rgb(blend, self._white)))
 
 
+class _RegionPreviewJob(QtCore.QThread):
+    def __init__(self, render, parent):
+        super().__init__(parent)
+        self._render = render
+        self.cancelled = Event()
+        self.result = None
+        self.error = ""
+
+    def run(self):
+        try:
+            self.result = self._render(self.cancelled.is_set)
+        except Exception as error:  # shown in the preview tab
+            self.error = str(error)
+
+
+class _RegionPreview(W.QWidget):
+    """The composite around the current candidate as if kept, rendered off the GUI thread."""
+    shown = QtCore.pyqtSignal(object)  # the key of what is now on screen, or of what cannot be rendered
+
+    def __init__(self, render):
+        super().__init__()
+        layout = W.QVBoxLayout(self)
+        self.status = label(role="caption", wrap=True)
+        layout.addWidget(self.status)
+        self.view = ImageView()
+        self.view.setAccessibleName(tr("合成预览"))
+        layout.addWidget(self.view, 1)
+        self._render = render
+        self._job = self.key = None
+
+    def request(self, key, source_id, rows, candidate_id):
+        if key == self.key:
+            return
+        self.stop()
+        self.key = key
+        self.view.set_image(None)
+        self.status.setText(tr("正在生成合成预览…"))
+        self._job = _RegionPreviewJob(
+            lambda cancelled: self._render(source_id, rows, candidate_id, cancelled), self)
+        self._job.finished.connect(self._finished)
+        self._job.start()
+
+    def _finished(self):
+        job = self.sender()
+        if job is not self._job:
+            return
+        if job.result is None:
+            self.status.setText(job.error)
+        else:
+            pixels, occluded = job.result
+            pixels = np.ascontiguousarray(pixels)
+            self.view.set_image(QtGui.QImage(pixels.data, pixels.shape[1], pixels.shape[0], pixels.strides[0],
+                                             QtGui.QImage.Format_RGBA8888).copy())
+            self.status.setText(tr("该轨迹完全被前景遮挡，合成图中看不到。") if occluded
+                                else tr("保留后的合成效果（与导出相同的渲染，按预览尺寸）。"))
+        self.shown.emit(self.key)
+
+    def stop(self):
+        job, self._job = self._job, None
+        if job:
+            job.cancelled.set()
+            job.wait()
+            job.deleteLater()
+
+
 class _StitchReviewPhoto(W.QWidget):
-    def __init__(self, source, candidate_id, reference_image, size):
+    def __init__(self, source, candidate_id, reference_image, size, render=None):
         super().__init__()
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -257,7 +323,18 @@ class _StitchReviewPhoto(W.QWidget):
         tabs.addTab(self.editor, tr("原片选区"))
         tabs.addTab(self.view, tr("底图定位"))
 
+        self.tabs = tabs
+        self.preview = _RegionPreview(render) if render else None
+        if self.preview:
+            tabs.addTab(self.preview, tr("合成预览"))
+            self.editor.decided.connect(
+                lambda decision: decision == "accepted" and self.is_manual() and self.show_preview())
+            self.editor.choice.currentTextChanged.connect(
+                lambda _: tabs.currentWidget() is self.preview and self.show_preview())
+
         def refresh_outlines(index):
+            if tabs.widget(index) is self.preview and self.preview:
+                self.show_preview()
             if index != 1:
                 return
             from meteor_align.stitch_meteor import forward
@@ -274,15 +351,31 @@ class _StitchReviewPhoto(W.QWidget):
 
         tabs.currentChanged.connect(refresh_outlines)
         layout.addWidget(tabs)
+        self.source_id = source["id"]
+
+    def is_manual(self):
+        return self.editor.index >= 0 and self.editor.rows[self.editor.index]["id"].startswith("manual:")
+
+    def preview_key(self, row):
+        return self.source_id, row["id"], str(row.get("outline", row["source"]))
+
+    def show_preview(self):
+        if self.editor.index < 0:
+            return
+        row = self.editor.rows[self.editor.index]
+        self.tabs.setCurrentWidget(self.preview)
+        self.preview.request(self.preview_key(row), self.source_id, deepcopy(self.editor.rows), row["id"])
 
 
 class StitchReviewDialog(W.QDialog):
-    def __init__(self, parent, backend, reference, target, load_source, commit, review_state):
+    def __init__(self, parent, backend, reference, target, load_source, commit, review_state, preview=None):
         super().__init__(parent)
         self.resize(960, 760)
         self._load_source = load_source
         self._commit = commit
         self._review_state = review_state
+        self._preview = preview
+        self._previewed = set()
         self._history = []
         self._photo = None
         self.group_complete = False
@@ -308,8 +401,12 @@ class StitchReviewDialog(W.QDialog):
     def _load(self, target):
         source_id, candidate_id = target
         source = self._load_source(source_id)
-        photo = _StitchReviewPhoto(source, candidate_id, self._image, self._size)
+        photo = _StitchReviewPhoto(source, candidate_id, self._image, self._size, self._preview)
+        if photo.preview:
+            photo.preview.shown.connect(self._previewed.add)
         if self._photo:
+            if self._photo.preview:
+                self._photo.preview.stop()
             self.body.removeWidget(self._photo)
             self._photo.hide()
             self._photo.deleteLater()
@@ -345,6 +442,24 @@ class StitchReviewDialog(W.QDialog):
         self.message.setText(text)
         self.message.show()
 
+    def done(self, result):
+        if self._photo.preview:
+            self._photo.preview.stop()
+        super().done(result)
+
+    def _unpreviewed(self):
+        """The first hand-added candidate newly kept whose composite the user has not been shown."""
+        if not self._photo.preview:
+            return None
+        saved = {row["id"]: row for row in self._saved}
+        for index, row in enumerate(self.editor.rows):
+            old = saved.get(row["id"], {})
+            if (row["id"].startswith("manual:") and row.get("decision") == "accepted"
+                    and (old.get("decision") != "accepted" or old.get("outline") != row.get("outline"))
+                    and self._photo.preview_key(row) not in self._previewed):
+                return index
+        return None
+
     def _back(self):
         if not self._history:
             return
@@ -376,6 +491,12 @@ class StitchReviewDialog(W.QDialog):
             pending_hint = tr("当前轨迹仍待确认，请先选择「保留」或「排除」。")
             if index >= 0 and self.editor.rows[index].get("decision") not in ("accepted", "rejected"):
                 self._notice(pending_hint)
+                return
+            unseen = self._unpreviewed()
+            if unseen is not None:
+                self.editor.choice.setCurrentIndex(unseen)
+                self._photo.show_preview()
+                self._notice(tr("手动添加的流星请先查看合成预览，再点一次应用确认。"))
                 return
             rows = self.editor.decisions()
             self._commit(source_id, rows)

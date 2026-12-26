@@ -1355,6 +1355,13 @@ class MeteorPage(QWidget):
         highlight(self.inspector.action if self.inspector.action.isVisible() else self.compact_action)
 
     def toggle_stitch_candidate(self, source_id, candidate_id, selected):
+        candidate = next((item for item in self.frames.get(source_id, {}).get("candidates", [])
+                          if item.get("id") == candidate_id), {})
+        if (selected and candidate_id.startswith("manual:") and candidate.get("status") not in ("accepted", "rejected")
+                and not (self.busy or self.working)):
+            self._refresh()  # a hand-added meteor is confirmed in the review, after its preview
+            self._check_stitch_candidate(source_id, candidate_id)
+            return
         self.stitch_selection_requested.emit(source_id, candidate_id, selected)
         self._refresh()  # a refused change must not stay ticked
 

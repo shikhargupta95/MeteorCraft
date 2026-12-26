@@ -143,6 +143,7 @@ class RelativeTools(QtCore.QObject):
 
     def review_stitch(self, source_id, candidate_id=""):
         from meteor_align import stitch_meteor
+        from meteor_align.stitch_meteor_layer import region_preview
         from .ui.relative_tools import StitchReviewDialog
         try:
             captured = self._capture()
@@ -173,8 +174,13 @@ class RelativeTools(QtCore.QObject):
                 captured = actions.capture(self.session)
                 self.controller._refresh()
 
+            cache = {}  # the decoded base and sky mask, for as long as the dialog is open
+
+            def preview(key, rows, candidate, cancelled):
+                return region_preview(captured[2], key, rows, candidate, cancelled, cache)
+
             dialog = StitchReviewDialog(self.window, backend, reference, (source_id, candidate_id),
-                                        load_source, commit, page.stitch_review_state)
+                                        load_source, commit, page.stitch_review_state, preview)
             try:
                 if dialog.exec_() == W.QDialog.Accepted:
                     if page.dialog.isVisible():

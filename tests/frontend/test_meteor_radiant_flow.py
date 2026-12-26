@@ -252,6 +252,21 @@ class PageTests(Flow):
         self.assertEqual(self.candidates()["f09.tif"]["decision"], "accepted")
         self.assertIn("手动选择", self.item(self.lists.candidates, "f09").toolTip())
 
+    def test_ticking_a_new_hand_added_meteor_opens_the_review_instead(self):
+        project = deepcopy(self.session.project)
+        source = next(s for s in project["sources"] if s["path"].endswith("f09.tif"))
+        source["stitch_alignment"]["candidates"][0].update(id="manual:0", decision="pending")
+        self.page.set_project(project)
+        asked, ticked = [], []
+        self.page.stitch_review_requested.disconnect()
+        self.page.stitch_selection_requested.disconnect()
+        self.page.stitch_review_requested.connect(lambda *row: asked.append(row))
+        self.page.stitch_selection_requested.connect(lambda *row: ticked.append(row))
+        item = self.item(self.lists.candidates, "f09")
+        item.setCheckState(QtCore.Qt.Checked)
+        self.assertEqual((asked, ticked), ([(source["id"], "manual:0")], []))
+        self.assertEqual(self.item(self.lists.candidates, "f09").checkState(), QtCore.Qt.Unchecked)
+
     def test_a_refused_tick_is_taken_back(self):
         self.controller.busy = True
         self.item(self.lists.candidates, "f00").setCheckState(QtCore.Qt.Unchecked)

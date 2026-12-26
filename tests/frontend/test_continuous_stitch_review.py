@@ -166,3 +166,82 @@ class ContinuousReviewTests(unittest.TestCase):
         d.primary.click()
         self.assertTrue(d.isVisible())
         self.assertEqual(d.target, ("B", "1"))
+
+
+class PreviewBeforeConfirmTests(unittest.TestCase):
+    """A hand-added candidate is shown in the composite before it can be applied (R11)."""
+
+    setUpClass = ContinuousReviewTests.__dict__["setUpClass"]
+
+    def setUp(self):
+        ContinuousReviewTests.setUp(self)
+        self.dialog.done(0)
+        self.sources = {"A": self.sources["A"]}
+        self.sources["A"]["stitch_alignment"]["candidates"][1]["id"] = "manual:0"
+        self.renders = []
+
+        def preview(source_id, rows, candidate_id, cancelled):
+            self.renders.append((source_id, candidate_id, [row.get("decision") for row in rows]))
+            if self.broken:
+                raise ValueError("天空遮罩尚未就绪")
+            return np.full((20, 30, 4), 200, np.uint8), False
+
+        self.broken = False
+        backend = SimpleNamespace(project=SimpleNamespace(
+            read_preview=lambda _: (np.zeros((64, 64, 3), np.uint8), (64, 64)), display_rgb=lambda image: image))
+        state = lambda: ([("A", r["id"]) for r in self.sources["A"]["stitch_alignment"]["candidates"]
+                          if r.get("decision", "pending") == "pending"], [], [], [], 0)
+        self.dialog = StitchReviewDialog(None, backend, "", ("A", "manual:0"), self.sources.__getitem__,
+                                         self.commit, state, preview)
+        self.addCleanup(self.dialog.close)
+
+    def finish(self):
+        job = self.dialog._photo.preview._job
+        self.assertTrue(job.wait(5000))
+        self.app.processEvents()
+
+    def test_keeping_a_hand_added_candidate_shows_its_composite(self):
+        d = self.dialog
+        photo = d._photo
+        d.editor.decide("accepted")
+        self.assertIs(photo.tabs.currentWidget(), photo.preview)
+        self.finish()
+        self.assertEqual(self.renders, [("A", "manual:0", [None, "accepted"])])
+        self.assertIsNotNone(photo.preview.view._pixmap)
+        d.primary.click()
+        self.assertEqual(self.commit.call_count, 1)
+
+    def test_applying_waits_for_a_preview_of_the_current_outline(self):
+        d = self.dialog
+        d.editor.decide("accepted")
+        self.finish()
+        d._photo.tabs.setCurrentIndex(0)
+        d.editor.handles[0].setPos(d.editor.handles[0].x() + 1, d.editor.handles[0].y())
+        d.editor.rows[1]["decision"] = "accepted"  # moving a vertex resets the decision; keep it again
+        d.primary.click()
+        self.commit.assert_not_called()
+        self.assertIn("先查看合成预览", d.message.text())
+        self.finish()
+        self.assertEqual(len(self.renders), 2)
+        d.primary.click()
+        self.assertEqual(self.commit.call_count, 1)
+
+    def test_a_preview_that_cannot_render_says_why_and_does_not_block(self):
+        d = self.dialog
+        self.broken = True
+        d.editor.decide("accepted")
+        self.finish()
+        self.assertIn("天空遮罩", d._photo.preview.status.text())
+        d.primary.click()
+        self.assertEqual(self.commit.call_count, 1)
+
+    def test_other_candidates_need_no_preview_but_can_open_one(self):
+        d = self.dialog
+        d.editor.choice.setCurrentIndex(0)
+        d.editor.decide("accepted")
+        self.assertEqual(self.renders, [])
+        d._photo.tabs.setCurrentWidget(d._photo.preview)
+        self.finish()
+        d.editor.choice.setCurrentIndex(1)  # follows the chosen candidate while open
+        self.finish()
+        self.assertEqual([row[1] for row in self.renders], ["1", "manual:0"])
