@@ -245,6 +245,62 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual({item["decision"] for item in second}, {"rejected"})
 
 
+class UserRadiantTests(unittest.TestCase):
+    def test_the_automatic_position_typed_in_selects_the_same(self):
+        rows = sources()
+        automatic = select(rows)
+        expected = [(item["decision"], item.get("radiant_id")) for item in items(rows)]
+        record = select(rows, user=[automatic["ra_deg"], automatic["dec_deg"]])
+        self.assertEqual([(item["decision"], item.get("radiant_id")) for item in items(rows)], expected)
+        self.assertEqual((record["found"], record["inliers"], record["user"]),
+                         (True, automatic["inliers"], [automatic["ra_deg"], automatic["dec_deg"]]))
+        self.assertNotIn("sigma_deg", record)
+
+    def test_a_moved_radiant_reselects_but_never_the_users_own_choices(self):
+        rows = sources()
+        items(rows)[0].update(decision="accepted", manual=True)
+        record = select(rows, user=[20., -60.])
+        self.assertLess(record["inliers"], 5)  # no minimum or significance test for a radiant the user set
+        self.assertTrue(record["found"])
+        self.assertEqual((record["ra_deg"], record["dec_deg"]), (20., -60.))
+        self.assertEqual(items(rows)[0]["decision"], "accepted")
+        self.assertLess(sum(item["decision"] == "accepted" for item in items(rows)[1:]), 4)
+
+    def test_a_setting_survives_having_nothing_to_select(self):
+        record = select([], user=[1., 2.])
+        self.assertEqual((record["found"], record["user"]), (False, [1., 2.]))
+
+    def test_the_picked_antipode_is_matched_by_position(self):
+        rows = sources()
+        automatic = select(rows)
+        self.assertNotIn("picked", automatic)
+        other = automatic["antipode"]
+        for pick in (other, [(other[0] + 2) % 360, other[1]]):  # the next run's radiant moves a little
+            record = select(rows, prefer=pick)
+            np.testing.assert_allclose([record["ra_deg"], record["dec_deg"]], other, atol=1e-6)
+            np.testing.assert_allclose(record["antipode"], [automatic["ra_deg"], automatic["dec_deg"]], atol=1e-6)
+            self.assertEqual((record["picked"], record["prefer"]), (True, pick))
+        back = select(rows, prefer=record["antipode"])
+        np.testing.assert_allclose([back["ra_deg"], back["dec_deg"]], [automatic["ra_deg"], automatic["dec_deg"]],
+                                   atol=1e-6)
+        self.assertEqual([item["decision"] for item in items(rows)[:12]], ["accepted"] * 12)
+
+    def test_a_merged_track_is_in_or_out_together(self):
+        rows = sources(12, 0)
+        start = shower(np.random.default_rng(2), 30, 4)
+        step = Rotation.from_rotvec(np.cross(start[0], start[1]) / np.linalg.norm(np.cross(*start))
+                                    * np.deg2rad(4.5))
+        for index, ends in enumerate((start, step.apply(start).tolist())):
+            rows.append(dict(id=f"t{index}", path=f"t{index}.tif",
+                             stitch_alignment=model([candidate(1, np.asarray(ends))])))
+        with patch.object(module, "frame_numbers",
+                          lambda found: {s["id"]: (i if s["id"][0] == "t" else 10 * i, 15.)
+                                         for i, s in enumerate(found)}):
+            record = module.select(rows, rows, CHART, user=[152., 22.])
+        self.assertEqual((record["merged"], record["inliers"]), (1, 14))
+        self.assertEqual([item["radiant_id"] for item in items(rows)[-2:]], [1, 1])
+
+
 class AntipodeTests(unittest.TestCase):
     def resolve(self, direction, mask, measured=False):
         result = dict(radiant=direction.tolist(), direction_measured=measured)

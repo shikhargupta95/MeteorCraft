@@ -13,6 +13,7 @@ from PIL import ImageCms
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
+from PyQt5.QtTest import QTest
 
 from meteor_align import external_panorama, stitch_meteor, stitch_meteor_layer
 from meteorcraft_ui.app import ProjectController
@@ -169,6 +170,46 @@ class SelectionFlowTests(Flow):
         self.assertEqual(rows[1][4], "没有共同星点")
 
 
+class UserRadiantFlowTests(Flow):
+    def set(self, changes):
+        captured = actions.capture(self.session)
+        project, deps = actions.set_radiant(self.session, captured, changes)
+        with self.session.edit():
+            actions.apply(self.session, captured, project, deps)
+
+    def decisions(self):
+        return [item["decision"] for _, item in sorted(self.candidates().items())]
+
+    def test_a_typed_radiant_outlives_alignment_runs_until_reset(self):
+        self.solve()
+        automatic = self.radiant()
+        self.set({"user": [20., -60.]})
+        self.assertEqual((self.radiant()["ra_deg"], self.radiant()["inliers"]), (20., 1))
+        self.assertEqual(self.decisions().count("accepted"), 1)  # one trail happens to point there
+        self.solve()
+        self.assertEqual(self.radiant()["user"], [20., -60.])
+        self.assertEqual(self.decisions().count("accepted"), 1)  # one trail happens to point there
+        self.assertTrue(self.session.history_step())  # the solve changed nothing, so this undoes the setting
+        self.assertEqual(self.radiant(), automatic)
+        self.assertEqual(self.decisions(), ["accepted"] * 8 + ["rejected"] * 2)
+        self.assertTrue(self.session.history_step(redo=True))
+        self.set({"user": None})
+        self.assertNotIn("user", self.radiant())
+        self.assertEqual(self.decisions(), ["accepted"] * 8 + ["rejected"] * 2)
+
+    def test_the_antipode_pick_is_saved(self):
+        self.solve()
+        first, other = [self.radiant()[k] for k in ("ra_deg", "dec_deg")], self.radiant()["antipode"]
+        self.set({"prefer": other})
+        self.session.save()
+        path = self.session.path
+        self.session.close()
+        self.session.open(path)
+        self.solve()
+        self.assertEqual([self.radiant()[k] for k in ("ra_deg", "dec_deg")], other)
+        self.assertEqual(self.radiant()["antipode"], first)
+
+
 class PageTests(Flow):
     """The inspector's checklists on the real window."""
 
@@ -240,6 +281,37 @@ class PageTests(Flow):
         self.page.alignment_requested.connect(lambda: requested.append(True))
         self.lists.retry.click()
         self.assertEqual(requested, [True])
+
+
+    def test_radiant_controls_recompute_in_the_background(self):
+        self.assertTrue(self.lists.automatic.isHidden())
+        self.assertFalse(self.lists.use_antipode.isHidden())
+        self.assertAlmostEqual(self.lists.ra.value(), self.radiant()["ra_deg"], delta=.01)
+        self.lists.ra.setValue(20)
+        self.page.set_project(self.session.project)  # a refresh keeps what is being typed
+        self.assertEqual(self.lists.ra.value(), 20)
+        self.lists.dec.setValue(-60)
+        self.lists.set_position.click()
+        self.finish()
+        self.assertEqual(self.radiant()["user"], [20., -60.])
+        self.assertIn("手动设置", self.lists.summary.text())
+        self.assertFalse(self.lists.automatic.isHidden())
+        self.assertEqual(self.item(self.lists.candidates, "f00").checkState(), QtCore.Qt.Unchecked)
+        self.lists.automatic.click()
+        self.finish()
+        self.assertNotIn("user", self.radiant())
+        other = self.radiant()["antipode"]
+        self.lists.use_antipode.click()
+        self.finish()
+        self.assertEqual(self.radiant()["prefer"], other)
+        self.assertIn("按你的选择", self.lists.summary.text())
+
+    def finish(self):
+        for _ in range(3000):
+            if self.controller.relative_tools.worker is None:
+                return
+            QTest.qWait(10)
+        self.fail("radiant worker did not finish")
 
 
 if __name__ == "__main__":

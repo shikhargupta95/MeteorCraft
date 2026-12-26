@@ -189,6 +189,20 @@ class RelativeTools(QtCore.QObject):
         except (KeyError, OSError, ValueError, actions.ProjectError) as error:
             self.window.show_error(str(error))
 
+    def set_radiant(self, changes):
+        try:
+            captured = self._capture()
+
+            def complete(result):
+                with self.session.edit():
+                    actions.apply(self.session, captured, *result)
+                self.controller._refresh()
+
+            self._launch(captured, tr("计算流星辐射点"),
+                         lambda cancelled, progress: actions.set_radiant(self.session, captured, changes), complete)
+        except Exception as error:
+            self.window.show_error(str(error))
+
     def select_candidate(self, source_id, candidate_id, selected):
         try:
             actions.set_candidate_selected(self.session, self._capture(), source_id, candidate_id, selected)

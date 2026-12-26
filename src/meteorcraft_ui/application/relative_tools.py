@@ -149,9 +149,28 @@ def _select_by_radiant(session, project, record, chart, identity, deps):
         mask = target_sky.load_mask(project)
     except (ValueError, KeyError, TypeError, OSError):
         mask = None  # not generated yet: an unmeasured direction then shows both radiant and antipode
-    result = meteor_radiant.select(aligned, participating, chart, mask)
+    previous = project["meteorcraft_ui"].get("meteor_radiant") or {}
+    result = meteor_radiant.select(aligned, participating, chart, mask,
+                                   user=previous.get("user"), prefer=previous.get("prefer"))
     result["base"] = record["image_signature"]
     project["meteorcraft_ui"]["meteor_radiant"] = result
+
+
+def set_radiant(session, captured, changes):
+    """Reselect with the user's radiant choice, without aligning again. Returns (project, deps) for apply.
+
+    `changes` replaces "user" (a typed [RA, Dec]; None returns to automatic) or "prefer" (the antipode pick).
+    """
+    from meteor_align import stitch_meteor
+    project = deepcopy(captured[2])
+    record = project["meteorcraft_ui"]["selected_reference"]
+    chart, _, geometry_deps = stitch_meteor.geometry(record)
+    identity = stitch_meteor.base_identity(record, chart, geometry_deps)
+    project["meteorcraft_ui"]["meteor_radiant"] = {**(project["meteorcraft_ui"].get("meteor_radiant") or {}),
+                                                   **changes}
+    deps = {signed[0]: signed for signed in (record["image_signature"], *geometry_deps)}
+    _select_by_radiant(session, project, record, chart, identity, deps)
+    return project, deps
 
 
 def group_edit(session, captured, group_id, values):
