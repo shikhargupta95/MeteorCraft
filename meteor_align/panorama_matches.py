@@ -424,11 +424,17 @@ def _supplement_stars(originals, models, controls, geometry, check, progress, ti
     candidates.sort(key=lambda item: (len(item[1]) >= 4, len(item[2])), reverse=True)
     selected = Counter()
     evidence = {}
+    work = []
     for pair, observed, predicted in candidates:
-        check()
         if all(selected[i] >= 2 for i in pair):
             continue
         selected.update(pair)
+        work.append((pair, observed, predicted))
+    from .performance import star_processes
+    needed = {i for pair, observed, predicted in work if max(len(observed), len(predicted)) >= 4 for i in pair}
+    matcher.prefetch(needed, star_processes(len(needed)))
+    for pair, observed, predicted in work:
+        check()
         progress(tr("在原片上核对暗星 · {v0} / {v1}", v0=pair[0] + 1, v1=pair[1] + 1))
         for seeds in (observed, predicted):
             if len(seeds) < 4:
