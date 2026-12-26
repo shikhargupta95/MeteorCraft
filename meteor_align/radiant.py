@@ -251,6 +251,10 @@ def _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, sampl
                     significance=dict(observed=observed, p99=p99))
     members = np.concatenate([groups[i] for i in np.flatnonzero(mask)])
     measured = bool(known[mask].any())
+    if not measured and np.sum(_unit(starts[members] + ends[members]) @ radiant) < 0:
+        # Without a measured direction both intersections fit the planes equally. Meteors appear within
+        # tens of degrees of their radiant, so it is the end on the trails' side, not the far one.
+        radiant = -radiant
     a, b = _uncertainty(radiant, normal[mask], weight[mask])
     residual = {ids[i]: float(np.degrees(abs(np.arcsin(np.clip(_unit(np.cross(starts[i], ends[i])) @ radiant, -1, 1)))))
                 for i in members}
