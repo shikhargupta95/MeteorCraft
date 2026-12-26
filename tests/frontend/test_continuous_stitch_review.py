@@ -14,6 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtWidgets as W
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui.relative_tools import StitchReviewDialog
+from tests.tempcache import cache_root
 
 
 class ContinuousReviewTests(unittest.TestCase):
@@ -23,9 +24,7 @@ class ContinuousReviewTests(unittest.TestCase):
         cls.app = W.QApplication.instance() or W.QApplication([])
 
     def setUp(self):
-        cache = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", ".cache/continuous-review-tests"))
-        cache.mkdir(parents=True, exist_ok=True)
-        folder = TemporaryDirectory(dir=cache)
+        folder = TemporaryDirectory(dir=cache_root())
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "source.tif"
         pixels = np.zeros((64, 64, 3), np.uint8)

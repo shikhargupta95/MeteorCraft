@@ -23,6 +23,11 @@ from meteorcraft_ui.ui.relative_tools import ExportDialog, StarPairsDialog
 
 
 class RelativeToolsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Held on the class: a test-local QApplication can be destroyed while its windows are still alive.
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
     def test_manual_anchor_group_matching_delivery_and_reopen(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.assertIsNotNone(app)
@@ -224,6 +229,10 @@ class RelativeToolsTest(unittest.TestCase):
                     self.assertEqual(menu_entries(point), [page.remove_materials_action.text()])
                     page.table.selectAll()
                     self.assertEqual(menu_entries(point), [page.remove_materials_action.text()])
+                # The row selections above decode one.tif on a preview thread; Windows cannot delete an open file.
+                while controller._preview_thread is not None:
+                    controller._preview_thread.wait()
+                    app.processEvents()
                 (root / "one.tif").unlink()
                 page.table.selectRow(0)
                 self.assertEqual(menu_entries(point),
