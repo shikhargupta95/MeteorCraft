@@ -10,7 +10,7 @@ import tifffile
 import test_export_session
 from meteorcraft_ui.backend import tasks
 
-EN_FORMAL = {"01_base.tif", "02_meteor_layer.tif", "03_composite.tif"}
+EN_FORMAL = {"01_base.tif", "02_meteor_layer.tif", "03_blend.tif"}
 ZH_FORMAL = {"01_全景底图.tif", "02_流星合并透明层.tif", "03_完整合成图.tif"}
 EN_LAYER = {"meteor_layer_celestial.tif", "meteor_layer_celestial_mask.tif"}
 ZH_LAYER = {"流星合并层_天球校准.tif", "流星合并层_天球校准_mask.tif"}
@@ -96,14 +96,14 @@ class ExportNameDeliveryTest(test_export_session.ExportCase, unittest.TestCase):
             result = self._run("export_run")
             self.assertEqual({row["filename"] for row in result["delivery"]["files"]},
                              {"base.tif",
-                              Path(base).stem + "_Ha_composite.tif", "Ha_merged_mono.tif", "ha_Ha_aligned.tif"})
+                              Path(base).stem + "_Ha_blend.tif", "Ha_merged_mono.tif", "ha_Ha_aligned.tif"})
 
     def test_celestial_meteors_with_hydrogen_alpha_in_english(self):
         # This route collects the worker's "成品" folder, whose name is never translated.
         with patch.dict(os.environ, METEOR_LANG="en"):
             test_export_session.MeteorExportTest.test_celestial_project_with_optional_ha_products(self)
         self.assertEqual({path.name for path in self.folder.glob("MeteorCraft_*/*.tif")},
-                         {"01_base.tif", "02_meteor_layer.tif", "03_composite.tif", "ha_Ha_aligned.tif"})
+                         {"01_base.tif", "02_meteor_layer.tif", "03_blend.tif", "ha_Ha_aligned.tif"})
 
 
 if __name__ == "__main__":
