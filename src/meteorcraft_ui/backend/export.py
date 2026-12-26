@@ -1,5 +1,6 @@
 """Preflight, preview, and stage image deliveries for GUI publication."""
 
+from meteor_align import export_names
 from meteor_align.i18n import tr
 from datetime import datetime
 import hashlib
@@ -18,8 +19,6 @@ from ..application.meteors import _valid_polygon, selection_parameters
 from ..application.panorama import signatures_current
 from .meteors import _fit
 from .preparation import _contained_path, _json, _plain_path, _result, mapping
-
-FILENAMES = {"base": "01_全景底图.tif", "meteors": "02_流星合并透明层.tif", "composite": "03_完整合成图.tif"}
 
 
 def mask_spec(path, size):
@@ -185,7 +184,7 @@ class ExportBackend:
                                     cancelled, include_base=settings["include_base"], stage_only=True,
                                     **({"rendered_base": request["_rendered_base"]} if "_rendered_base" in request else {}))
         progress(99, 100, tr("正在核验并发布导出文件。"))
-        names = {"meteors": "流星透明层.tif", "composite": "流星合成图.tif", "base": "全景底图.tif"}
+        names = export_names.localized(export_names.PAIR)
         files = [{**item, "filename": names[item["key"]], "signature": self.signature(folder / names[item["key"]])}
                  for item in items]
         return _result(kind, "completed", tr("已读回核验 TIFF。"), staging_directory=str(folder),
@@ -491,17 +490,15 @@ class ExportBackend:
             ready = self._ready(request, job)
             keys = [item["key"] for item in launch["inspection"]["items"]]
             size = job["size"]
-            expected_keys = ["meteors", "mask"] if job["meteor_layer_only"] else list(FILENAMES)
-            if keys != expected_keys:
+            table = export_names.CELESTIAL if job["meteor_layer_only"] else export_names.FORMAL
+            if keys != list(table):
                 raise ValueError(tr("正式目录的文件清单与请求不一致。"))
-            if job["meteor_layer_only"]:
-                names = ["流星合并层_天球校准.tif", "流星合并层_天球校准_mask.tif"]
-            else:
-                names = [FILENAMES[key] for key in keys]
-            if {p.name for p in ready.iterdir()} != set(names):
+            matched = export_names.match(table, {p.name for p in ready.iterdir()})
+            if matched is None:
                 raise ValueError(tr("正式目录的文件清单与请求不一致。"))
             files = []
-            for item, name in zip(launch["inspection"]["items"], names):
+            for item in launch["inspection"]["items"]:
+                name = matched[item["key"]]
                 path = _contained_path(ready, name)
                 if item["key"] == "mask":
                     mask_spec(path, size)

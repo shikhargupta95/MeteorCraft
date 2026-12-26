@@ -1,4 +1,5 @@
 """Resumable external-base meteor delivery and publication records."""
+from . import export_names
 from .i18n import tr
 import json
 import os
@@ -75,10 +76,6 @@ def export_binding(job):
     )}
 
 
-_FORMAL_NAMES = {"01_全景底图.tif", "02_流星合并透明层.tif", "03_完整合成图.tif"}
-_LAYER_NAMES = {"流星合并层_天球校准.tif", "流星合并层_天球校准_mask.tif"}
-
-
 def _identity(path):
     info = path.stat()
     return [info.st_dev, info.st_ino]
@@ -95,11 +92,11 @@ def _publication_paths(job, intent):
     validate_export_job(job)
     parent = plain_checkpoint_path(Path(job["parent"]))
     stage_name, target_name = intent["stage"], intent["target"]
-    names = _LAYER_NAMES if job["meteor_layer_only"] else _FORMAL_NAMES
+    table = export_names.CELESTIAL if job["meteor_layer_only"] else export_names.FORMAL
     if (_identity(parent) != job["parent_identity"]
             or not re.fullmatch(r"\.meteorcraft-incomplete-[a-z0-9_]{8}", stage_name)
             or not re.fullmatch(r"MeteorCraft_\d{8}_\d{6}_" + re.escape(stage_name[-8:]), target_name)
-            or set(intent["files"]) != names):
+            or export_names.match(table, intent["files"]) is None):
         raise ValueError(tr("正式发布意图与任务输出位置或文件清单不一致。"))
     return plain_checkpoint_path(parent / stage_name / "ready"), plain_checkpoint_path(parent / target_name)
 

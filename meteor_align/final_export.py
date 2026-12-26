@@ -1,4 +1,5 @@
 from .i18n import tr
+from . import export_names
 from .image_input import validate_page
 from .image_input import read_image
 """300 DPI delivery using the adopted sky geometry and private staging."""
@@ -101,11 +102,11 @@ def export_final(project,output,background=True,progress=lambda text:None,cancel
         common=dict(dtype=np.uint16,photometric='rgb',metadata=None,resolution=(300,300),resolutionunit='INCH',extratags=[(34675,'B',len(icc),icc,False)])
         if meteor_layer_only:
             # The reference supplies the target geometry. Its pixels are not composited here.
-            names=['流星合并层_天球校准.tif','流星合并层_天球校准_mask.tif']
+            names=list(export_names.localized(export_names.CELESTIAL).values())
             layer=tifffile.memmap(staging/names[0],shape=(h,w,4),extrasamples='unassalpha',**common)
             handles.append(layer)
         else:
-            names=['01_全景底图.tif','02_流星合并透明层.tif','03_完整合成图.tif']
+            names=list(export_names.localized(export_names.FORMAL).values())
             alpha_args=dict(extrasamples='unassalpha') if channels==4 else {}
             base=tifffile.memmap(staging/names[0],shape=(h,w,channels),**alpha_args,**common);handles.append(base)
             layer=tifffile.memmap(staging/names[1],shape=(h,w,4),extrasamples='unassalpha',**common);handles.append(layer)

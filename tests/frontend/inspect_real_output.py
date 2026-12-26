@@ -42,6 +42,7 @@ def main():
 
 
 def inspect_delivery(args, project):
+    from meteor_align import export_names
     from meteor_align.astrometry import mapping_factory
     from meteor_align.core import star_points
     from meteor_align.final_export import image_info
@@ -49,8 +50,8 @@ def inspect_delivery(args, project):
     from meteor_align.meteor_background import linear_to_srgb
 
     source = next(row for row in project["sources"] if row["id"] == args.source_id)
-    paths = [args.delivery / name for name in
-             ("01_全景底图.tif", "02_流星合并透明层.tif", "03_完整合成图.tif")]
+    names = export_names.match(export_names.FORMAL, {path.name for path in args.delivery.glob("*.tif")})
+    paths = [args.delivery / names[role] for role in export_names.FORMAL]
     headers = []
     for path in paths:
         assert image_info(path, allow_alpha=True)[1] == "srgb"
