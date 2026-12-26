@@ -41,9 +41,6 @@ class Flow(unittest.TestCase):
         self.session.create("radiant", self.folder)
         self.addCleanup(lambda: self.session.close())
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-        base = self.folder / "base.tif"
-        tifffile.imwrite(base, np.zeros((SIZE[1], SIZE[0], 3), np.uint8), photometric="rgb",
-                         compression="zlib", iccprofile=profile)
         self.rows = synthetic(8, 2)
         files = []
         for row in self.rows:
@@ -52,6 +49,14 @@ class Flow(unittest.TestCase):
                              iccprofile=profile)
         token = actions.capture(self.session)[0]
         self.session.apply_material_import(self.session.scan_materials(files), "meteor", token)
+        self.use_base("base.tif")
+
+    def use_base(self, name, level=0):
+        """Adopt an external base and give every frame a current alignment to it."""
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        base = self.folder / name
+        tifffile.imwrite(base, np.full((SIZE[1], SIZE[0], 3), level, np.uint8), photometric="rgb",
+                         compression="zlib", iccprofile=profile)
         record = reference_actions.inspect_image(self.session, base)
         record["external_chart"] = dict(
             CHART, image_signature=record["image_signature"],
@@ -197,6 +202,52 @@ class UserRadiantFlowTests(Flow):
         self.set({"user": None})
         self.assertNotIn("user", self.radiant())
         self.assertEqual(self.decisions(), ["accepted"] * 8 + ["rejected"] * 2)
+
+    def realign(self):
+        """Solve with one frame's alignment stale, so it is aligned afresh on the same base."""
+        captured = actions.capture(self.session)
+        project = deepcopy(captured[2])
+        source = next(s for s in project["sources"] if s["path"].endswith("f01.tif"))
+        model = deepcopy(source["stitch_alignment"])
+        fresh = [{k: model["candidates"][0][k] for k in ("id", "source", "target")}]
+        source["calibration"] = dict(mode="stale")
+        with patch.object(external_panorama, "solve", return_value=(model, dict(holdout_stars=5, holdout_p95_px=1.),
+                                                                     model["chart"])) as solve, \
+                patch.object(actions, "_detect_for_stitch", return_value=fresh):
+            project, deps, _ = actions.solve(self.session, (captured[0], captured[1], project), None, lambda: False)
+        solve.assert_called_once()
+        actions.apply(self.session, captured, project, deps)
+
+    def test_a_typed_radiant_stays_when_the_same_base_is_realigned(self):
+        self.solve()
+        self.set({"user": [20., -60.]})
+        self.realign()
+        self.assertEqual((self.radiant()["user"], self.radiant()["inliers"]), ([20., -60.], 1))
+        self.assertEqual(self.decisions().count("accepted"), 1)
+
+    def test_another_base_drops_the_typed_radiant(self):
+        self.solve()
+        self.set({"user": [20., -60.]})
+        self.use_base("other.tif", 1)
+        with self.assertLogs(actions.__name__, "INFO") as logs:
+            self.solve()
+        self.assertIn("base changed", "\n".join(logs.output))
+        self.assertNotIn("user", self.radiant())
+        self.assertEqual(self.radiant()["base"], self.session.project["meteorcraft_ui"]
+                         ["selected_reference"]["image_signature"])
+        self.assertEqual(self.decisions(), ["accepted"] * 8 + ["rejected"] * 2)
+
+    def test_a_choice_on_a_new_base_takes_nothing_from_the_old_one(self):
+        self.solve()
+        self.set({"prefer": self.radiant()["antipode"]})
+        self.use_base("other.tif", 1)
+        self.set({"user": [20., -60.]})
+        self.assertNotIn("prefer", self.radiant())
+        self.solve()  # typed on this base before any alignment run, so it stays
+        self.assertEqual(self.radiant()["user"], [20., -60.])
+        self.use_base("third.tif", 2)
+        self.solve()
+        self.assertNotIn("user", self.radiant())
 
     def test_the_antipode_pick_is_saved(self):
         self.solve()
@@ -350,6 +401,7 @@ class PageTests(Flow):
         self.finish()
         self.assertEqual(self.radiant()["user"], [20., -60.])
         self.assertIn("手动设置", self.lists.summary.text())
+        self.assertIn("⚠ 只有 1 条轨迹与此辐射点相符（至少 5 条才算可信）", self.lists.summary.text())
         self.assertFalse(self.lists.automatic.isHidden())
         self.assertEqual(self.item(self.lists.candidates, "f00").checkState(), QtCore.Qt.Unchecked)
         self.lists.automatic.click()
@@ -360,6 +412,21 @@ class PageTests(Flow):
         self.finish()
         self.assertEqual(self.radiant()["prefer"], other)
         self.assertIn("按你的选择", self.lists.summary.text())
+
+    def test_a_strong_typed_radiant_has_no_warning_and_a_new_base_returns_to_automatic(self):
+        self.lists.set_position.click()  # the fields hold the automatic radiant
+        self.finish()
+        self.assertIn("user", self.radiant())
+        self.assertNotIn("才算可信", self.lists.summary.text())
+        self.use_base("other.tif", 1)
+        self.controller._refresh()
+        self.assertTrue(self.lists.automatic.isHidden())
+        self.assertTrue(self.lists.summary.isHidden())
+        self.solve()
+        self.controller._refresh()
+        self.assertNotIn("user", self.radiant())
+        self.assertTrue(self.lists.automatic.isHidden())
+        self.assertNotIn("手动设置", self.lists.summary.text())
 
     def finish(self):
         for _ in range(3000):
