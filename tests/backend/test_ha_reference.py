@@ -90,3 +90,53 @@ class NativeHaCanvasTests(unittest.TestCase):
             expected, _ = target_sky.clip_signal(matte, target_sky.coordinates(pto.read_bytes(), (61, 41)),
                                                  (slice(0, 41), slice(0, 61)), 1., np.ones((1, 1, 1)))
             np.testing.assert_array_equal(result, np.rint(expected*255))
+
+
+class NativeHaGuardTests(unittest.TestCase):
+    def test_native_size_comes_from_the_record_or_the_adopted_composition(self):
+        self.assertEqual(ha_reference._native_size(dict(native_size=(61, 41)), b"", None, {}, None), (61, 41))
+        self.assertEqual(ha_reference._native_size(dict(canvas_policy="x", size=[2400, 100]), b"", None,
+                                                   dict(size=[24, 16]), None), (24, 16))
+        with patch.object(ha_reference.desktop_stitch, "_panorama_fields", return_value=(40, 24, None)), \
+             patch.object(ha_reference.desktop_stitch, "_Native"), \
+             patch.object(ha_reference.desktop_stitch, "_native_size", return_value=(80, 48)) as measured:
+            self.assertEqual(ha_reference._native_size(dict(size=[10, 10]), b"pto", None, {}, None), (80, 48))
+        self.assertEqual(measured.call_args.args[1], (40, 24, None))
+
+    def test_publication_keeps_the_first_result(self):
+        with TemporaryDirectory() as tmp:
+            staged, target = Path(tmp) / "staged", Path(tmp) / "target"
+            staged.write_bytes(b"new")
+            target.write_bytes(b"first")
+            ha_reference._publish(staged, target)
+            self.assertEqual(target.read_bytes(), b"first")
+
+    def test_unusable_reference_or_cached_file_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "工程底图"):
+            ha_reference.project_base(dict(flavor="external"), "unused")
+        with self.assertRaisesRegex(ValueError, "天空遮罩"):
+            ha_reference.project_mask({}, "unused")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            preview, pto = root / "preview.tif", root / "saved.pto"
+            preview.write_bytes(b"preview")
+            pto.write_bytes(b"pto")
+            record = dict(flavor="desktop_stitch", image_signature=signature(preview), native_size=[24, 16])
+            with patch.object(ha_reference, "geometry", return_value=({}, pto, [signature(pto)])):
+                with self.assertRaisesRegex(ValueError, "配套目录"):
+                    ha_reference.project_base(record, root / "missing" / "files")
+
+                def render(paths, composition, size, options, work, destination, progress, cancelled):
+                    tifffile.imwrite(destination, np.zeros((16, 24, 3), np.uint16), photometric="rgb")
+                with patch.object(ha_reference.desktop_stitch, "render_export", side_effect=render):
+                    fixed = ha_reference.project_base(record, root)
+                tifffile.imwrite(fixed, np.zeros((16, 24, 3), np.uint8), photometric="rgb")
+                with self.assertRaisesRegex(ValueError, "尺寸或位深"):
+                    ha_reference.project_base(record, root)
+                preview.write_bytes(b"a changed preview")
+                with self.assertRaisesRegex(ValueError, "已变化"):
+                    ha_reference.project_base(record, root)
+
+
+if __name__ == "__main__":
+    unittest.main()
