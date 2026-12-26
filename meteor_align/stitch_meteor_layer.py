@@ -307,6 +307,36 @@ def _sample_tiles(boxes):
                 yield left, top, min(48, high[0]-left), min(24, high[1]-top)
 
 
+def _outline_tiles(tiles, polygon, model, anchor, transform, period):
+    """Drop output tiles whose samples all invert to points outside the outline, so they would be empty.
+
+    A long diagonal trail fills little of its bounding box. Each tile's corners, edge midpoints and centre
+    are inverted together; the outline test stays in source pixels, so it needs no projected outline
+    (part of which may have none). Tiles are only dropped whole, because _inverse's iteration count,
+    hence the last bits of each sample, depends on its tile-mates.
+    """
+    tiles = list(tiles)
+    if not tiles:
+        return tiles
+    left, top, width, height = np.asarray(tiles, dtype=float).T
+    half = np.array([0, .5, 1])
+    x = left[:, None] - .5 + width[:, None]*np.tile(half, 3)
+    y = top[:, None] - .5 + height[:, None]*np.repeat(half, 3)
+    target = np.column_stack((x.ravel(), y.ravel()))
+    try:
+        points = _inverse(target, model, anchor, transform, period=period)
+    except ValueError:
+        return tiles  # no decision possible; the per-tile inversion reports what matters
+    residual = np.linalg.norm(_wrap_delta(forward(points, model) - target, period), axis=1)
+    points = points.reshape(-1, 9, 2)
+    # 2 source px covers what a tile's image bulges past its nine probes.
+    reach = np.linalg.norm(points - points[:, 4:5], axis=2).max(axis=1) + 2
+    sure = (residual.reshape(-1, 9) < .05).all(axis=1)
+    contour = polygon.astype(np.float32)
+    return [tile for tile, centre, radius, known in zip(tiles, points[:, 4], reach, sure)
+            if not known or cv2.pointPolygonTest(contour, (float(centre[0]), float(centre[1])), True) >= -radius]
+
+
 def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancelled, *, clip=None, box=None,
               boxes=None, read_crop=None):
     polygon = np.asarray(polygon, dtype=float)
@@ -351,7 +381,8 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
     if period is not None:
         # Keep bilinear sums invariant to OpenCV's vector/scalar split at a tile edge.
         premultiplied = premultiplied.astype(np.float64)
-    for left, top, width, height in _sample_tiles(boxes):
+    edges = list(zip(polygon, np.roll(polygon, -1, axis=0)))
+    for left, top, width, height in _outline_tiles(_sample_tiles(boxes), polygon, model, anchor, transform, period):
         check(cancelled)
         x = (np.arange(left,left+width)[:,None]+step).ravel()
         y = (np.arange(top,top+height)[:,None]+step).ravel()
@@ -367,8 +398,10 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
         # Subpixel point-in-polygon keeps empty target pixels completely clear.
         inside = np.zeros(len(points), dtype=bool)
         px, py = points.T
-        for first, second in zip(polygon, np.roll(polygon, -1, axis=0)):
-            if first[1] != second[1]:
+        low, high = py.min(), py.max()
+        for first, second in edges:
+            # An edge wholly above or below every sample of the tile crosses none of them.
+            if first[1] != second[1] and max(first[1], second[1]) > low and min(first[1], second[1]) <= high:
                 crossed = (first[1] > py) != (second[1] > py)
                 edge_x = first[0] + (py-first[1])*(second[0]-first[0])/(second[1]-first[1])
                 inside ^= crossed & (px < edge_x)
