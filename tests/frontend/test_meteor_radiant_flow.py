@@ -1,0 +1,246 @@
+"""Radiant selection through a real project session: solve, store, toggle, undo, reopen, UI lists."""
+import os
+import sys
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import numpy as np
+import tifffile
+from PIL import ImageCms
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt5 import QtCore, QtWidgets
+
+from meteor_align import external_panorama, stitch_meteor, stitch_meteor_layer
+from meteorcraft_ui.app import ProjectController
+from meteorcraft_ui.application import reference_actions, relative_tools as actions
+from meteorcraft_ui.application.session import ProjectSession
+from meteorcraft_ui.backend.relative_tools import RelativeBackend
+from meteorcraft_ui.qt_runtime import prepare_qt
+from meteorcraft_ui.ui import meteor_lists
+from meteorcraft_ui.ui.window import MainWindow
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from test_meteor_radiant import CHART, SIZE, sources as synthetic  # noqa: E402
+
+
+class Flow(unittest.TestCase):
+    """A project whose frames are already aligned to an external base, so solve() only reviews them."""
+
+    def setUp(self):
+        root = Path(__file__).resolve().parents[2]
+        folder = TemporaryDirectory(ignore_cleanup_errors=True)  # a window can still hold the TIFF
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.session = ProjectSession(root)
+        self.session.create("radiant", self.folder)
+        self.addCleanup(lambda: self.session.close())
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        base = self.folder / "base.tif"
+        tifffile.imwrite(base, np.zeros((SIZE[1], SIZE[0], 3), np.uint8), photometric="rgb",
+                         compression="zlib", iccprofile=profile)
+        self.rows = synthetic(8, 2)
+        files = []
+        for row in self.rows:
+            files.append(self.folder / row["path"])
+            tifffile.imwrite(files[-1], np.full((32, 48, 3), len(files), np.uint8), photometric="rgb",
+                             iccprofile=profile)
+        token = actions.capture(self.session)[0]
+        self.session.apply_material_import(self.session.scan_materials(files), "meteor", token)
+        record = reference_actions.inspect_image(self.session, base)
+        record["external_chart"] = dict(
+            CHART, image_signature=record["image_signature"],
+            verification=dict(training_stars=40, holdout_stars=12, holdout_median_px=1., holdout_p95_px=3.))
+        self.assertTrue(reference_actions.apply(self.session, actions.capture(self.session), record))
+        captured = actions.capture(self.session)
+        record = captured[2]["meteorcraft_ui"]["selected_reference"]
+        identity = stitch_meteor.base_identity(record, record["external_chart"], [record["image_signature"]])
+        project = deepcopy(captured[2])
+        backend = RelativeBackend(self.session._backend)
+        for source in project["sources"]:
+            row = next(r for r in self.rows if r["path"] == Path(source["path"]).name)
+            model = deepcopy(row["stitch_alignment"])
+            model.update(chart=record["external_chart"], base_identity=identity)
+            source.update(stitch_alignment=model, binding=backend.project.binding(source["path"], record["image"]),
+                          calibration=dict(mode="stitch_spherical"), status="星点已核对",
+                          metrics=dict(holdout_stars=5, holdout_p95_px=2.5))
+        actions.apply(self.session, captured, project)
+
+    def solve(self):
+        captured = actions.capture(self.session)
+        project, deps, outcomes = actions.solve(self.session, captured, None, lambda: False)
+        actions.apply(self.session, captured, project, deps)
+        return outcomes
+
+    def candidates(self):
+        return {Path(s["path"]).name: s["stitch_alignment"]["candidates"][0] for s in self.session.project["sources"]
+                if s.get("stitch_alignment")}
+
+    def radiant(self):
+        return self.session.project["meteorcraft_ui"].get("meteor_radiant")
+
+
+class SelectionFlowTests(Flow):
+    def test_solve_stores_the_radiant_and_selects_members_across_a_reopen(self):
+        self.solve()
+        self.assertTrue(self.radiant()["found"], self.radiant())
+        self.assertEqual(self.radiant()["base"], self.session.project["meteorcraft_ui"]
+                         ["selected_reference"]["image_signature"])
+        decisions = [item["decision"] for _, item in sorted(self.candidates().items())]
+        self.assertEqual(decisions, ["accepted"] * 8 + ["rejected"] * 2)
+        self.session.save()
+        path = self.session.path
+        self.session.close()
+        self.session.open(path)
+        self.assertEqual(self.radiant()["inliers"], 8)
+        self.assertEqual(self.candidates()["f00.tif"]["radiant_id"], 1)
+
+    def test_a_toggle_is_undoable_and_outlives_the_next_radiant_run(self):
+        self.solve()
+        source = next(s for s in self.session.project["sources"] if s["path"].endswith("f00.tif"))
+        actions.set_candidate_selected(self.session, actions.capture(self.session), source["id"],
+                                       "candidate-1", False)
+        chosen = self.candidates()["f00.tif"]
+        self.assertEqual((chosen["decision"], chosen["manual"], "auto" in chosen), ("rejected", True, False))
+        self.assertTrue(self.session.history_step())
+        undone = self.candidates()["f00.tif"]
+        self.assertEqual((undone["decision"], undone.get("manual"), undone.get("auto")), ("accepted", None, True))
+        self.assertTrue(self.session.history_step(redo=True))
+        self.solve()
+        self.assertEqual(self.candidates()["f00.tif"]["decision"], "rejected")
+        with self.assertRaises(Exception):
+            actions.set_candidate_selected(self.session, actions.capture(self.session), source["id"], "gone", True)
+
+    def test_an_outline_the_renderer_cannot_draw_cannot_be_ticked(self):
+        self.solve()
+        source = next(s for s in self.session.project["sources"] if s["path"].endswith("f09.tif"))
+        with patch.object(stitch_meteor_layer, "projected_regions", side_effect=ValueError("投影奇点")), \
+                self.assertRaisesRegex(Exception, "投影奇点"):
+            actions.set_candidate_selected(self.session, actions.capture(self.session), source["id"],
+                                           "candidate-1", True)
+        self.assertEqual(self.candidates()["f09.tif"]["decision"], "rejected")
+
+    def test_a_resolved_frame_gets_the_users_decision_back(self):
+        self.solve()
+        source = next(s for s in self.session.project["sources"] if s["path"].endswith("f01.tif"))
+        actions.set_candidate_selected(self.session, actions.capture(self.session), source["id"],
+                                       "candidate-1", False)
+        model = deepcopy(next(s for s in self.session.project["sources"] if s["id"] == source["id"])
+                         ["stitch_alignment"])
+        captured = actions.capture(self.session)
+        project = deepcopy(captured[2])
+        target = next(s for s in project["sources"] if s["id"] == source["id"])
+        target["calibration"] = dict(mode="stale")  # forces a fresh solve of this frame
+        fresh = [{k: model["candidates"][0][k] for k in ("id", "source", "target")}]
+        chart = model["chart"]
+        with patch.object(external_panorama, "solve", return_value=(model, dict(holdout_stars=5, holdout_p95_px=1.),
+                                                                     chart)), \
+                patch.object(actions, "_detect_for_stitch", return_value=fresh):
+            project, deps, outcomes = actions.solve(self.session, (captured[0], captured[1], project), None,
+                                                    lambda: False)
+        row = next(s for s in project["sources"] if s["id"] == source["id"])["stitch_alignment"]["candidates"][0]
+        self.assertEqual((row["decision"], row["manual"]), ("rejected", True))
+
+    def test_a_failed_frame_takes_no_part(self):
+        captured = actions.capture(self.session)
+        project = deepcopy(captured[2])
+        project["sources"][0].update(status="待处理", error="没有共同星点")
+        project["sources"][0]["calibration"] = dict(mode="stale")
+        with patch.object(external_panorama, "solve", side_effect=ValueError("没有共同星点")):
+            project, _, _ = actions.solve(self.session, (captured[0], captured[1], project), None, lambda: False)
+        self.assertEqual(project["meteorcraft_ui"]["meteor_radiant"]["candidates"], 9)
+
+    def test_list_text_for_every_kind_of_outcome(self):
+        radiant = dict(found=True, ra_deg=1., dec_deg=-2., sigma_deg=[.1, .1], inliers=8, candidates=10, p99=4,
+                       antipode=[181., 2.], second=dict(ra_deg=3., dec_deg=4., inliers=5))
+        self.assertEqual(len(meteor_lists.radiant_summary(radiant).splitlines()), 4)
+        self.assertIn("无交点", meteor_lists.radiant_summary(dict(found=False, reason="无交点")))
+        for item, word in ((dict(star_trail=True), "恒星"), (dict(radiant_id=2), "第二"),
+                           (dict(radiant_distance_deg=20.), "偶现"), (dict(), "人工")):
+            self.assertIn(word, meteor_lists._reason(dict(item, target=[1]), True))
+        self.assertIn("之外", meteor_lists._reason(dict(radiant_id=1, radiant_distance_deg=.4, auto=True, decision="rejected"), True))
+        rows = meteor_lists.frame_rows({"a": dict(path="a.tif", meteor_enabled=False),
+                                        "b": dict(path="b.tif", status="待处理", error="没有共同星点"),
+                                        "c": dict(path="c.tif")})
+        self.assertEqual([row[2:4] for row in rows], [(False, "neutral"), (True, "warning"), (True, "neutral")])
+        self.assertEqual(rows[1][4], "没有共同星点")
+
+
+class PageTests(Flow):
+    """The inspector's checklists on the real window."""
+
+    @classmethod
+    def setUpClass(cls):
+        prepare_qt()
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        super().setUp()
+        self.solve()
+        self.window = MainWindow()
+        self.controller = ProjectController(self.session, self.window)
+        self.addCleanup(self.close)
+        self.controller.recovery._timer.stop()
+        self.controller.reference_actions.sky_masks.request = lambda *args, **kwargs: None
+        self.controller._refresh()
+        self.page = self.window._meteors
+        self.lists = self.page.inspector.lists
+
+    def close(self):
+        self.controller.reference_actions.sky_masks.stop()
+        self.window.allow_close = True
+        self.window.close()
+        self.window.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+    def item(self, widget, name):
+        return next(widget.item(i) for i in range(widget.count()) if name in widget.item(i).text())
+
+    def test_members_are_green_and_ticking_changes_the_project(self):
+        self.assertIn("成员 8 条", self.lists.summary.text())
+        self.assertEqual(self.lists.candidates.count(), 10)
+        member, sporadic = self.item(self.lists.candidates, "f00"), self.item(self.lists.candidates, "f09")
+        self.assertEqual((member.checkState(), member.data(QtCore.Qt.UserRole + 1)), (QtCore.Qt.Checked, "ok"))
+        self.assertEqual((sporadic.checkState(), sporadic.data(QtCore.Qt.UserRole + 1)),
+                         (QtCore.Qt.Unchecked, "neutral"))
+        self.assertIn("偶现流星", sporadic.toolTip())
+        sporadic.setCheckState(QtCore.Qt.Checked)
+        self.assertEqual(self.candidates()["f09.tif"]["decision"], "accepted")
+        self.assertIn("手动选择", self.item(self.lists.candidates, "f09").toolTip())
+
+    def test_a_refused_tick_is_taken_back(self):
+        self.controller.busy = True
+        self.item(self.lists.candidates, "f00").setCheckState(QtCore.Qt.Unchecked)
+        self.assertEqual(self.item(self.lists.candidates, "f00").checkState(), QtCore.Qt.Checked)
+        self.assertEqual(self.candidates()["f00.tif"]["decision"], "accepted")
+        self.controller.busy = False
+
+    def test_a_disabled_frame_stays_listed_and_can_come_back(self):
+        frame = self.item(self.lists.frames, "f00")
+        self.assertIn("P95 2.5 px", frame.text())
+        frame.setCheckState(QtCore.Qt.Unchecked)
+        self.assertEqual(self.lists.frames.count(), 10)
+        self.assertEqual(self.lists.candidates.count(), 9)
+        self.item(self.lists.frames, "f00").setCheckState(QtCore.Qt.Checked)
+        self.assertEqual(self.lists.candidates.count(), 10)
+        self.assertEqual(self.candidates()["f00.tif"]["decision"], "accepted")
+
+    def test_retry_asks_for_alignment_only_when_a_frame_failed(self):
+        self.assertTrue(self.lists.retry.isHidden())
+        project = deepcopy(self.session.project)
+        project["sources"][0].update(status="待处理", error="没有共同星点")
+        project["sources"][0].pop("stitch_alignment")
+        self.page.set_project(project)
+        self.assertFalse(self.lists.retry.isHidden())
+        requested = []
+        self.page.alignment_requested.disconnect()
+        self.page.alignment_requested.connect(lambda: requested.append(True))
+        self.lists.retry.click()
+        self.assertEqual(requested, [True])
+
+
+if __name__ == "__main__":
+    unittest.main()

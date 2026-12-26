@@ -118,12 +118,18 @@ class CandidateEditor(W.QWidget):
     def edited(self):
         row = self.rows[self.index]
         row["outline"] = [[float(h.x()+self.origin[0]),float(h.y()+self.origin[1])] for h in self.handles]
-        row["decision"] = "pending"
+        row.update(decision="pending", manual=True)  # a later radiant run must not decide an edited outline
+        row.pop("auto", None)
         self.redraw()
 
     def decide(self, decision):
-        if self.index >= 0 and self.rows[self.index].get("decision", "pending") != decision:
-            self.rows[self.index]["decision"] = decision
+        if self.index < 0:
+            return
+        row = self.rows[self.index]
+        row["manual"] = True  # also when it confirms the radiant's own choice
+        row.pop("auto", None)
+        if row.get("decision", "pending") != decision:
+            row["decision"] = decision
             self.redraw()
             confirm_review(self.status)
 
