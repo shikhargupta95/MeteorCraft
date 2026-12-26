@@ -12,7 +12,7 @@ from PIL import Image
 from . import radiant
 from .batch_solver import frame_metadata
 from .i18n import tr
-from .stitch_meteor import chart_pixels, chart_rays
+from .stitch_meteor import chart_pixels, chart_rays, forward
 from .stitch_meteor_layer import projected_regions
 from .stitch_stars import camera_rays, engine, monotone, rotation
 
@@ -38,8 +38,9 @@ def _rays(points, camera):
 
 def icrs_rotation(models):
     """Rows of chart-frame rays @ result are ICRS. None when no model names a catalog star."""
-    if any("pose" in model["chart"] for model in models):
-        return np.eye(3)  # external charts: camera orientations already point into ICRS
+    # Only an external chart's pose ends in ICRS; a locally framed panorama's pose stays in its own frame.
+    if any("image_signature" in model["chart"] for model in models):
+        return np.eye(3)
     index = {int(hip): row for row, hip in enumerate(np.asarray(engine().star_catalog_IDs).reshape(-1))}
     rays, stars = [], []
     for model in models:
@@ -135,20 +136,22 @@ def resolve_antipode(result, chart, to_icrs, mask):
 
 
 def _user_decided(item):
-    return bool(item.get("manual")) or (item.get("decision", "pending") != "pending" and not item.get("auto"))
+    return (bool(item.get("manual")) or str(item.get("id", "")).startswith("manual:")  # hand-drawn selections
+            or (item.get("decision", "pending") != "pending" and not item.get("auto")))
 
 
-def carry_decisions(previous, previous_binding, candidates, binding):
+def carry_decisions(previous, previous_binding, model, binding):
     """A re-solved frame detects afresh; give the user's decisions back to the same outlines."""
     if not previous or not previous_binding or previous_binding[1] != binding[1]:
         return
     kept = [item for item in previous.get("candidates") or () if _user_decided(item)]
-    for item in candidates:
+    for item in model["candidates"]:
         for old in kept:
             if old["source"] == item["source"]:
                 item.update({key: old[key] for key in ("decision", "manual", "outline") if key in old})
-                if "outline" in old:
-                    item["target"] = old.get("target", item.get("target"))
+                if "outline" in old:  # the old target belongs to the old model
+                    target = forward(np.asarray(old["outline"], dtype=float), model)
+                    item["target"] = target.tolist() if np.isfinite(target).all() else []
 
 
 def _visible(item, model, chart):

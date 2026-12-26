@@ -14,7 +14,7 @@ from PIL import ImageCms
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
 
-from meteor_align import external_panorama, stitch_meteor
+from meteor_align import external_panorama, stitch_meteor, stitch_meteor_layer
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import reference_actions, relative_tools as actions
 from meteorcraft_ui.application.session import ProjectSession
@@ -114,6 +114,15 @@ class SelectionFlowTests(Flow):
         with self.assertRaises(Exception):
             actions.set_candidate_selected(self.session, actions.capture(self.session), source["id"], "gone", True)
 
+    def test_an_outline_the_renderer_cannot_draw_cannot_be_ticked(self):
+        self.solve()
+        source = next(s for s in self.session.project["sources"] if s["path"].endswith("f09.tif"))
+        with patch.object(stitch_meteor_layer, "projected_regions", side_effect=ValueError("投影奇点")), \
+                self.assertRaisesRegex(Exception, "投影奇点"):
+            actions.set_candidate_selected(self.session, actions.capture(self.session), source["id"],
+                                           "candidate-1", True)
+        self.assertEqual(self.candidates()["f09.tif"]["decision"], "rejected")
+
     def test_a_resolved_frame_gets_the_users_decision_back(self):
         self.solve()
         source = next(s for s in self.session.project["sources"] if s["path"].endswith("f01.tif"))
@@ -152,6 +161,7 @@ class SelectionFlowTests(Flow):
         for item, word in ((dict(star_trail=True), "恒星"), (dict(radiant_id=2), "第二"),
                            (dict(radiant_distance_deg=20.), "偶现"), (dict(), "人工")):
             self.assertIn(word, meteor_lists._reason(dict(item, target=[1]), True))
+        self.assertIn("之外", meteor_lists._reason(dict(radiant_id=1, radiant_distance_deg=.4, auto=True, decision="rejected"), True))
         rows = meteor_lists.frame_rows({"a": dict(path="a.tif", meteor_enabled=False),
                                         "b": dict(path="b.tif", status="待处理", error="没有共同星点"),
                                         "c": dict(path="c.tif")})

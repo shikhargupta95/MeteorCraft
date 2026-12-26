@@ -2688,5 +2688,6 @@
  "流星辐射点": "Meteor radiant",
  "勾选决定哪些流星进入合成。未计入天顶引力与周日光行差（通常小于 1°）。": "Ticked meteors go into the composite. Zenith attraction and diurnal aberration are ignored (usually under 1°).",
  "流星候选": "Meteor candidates",
- "照片对齐": "Photo alignment"
+ "照片对齐": "Photo alignment",
+ "落在底图之外，未自动选中": "Outside the base; not selected automatically"
 }

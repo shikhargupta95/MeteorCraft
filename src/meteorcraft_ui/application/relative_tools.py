@@ -115,6 +115,13 @@ def set_candidate_selected(session, captured, source_id, candidate_id, selected)
     candidate = next((item for item in candidates if item["id"] == candidate_id), None)
     if candidate is None:
         raise ProjectError(tr("轨迹已变化，请重新打开检查窗口。"))
+    if selected:  # the renderer cannot draw an outline that crosses a projection singularity
+        from meteor_align.stitch_meteor_layer import projected_regions
+        model = source["stitch_alignment"]
+        try:
+            projected_regions(candidate.get("outline", candidate["source"]), model, model["chart"]["size"])
+        except ValueError as error:
+            raise ProjectError(str(error)) from error
     candidate.update(decision="accepted" if selected else "rejected", manual=True)
     candidate.pop("auto", None)
     with session.edit():
@@ -469,7 +476,7 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 model["candidates"] = _detect_for_stitch(source, model, record["image"], cancelled,
                                                         backend.project.signature, fresh)
                 from meteor_align.meteor_radiant import carry_decisions
-                carry_decisions(previous, previous_binding, model["candidates"], binding)
+                carry_decisions(previous, previous_binding, model, binding)
                 model.update(geometry_signature=geometry_deps[0], base_identity=identity)
                 source.update(stitch_alignment=model, metrics=metrics, binding=binding,
                               calibration=dict(mode="stitch_spherical"), status=tr("星点已核对"))

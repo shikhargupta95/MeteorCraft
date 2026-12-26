@@ -31,7 +31,7 @@ def pointing(ra, dec):
 
 ORIENTATION = pointing(150, 25)
 RADIANT = ray(152, 22)
-CHART = dict(kind=0, center=[2999.5, 1999.5], scale=FOCAL, size=SIZE, pose=ORIENTATION.tolist())
+CHART = dict(kind=0, center=[2999.5, 1999.5], scale=FOCAL, size=SIZE, pose=ORIENTATION.tolist(), image_signature=["base.tif", 1, 1])
 
 
 def pixels(rays, orientation=ORIENTATION, focal=FOCAL):
@@ -126,7 +126,8 @@ class RotationTests(unittest.TestCase):
         fake = SimpleNamespace(star_catalog_IDs=np.arange(100, 108),
                                star_table=np.column_stack([np.zeros((8, 2)), stars]))
         chart_to_icrs = Rotation.from_rotvec([.3, -1.1, .4]).as_matrix()
-        flat = {k: v for k, v in CHART.items() if k != "pose"}
+        flat = {k: v for k, v in CHART.items() if k != "image_signature"}  # a framed panorama keeps a pose
+        flat["pose"] = np.eye(3).tolist()
         solved = model(chart=flat, orientation=ORIENTATION @ chart_to_icrs.T)
         solved["holdout"] = [dict(source=p.tolist(), hip=100 + i) for i, p in enumerate(pixels(stars))]
         with patch.object(module, "engine", lambda: fake):
@@ -193,6 +194,13 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("radiant_id", items(rows)[1])
         self.assertEqual((items(rows)[0]["decision"], items(rows)[12]["decision"]), ("rejected", "accepted"))
 
+    def test_a_hand_drawn_selection_stays_the_users(self):
+        rows = sources()
+        items(rows)[12].update(id="manual:0", decision="pending")
+        select(rows)
+        self.assertEqual(items(rows)[12]["decision"], "pending")
+        self.assertNotIn("auto", items(rows)[12])
+
     def test_a_member_outside_the_base_votes_but_is_not_selected(self):
         rows = sources()
         items(rows)[0]["target"] = []
@@ -257,15 +265,18 @@ class AntipodeTests(unittest.TestCase):
 
 class CarryTests(unittest.TestCase):
     def test_only_the_users_decisions_return_to_the_same_outline(self):
-        old = [dict(source=[1], decision="accepted", manual=True, outline=[2], target=[3]),
+        edited = outline(ray(150, 25), ray(150, 30))
+        old = [dict(source=[1], decision="accepted", manual=True, outline=edited, target=[3]),
                dict(source=[4], decision="accepted", auto=True)]
-        new = [dict(source=[1], target=[9]), dict(source=[4])]
-        module.carry_decisions(dict(candidates=old), ["a", "same"], new, ["b", "same"])
-        self.assertEqual(new, [dict(source=[1], target=[3], decision="accepted", manual=True, outline=[2]),
-                               dict(source=[4])])
+        fresh_model = model([dict(source=[1], target=[9]), dict(source=[4])])
+        module.carry_decisions(dict(candidates=old), ["a", "same"], fresh_model, ["b", "same"])
+        first, second = fresh_model["candidates"]
+        self.assertEqual((first["decision"], first["manual"], first["outline"]), ("accepted", True, edited))
+        np.testing.assert_allclose(first["target"], forward(np.array(edited), fresh_model))  # not the old one
+        self.assertEqual(second, dict(source=[4]))
         for previous, binding in ((None, None), (dict(candidates=old), ["a", "other"])):
             fresh = [dict(source=[1])]
-            module.carry_decisions(previous, binding, fresh, ["b", "same"])
+            module.carry_decisions(previous, binding, dict(candidates=fresh), ["b", "same"])
             self.assertEqual(fresh, [dict(source=[1])])
 
 

@@ -51,6 +51,8 @@ def _reason(candidate, found):
     else:
         text = tr("尚无辐射点依据，请人工选择")
     lines = [text]
+    if candidate.get("radiant_id") == 1 and candidate.get("auto") and candidate.get("decision") != "accepted":
+        lines.append(tr("落在底图之外，未自动选中"))
     if candidate.get("manual"):
         lines.append(tr("手动选择"))
     if not candidate.get("target"):
