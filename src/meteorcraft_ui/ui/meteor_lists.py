@@ -70,15 +70,26 @@ def _reason(candidate, found):
     return "\n".join(lines)
 
 
-def candidate_rows(sources, radiant):
+def _not_meteor_reason(code):
+    return {"star_smear": tr("星点拖影"), "satellite": tr("卫星"), "aircraft": tr("飞机")}.get(code, code)
+
+
+def candidate_rows(sources, radiant, *, not_meteors=False):
+    """Meteor rows, or the rows ruled out as not meteors. Numbers count every candidate of the frame."""
     found = bool(radiant and radiant["found"])
     rows = []
     for source_id, source in sources.items():
         alignment = source.get("stitch_alignment") or {}
         for number, item in enumerate(alignment.get("candidates") or (), 1):
-            rows.append((f"{source_id}\n{item['id']}", f"{_name(source_id, source)} · #{number}",
-                         item.get("decision") == "accepted", "ok" if item.get("radiant_id") == 1 else "neutral",
-                         _reason(item, found)))
+            code = item.get("not_meteor")
+            if bool(code) != not_meteors:
+                continue
+            name, tip = f"{_name(source_id, source)} · #{number}", _reason(item, found) if not code else ""
+            if code:
+                name = f"{name} · {_not_meteor_reason(code)}"
+                tip = tr("判定为非流星（{reason}），未参与辐射点计算；勾选后按流星合成", reason=_not_meteor_reason(code))
+            rows.append((f"{source_id}\n{item['id']}", name, item.get("decision") == "accepted",
+                         "ok" if item.get("radiant_id") == 1 else "neutral", tip))
     return rows
 
 
@@ -139,6 +150,10 @@ class MeteorLists(QWidget):
             radiant.addWidget(button)
         self.candidates = CheckList(tr("流星候选"))
         radiant.addWidget(self.candidates)
+        self.not_meteors_title = label(tr("非流星"), "caption")
+        radiant.addWidget(self.not_meteors_title)
+        self.not_meteors = CheckList(tr("非流星"))
+        radiant.addWidget(self.not_meteors)
         outer.addWidget(self.radiant_card)
         self.frames_card, frames = detail_group(tr("照片对齐"))
         self.frames = CheckList(tr("照片对齐"))
@@ -147,7 +162,8 @@ class MeteorLists(QWidget):
         set_action_height(self.retry)
         frames.addWidget(self.retry)
         outer.addWidget(self.frames_card)
-        self.candidates.toggled.connect(lambda key, checked: self.candidate_toggled.emit(*key.split("\n", 1), checked))
+        for checklist in (self.candidates, self.not_meteors):
+            checklist.toggled.connect(lambda key, checked: self.candidate_toggled.emit(*key.split("\n", 1), checked))
         self.frames.toggled.connect(self.frame_toggled)
         self.retry.clicked.connect(self.retry_requested)
 
@@ -156,6 +172,10 @@ class MeteorLists(QWidget):
         rows = candidate_rows(selected, radiant)
         self.candidates.set_rows(rows)
         self.candidates.setVisible(bool(rows))
+        others = candidate_rows(selected, radiant, not_meteors=True)
+        self.not_meteors.set_rows(others)
+        self.not_meteors.setVisible(bool(others))
+        self.not_meteors_title.setVisible(bool(others))
         self.summary.setText(radiant_summary(radiant) if radiant else "")
         self.summary.setVisible(bool(radiant))
         self._radiant = radiant
@@ -167,7 +187,7 @@ class MeteorLists(QWidget):
         self._shown_position = position
         self.use_antipode.setVisible(bool(record.get("antipode")))
         self.automatic.setVisible(bool(record.get("user")))
-        self.radiant_card.setVisible(bool(rows or radiant))
+        self.radiant_card.setVisible(bool(rows or others or radiant))
         self.frames.set_rows(frame_rows(photos))
         self.frames_card.setVisible(bool(photos))
         self.retry.setVisible(any(_failed(source) for source in selected.values()))

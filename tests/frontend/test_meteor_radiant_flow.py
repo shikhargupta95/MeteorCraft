@@ -176,6 +176,46 @@ class SelectionFlowTests(Flow):
         self.assertEqual(rows[1][4], "没有共同星点")
 
 
+class NotMeteorFlowTests(Flow):
+    def setUp(self):
+        super().setUp()
+        project = deepcopy(self.session.project)
+        source = next(s for s in project["sources"] if s["path"].endswith("f00.tif"))
+        source["stitch_alignment"]["candidates"][0]["smear"] = True
+        captured = actions.capture(self.session)
+        actions.apply(self.session, captured, project)
+        self.solve()
+
+    def test_rejected_on_the_stored_project_and_a_tick_is_remembered(self):
+        item = self.candidates()["f00.tif"]
+        self.assertEqual((item["not_meteor"], item["decision"]), ("star_smear", "rejected"))
+        actions.set_candidate_selected(self.session, actions.capture(self.session),
+                                       self.source_id("f00.tif"), item["id"], True)
+        self.solve()
+        self.session.save()
+        path = self.session.path
+        self.session.close()
+        self.session.open(path)
+        item = self.candidates()["f00.tif"]
+        self.assertEqual((item["not_meteor"], item["decision"], item["manual"]), ("star_smear", "accepted", True))
+
+    def source_id(self, name):
+        return next(s["id"] for s in self.session.project["sources"] if s["path"].endswith(name))
+
+    def test_candidates_saved_without_a_verdict_are_checked_on_the_next_run(self):
+        item = self.candidates()["f01.tif"]
+        self.assertEqual((item["smear"], item["blinks"]), (False, False))
+
+    def test_rows_are_split_and_keep_their_numbers(self):
+        sources_ = {s["id"]: s for s in self.session.project["sources"]}
+        meteors = meteor_lists.candidate_rows(sources_, self.radiant())
+        others = meteor_lists.candidate_rows(sources_, self.radiant(), not_meteors=True)
+        self.assertEqual((len(meteors), len(others)), (9, 1))
+        _, text, checked, _, tip = others[0]
+        self.assertEqual((text, checked), ("f00.tif · #1 · 星点拖影", False))
+        self.assertIn("非流星", tip)
+
+
 class UserRadiantFlowTests(Flow):
     def set(self, changes):
         captured = actions.capture(self.session)
@@ -303,6 +343,17 @@ class PageTests(Flow):
         sporadic.setCheckState(QtCore.Qt.Checked)
         self.assertEqual(self.candidates()["f09.tif"]["decision"], "accepted")
         self.assertIn("手动选择", self.item(self.lists.candidates, "f09").toolTip())
+
+    def test_not_meteors_have_their_own_section_and_can_be_ticked(self):
+        self.assertFalse(self.lists.not_meteors.isVisibleTo(self.lists))
+        project = deepcopy(self.session.project)
+        source = next(s for s in project["sources"] if s["path"].endswith("f09.tif"))
+        source["stitch_alignment"]["candidates"][0]["not_meteor"] = "satellite"
+        self.page.set_project(project)
+        self.assertTrue(self.lists.not_meteors.isVisibleTo(self.lists))
+        self.assertEqual((self.lists.candidates.count(), self.lists.not_meteors.count()), (9, 1))
+        self.item(self.lists.not_meteors, "卫星").setCheckState(QtCore.Qt.Checked)
+        self.assertEqual(self.candidates()["f09.tif"]["decision"], "accepted")
 
     def test_ticking_a_new_hand_added_meteor_opens_the_review_instead(self):
         project = deepcopy(self.session.project)

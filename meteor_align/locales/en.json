@@ -2727,5 +2727,10 @@
  "保留后的合成效果（与导出相同的渲染，按预览尺寸）。": "The composite with this trail kept (same rendering as export, at preview size).",
  "手动添加的流星请先查看合成预览，再点一次应用确认。": "Check the composite preview of the hand-added meteor, then apply again to confirm.",
  "正在由多张流星照片拟合镜头模型": "Fitting the lens model from several meteor photos",
- "只有 {count} 条轨迹与此辐射点相符（至少 {needed} 条才算可信）": "Only {count} trails agree with this radiant (at least {needed} are needed to trust it)"
+ "只有 {count} 条轨迹与此辐射点相符（至少 {needed} 条才算可信）": "Only {count} trails agree with this radiant (at least {needed} are needed to trust it)",
+ "非流星": "Not meteors",
+ "星点拖影": "star smear",
+ "卫星": "satellite",
+ "飞机": "aircraft",
+ "判定为非流星（{reason}），未参与辐射点计算；勾选后按流星合成": "Judged not a meteor ({reason}) and left out of the radiant; tick to blend it as a meteor"
 }
