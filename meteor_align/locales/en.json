@@ -2656,5 +2656,7 @@
  "；混合画面需天空区域功能，当前不送入求解": "; mixed frames need the sky-region feature and are not sent to solving for now",
  "；独立保留星通过，已核验含天空。": "; independent held-out stars passed and the sky content is verified.",
  "；独立星表检验支持含天空，结合区域模型确定地景处理": "; independent catalog validation supports sky; the region model decides the foreground handling",
- "；请在定位设置中补充，不需要填写赤经赤纬": "; add them in the auto-locate settings. No right ascension or declination is needed"
+ "；请在定位设置中补充，不需要填写赤经赤纬": "; add them in the auto-locate settings. No right ascension or declination is needed",
+ "并行定位流星照片 {v0}/{v1}": "Aligning meteor photos in parallel {v0}/{v1}",
+ "并行定位流星照片失败，改为逐帧定位：%s": "Parallel alignment of meteor photos failed; aligning one at a time: %s"
 }

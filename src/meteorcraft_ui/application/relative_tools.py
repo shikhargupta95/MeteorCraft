@@ -261,14 +261,15 @@ def _restore_review(source, model, signature):
     return result
 
 
-def _detect_for_stitch(source, model, reference, cancelled, signature):
+def _detect_for_stitch(source, model, reference, cancelled, signature, fresh=None):
     from meteor_align import stitch_meteor
     from meteor_align.meteor_detect import covered_by_selection
     from .manual import check_selection_signature, stitched_candidates
 
     if source.get("relinked_review"):
         return _restore_review(source, model, signature)
-    fresh = stitch_meteor.locate_candidates(source["path"], model, reference, cancelled)
+    if fresh is None:
+        fresh = stitch_meteor.locate_candidates(source["path"], model, reference, cancelled)
     polygons = source.get("polygons")
     if not polygons:
         return fresh
@@ -280,6 +281,40 @@ def _detect_for_stitch(source, model, reference, cancelled, signature):
         return fresh
     return [item for item in fresh if not any(
         covered_by_selection(item["source"], polygon) for polygon in polygons)] + manual
+
+
+def _parallel_alignments(sources, ids, record, backend, identity, cancelled, report):
+    """Align the remaining frames against the verified external chart in worker processes.
+
+    Mirrors the serial loop's skips so only frames that need a fresh solve are sent. Returns
+    {source id: (value, reason)}; empty when a pool is not worth starting or fails (then serial).
+    """
+    import logging
+    from meteor_align import parallel_align, performance, stitch_meteor
+    jobs = []
+    for source in sources:
+        if source["id"] not in ids or source.get("stitch_migration_error"):
+            continue
+        try:
+            binding = backend.project.binding(source["path"], record["image"])
+        except (ValueError, OSError):
+            continue
+        mode = source.get("calibration", {}).get("mode")
+        if (identity and mode in ("stitch_manual", "stitch_spherical")
+                and stitch_meteor.current_alignment(source, binding, identity)):
+            continue
+        jobs.append((source["id"], source["path"], record))
+    processes = performance.workers(parallel_align.JOB_BYTES, limit=len(jobs))
+    if processes < 2 or len(jobs) < 2:
+        return {}
+    message = lambda count: tr("并行定位流星照片 {v0}/{v1}", v0=count, v1=len(jobs))
+    report(message(0))
+    try:
+        return parallel_align.align(jobs, processes, lambda: stitch_meteor.check(cancelled),
+                                    lambda count: report(message(count), pooled=count))
+    except parallel_align.PoolFailed as error:
+        logging.getLogger(__name__).warning(tr("并行定位流星照片失败，改为逐帧定位：%s"), error)
+        return {}
 
 
 def solve(session, captured, group_id, cancelled, progress=None, *, processed_ids=None, counted=None):
@@ -309,15 +344,17 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
         identity = stitch_meteor.base_identity(record, chart, geometry_deps) if chart else None
         deps = {sig[0]: sig for sig in [record["image_signature"], *geometry_deps]}
         prepared = None
+        aligned = None  # frames aligned in worker processes once the external chart is verified
         outcomes = []
-        def report(message, stage=0):
+        def report(message, stage=0, pooled=0):
+            # pooled: frames already finished by worker processes, ahead of the outcome list
             if counted:
-                counted(message, 2 * len(outcomes) + stage, 2 * len(ids))
+                counted(message, 2 * (len(outcomes) + pooled) + stage, 2 * len(ids))
             elif progress:
                 progress(message)
 
         report(tr("准备流星照片"))
-        for source in project["sources"]:
+        for position, source in enumerate(project["sources"]):
             if source["id"] not in ids:
                 continue
             stitch_meteor.check(cancelled)
@@ -363,10 +400,19 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 processed_ids.append(name)
             if not external and prepared is None:
                 prepared = stitch_meteor.prepare(record, cancelled, report)
+            if external and aligned is None and external_panorama.verified_chart(record):
+                aligned = _parallel_alignments(project["sources"][position:], ids, record, backend, identity,
+                                               cancelled, report)
             report(tr("与外部全景核对星场 · {name}", name=name) if external else tr("按拼接几何定位 · {name}", name=name))
             try:
                 backend.groups.invalidate(source)
-                if external:
+                fresh = None
+                if external and name in (aligned or {}):
+                    value, reason = aligned[name]
+                    if value is None:
+                        raise ValueError(reason)
+                    model, metrics, fresh = value  # aligned against the chart already on the record
+                elif external:
                     model, metrics, chart = external_panorama.solve(source["path"], record, cancelled, report)
                     record["external_chart"] = chart
                     identity = stitch_meteor.base_identity(record, chart, geometry_deps)
@@ -374,7 +420,7 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                     model, metrics = stitch_meteor.solve(source["path"], prepared, cancelled)
                 report(tr("核对轨迹候选 · {name}", name=name), 1)
                 model["candidates"] = _detect_for_stitch(source, model, record["image"], cancelled,
-                                                        backend.project.signature)
+                                                        backend.project.signature, fresh)
                 model.update(geometry_signature=geometry_deps[0], base_identity=identity)
                 source.update(stitch_alignment=model, metrics=metrics, binding=binding,
                               calibration=dict(mode="stitch_spherical"), status=tr("星点已核对"))
