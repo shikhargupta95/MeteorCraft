@@ -117,8 +117,8 @@ def moving_objects(trails, *, window=80.):
     so a second frame `dt` later shows it on the same great circle, about as long, and
     length / exposure * dt further on. A meteor is gone within a second and does none of that.
 
-    Two meteors of one shower can share a great circle too, so it must match closely: the real satellite
-    was within 0.13 deg, the closest pair of Geminids that passed every other test 0.97 deg.
+    Two meteors of one shower can share a great circle too, so it must match closely: the one real moving
+    track measured was within 0.13 deg, two Geminids that passed every other test 0.97 deg.
     """
     rows = []
     for trail in trails:
