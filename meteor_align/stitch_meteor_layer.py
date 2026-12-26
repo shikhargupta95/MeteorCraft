@@ -243,9 +243,14 @@ def projected_regions(polygon, model, size):
                             for a,b in zip(polygon,np.roll(polygon,-1,axis=0))])
     boundary = forward(edges, model)
     singular = tr("选区经过投影奇点，请检查选区和星点定位。")
-    if not np.isfinite(boundary).all():
-        raise ValueError(singular)
     limit = np.asarray(size) - .5
+    finite = np.isfinite(boundary).all(axis=1)
+    if not finite.all():
+        # A single photo ends at its lens range (NaN beyond). An outline with no part on it is just outside.
+        on_canvas = ((boundary[finite] > -.5) & (boundary[finite] < limit)).all(axis=1)
+        if model["chart"]["kind"] == 0 and not on_canvas.any():
+            return [], True
+        raise ValueError(singular)
     period = _wrap_period(model)
     if period is not None:
         boundary[:, 0] = np.unwrap(boundary[:, 0], period=period)
