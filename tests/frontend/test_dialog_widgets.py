@@ -8,16 +8,19 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QCoreApplication, QEvent, Qt
-from PyQt5.QtGui import QImage
+from PyQt5.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PyQt5.QtGui import QImage, QMouseEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QLabel, QPlainTextEdit, QWidget
 
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui import materials
+from meteorcraft_ui.ui.dialogs import NewProjectDialog, SolverSettingsDialog
 from meteorcraft_ui.ui.settings import CleanupDialog, StorageCard, _byte_text
+from meteorcraft_ui.ui.task_progress import TaskProgress
 from meteorcraft_ui.ui.theme import apply_theme
 from meteorcraft_ui.ui.widgets import HomeTile
+from meteorcraft_ui.ui.window import MainWindow
 
 
 class DialogWidgetTests(unittest.TestCase):
@@ -53,6 +56,67 @@ class DialogWidgetTests(unittest.TestCase):
         self.assertNotEqual(dialog.result(), QDialog.Accepted)
         dialog.confirm.click()
         self.assertEqual(dialog.result(), QDialog.Accepted)
+
+    def test_new_project_needs_a_name_and_a_folder(self):
+        dialog = NewProjectDialog(default_directory="F:/sky")
+        created = []
+        dialog.create_requested.connect(lambda name, folder: created.append((name, folder)))
+        dialog.name_edit.setText(" ")
+        dialog._request_create()
+        dialog.name_edit.setText("trip")
+        dialog.directory_edit.setText("")
+        dialog._request_create()
+        self.assertEqual(created, [])
+        with patch("meteorcraft_ui.ui.dialogs.QFileDialog.getExistingDirectory", side_effect=["", "F:/new"]):
+            dialog._browse()
+            self.assertEqual(dialog.directory_edit.text(), "")
+            dialog._browse()
+        dialog._request_create()
+        self.assertEqual(created, [("trip", "F:/new")])
+
+    def test_positioning_settings_reject_impossible_values(self):
+        dialog = SolverSettingsDialog({"date": "2026-12-14", "focal_mm": 35, "sensor_width_mm": 36})
+        results = []
+        dialog.accepted.connect(lambda: results.append(True))
+        for field, value in (("date", "14/12/2026"), ("date", "1800-01-01"), ("focal_mm", "5000"),
+                             ("sensor_width_mm", "wide")):
+            previous = dialog.fields[field].text()
+            dialog.fields[field].setText(value)
+            dialog._confirm()
+            dialog.fields[field].setText(previous)
+        self.assertEqual(results, [])
+        dialog._confirm()
+        self.assertEqual(results, [True])
+
+    def test_progress_card_can_be_dragged_and_finishes_with_a_tick(self):
+        window = MainWindow()
+        window.resize(1000, 700)
+        window.show()
+        self.addCleanup(setattr, window, "allow_close", True)
+        progress = TaskProgress(window, stop=lambda: None)
+        progress.progress_active = True
+        progress._place_progress()
+        card = progress.progress_card
+        start = card.pos()
+
+        def mouse(kind, position, button=Qt.LeftButton):
+            progress.eventFilter(card, QMouseEvent(kind, QPoint(5, 5), position, button, button, Qt.NoModifier))
+
+        origin = card.mapToGlobal(QPoint(5, 5))
+        mouse(QEvent.MouseButtonPress, origin)
+        mouse(QEvent.MouseMove, origin + QPoint(-30, -40))
+        mouse(QEvent.MouseButtonRelease, origin + QPoint(-30, -40))
+        self.assertIsNone(progress.drag_origin)
+        self.assertNotEqual(card.pos(), start)
+        bar = progress.total_progress
+        with patch("meteorcraft_ui.ui.task_progress.reduced_motion", return_value=False):
+            bar.complete()
+            for at in (0., .5, 1.):
+                bar._finish.setCurrentTime(round(at * bar._finish.duration()))
+                self.assertFalse(card.grab().isNull())
+        bar.resume_progress()
+        progress.progress_active = False
+        window.allow_close = True
 
     def test_storage_usage_shows_only_the_figures_reported(self):
         card = StorageCard("缓存", "cache", None)
