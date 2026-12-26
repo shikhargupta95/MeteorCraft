@@ -540,24 +540,26 @@ def solve(path, record, cancelled, progress):
     progress(tr("正在识别流星照片中的星表恒星"))
     photo, points, seeds = solve_photo(path, cancelled)
     check(cancelled)
-    targets, size = external_peaks(record["image"], cancelled, limit=2500)
-    if size.tolist() != record["size"] or len(targets) < 17:
-        raise ValueError(tr("外部全景的有效天空星点不足或尺寸已变化，无法可靠定位。"))
     table = engine().star_table
     catalog = table[:, 2:5].astype(float)
     hip = engine().star_catalog_IDs.reshape(-1)
-    source, ids = _source_stars(photo, points, catalog)
     chart = verified_chart(record)
     if chart is None:
         progress(tr("正在由共同星点识别外部全景投影"))
-        chart = (_photo_base(record, catalog, hip, cancelled)
-                 or discover(size, targets, catalog, table[:, 5], hip, ids, cancelled))
-        chart["image_signature"] = before
-    progress(tr("正在外部全景上独立核对留出星"))
-    if "distortion" in chart:
+        chart = _photo_base(record, catalog, hip, cancelled)
+    if chart is not None and "distortion" in chart:
+        # A single-photo base carries its own stars; its canvas peaks (~2 s per frame) are not needed.
         model, metrics = verify_photo_frame(photo, points, chart)
     else:
+        targets, size = external_peaks(record["image"], cancelled, limit=2500)
+        if size.tolist() != record["size"] or len(targets) < 17:
+            raise ValueError(tr("外部全景的有效天空星点不足或尺寸已变化，无法可靠定位。"))
+        source, ids = _source_stars(photo, points, catalog)
+        if chart is None:
+            chart = discover(size, targets, catalog, table[:, 5], hip, ids, cancelled)
+        progress(tr("正在外部全景上独立核对留出星"))
         model, metrics = verify_frame(photo, points, seeds, chart, targets, catalog, table[:, 5], hip, source, ids)
+    chart.setdefault("image_signature", before)
     check(cancelled)
     if signature(record["image"]) != before:
         raise ValueError(tr("定位期间外部全景 TIFF 已变化，请重新选择底图。"))
