@@ -124,6 +124,13 @@ def main():
             choices = p.star_choices()
             assert choices[-1] == want_ceiling and choices == sorted(set(choices)), (cores, free, choices)
             assert p.machine_limits()[0] == cores
+    from meteor_align import storage
+    with patch.object(p, 'available_memory', return_value=64 * 1024 ** 3), patch.object(p.os, 'cpu_count', return_value=8):
+        for config, frames, want in (({'star_processes': 'auto'}, 20, 8), ({'star_processes': 48}, 20, 8),
+                                     ({'star_processes': 4}, 20, 4), ({'star_processes': 4}, 2, 2),
+                                     ({'performance_mode': 'eco', 'star_processes': 8}, 20, 1)):
+            with patch.object(storage, 'config', return_value=config):
+                assert p.star_processes(frames) == want, (config, frames, p.star_processes(frames))
     print('ok')
 
 

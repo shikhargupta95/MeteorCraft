@@ -25,6 +25,7 @@ from meteorcraft_ui.ui.window import MainWindow
 
 SETTINGS = {
     "performance_mode": "auto", "max_workers": 4, "effective_workers": 2,
+    "cores": 8, "star_choices": [1, 2, 4, 6, 8],
     "cache_mb": 4769, "logs_mb": 200, "cache_dir": "F:/MeteorCraft/.cache/backend",
     "logs_dir": "F:/MeteorCraft/.cache/backend-logs",
 }
@@ -70,6 +71,10 @@ class SettingsUiTests(unittest.TestCase):
         self.assertFalse(self.page.workers.isVisible())
         self.page.modes["custom"].click()
         self.page.workers.setValue(2)
+        self.assertEqual(self.page.workers.maximum(), 8)
+        self.assertEqual([self.page.star_processes.itemData(i) for i in range(self.page.star_processes.count())],
+                         ["auto", 1, 2, 4, 6, 8])
+        self.page.star_processes.setCurrentIndex(self.page.star_processes.findData(4))
         self.assertTrue(self.page.workers.isVisible())
         self.page.sections["storage"].click()
         self.page.storage["logs"].limit.setValue(160)
@@ -77,7 +82,7 @@ class SettingsUiTests(unittest.TestCase):
         self.window._nav_buttons["settings"].click()
         self.page.set_settings(SETTINGS, preserve_draft=True)
         self.page.save_button.click()
-        self.assertEqual(list(preferences), [[{"performance_mode": "custom", "max_workers": 2, "logs_mb": 160}]])
+        self.assertEqual(list(preferences), [[{"performance_mode": "custom", "max_workers": 2, "star_processes": 4, "logs_mb": 160}]])
         self.assertEqual(len(saved), 0)
 
     def test_appearance_choice_fades_and_persists_without_saving_the_project(self):

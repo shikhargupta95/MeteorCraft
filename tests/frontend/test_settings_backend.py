@@ -84,9 +84,13 @@ class SettingsBackendTest(unittest.TestCase):
         with patch.object(self.backend.performance, "available_memory", return_value=32 * 1024 ** 3), \
                 patch.object(self.backend.performance.os, "cpu_count", return_value=12):
             self.assertEqual(self.backend.save({"performance_mode": "custom"})["effective_workers"], 3)
+        # Counts above this machine's cores are kept (settings travel between machines) and clamped at run time.
+        self.assertEqual(self.backend.save({"max_workers": 64, "star_processes": 48})["star_processes"], 48)
+        self.assertEqual(self.backend.save({"star_processes": "auto"})["star_processes"], "auto")
         path = self.settings / "storage.json"
         content = path.read_bytes()
-        for patch_value in ({"cache_dir": "X:/other"}, {"max_workers": True}, {"cache_mb": 5120}):
+        for patch_value in ({"cache_dir": "X:/other"}, {"max_workers": True}, {"cache_mb": 5120},
+                            {"max_workers": 0}, {"star_processes": 0}, {"star_processes": "4"}, {"star_processes": True}):
             with self.assertRaises(ValueError):
                 self.backend.save(patch_value)
             self.assertEqual(path.read_bytes(), content)
