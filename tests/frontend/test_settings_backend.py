@@ -30,6 +30,20 @@ class SettingsBackendTest(unittest.TestCase):
         self.backend = SettingsBackend(self.project_root)
         self.storage = self.backend.storage
 
+    def test_native_fault_trace_is_kept_and_reported_at_next_start(self):
+        import faulthandler
+        from meteorcraft_ui import diagnostics
+
+        faults = self.storage.logs_dir() / "faults.log"
+        faults.write_text('Windows fatal exception: access violation\n  File "session.py", line 217 in project\n', encoding="utf-8")
+        with diagnostics.capture_uncaught():
+            self.assertTrue(faulthandler.is_enabled())
+            self.assertEqual(faults.read_text(encoding="utf-8"), "")
+        self.assertFalse(faulthandler.is_enabled())
+        payload = self.backend.diagnostic_log(self.folder / "share.log")
+        self.assertIn("[原生崩溃] Windows fatal exception: access violation", payload)
+        self.assertIn("session.py", payload)
+
     def test_software_diagnostics_capture_errors_without_exporting_other_files(self):
         from meteorcraft_ui import diagnostics
         from meteorcraft_ui.application.processing_tasks import ProcessingThread
