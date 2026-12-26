@@ -11,7 +11,7 @@ from PIL import Image, ImageCms
 import tifffile
 
 from meteor_align.final_export import image_info
-from meteor_align.working_image import create_srgb_working_copy
+from meteor_align.working_image import create_srgb_working_copy, adobe_rgb_profile
 
 
 class ColorWorkingCopyTest(unittest.TestCase):
@@ -68,3 +68,42 @@ class ColorWorkingCopyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '嵌入 ICC'):
                 create_srgb_working_copy(source, copy)
             self.assertFalse(copy.exists())
+
+
+class ColorWorkingCopyRefusalTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.pixels = np.zeros((4, 4, 3), np.uint16)
+
+    def write(self, name, **options):
+        path = self.root / name
+        tifffile.imwrite(path, self.pixels, photometric='rgb', **options)
+        return path
+
+    def test_adobe_profile_is_recognised_from_the_header(self):
+        adobe = imagecodecs.cms_profile('adobergb')
+        tagged = self.write('adobe.tif', iccprofile=adobe)
+        with patch.object(ImageCms, 'getProfileDescription', return_value='Adobe RGB (1998)'):
+            self.assertTrue(adobe_rgb_profile(tagged))
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
+        self.assertFalse(adobe_rgb_profile(self.write('srgb.tif', iccprofile=srgb)))
+        self.assertFalse(adobe_rgb_profile(self.write('bare.tif')))
+        with self.assertRaises(ValueError):
+            adobe_rgb_profile(self.write('bad.tif', iccprofile=b'junk'))
+
+    def test_refused_conversions_create_nothing(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
+        source = self.write('srgb.tif', iccprofile=srgb)
+        two = self.write('two.tif', iccprofile=srgb)
+        tifffile.imwrite(two, self.pixels, photometric='rgb', append=True)
+        copy = self.root / 'copy.tif'
+        for path, destination in ((source, copy), (two, copy), (source, self.root / 'copy.png')):
+            with self.subTest(source=path.name, destination=destination.name), self.assertRaises(ValueError):
+                create_srgb_working_copy(path, destination)
+            self.assertFalse(destination.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
