@@ -20,6 +20,20 @@ def digest(path):
     return h.hexdigest()
 
 
+def release_label(manifest):
+    """The installer's display name and product-ID key: 1.3.0, 1.3.0-beta1 or 1.3.0-rc2."""
+    version = manifest["version"]
+    kinds = [kind for kind in ("beta", "rc") if manifest.get(kind) is not None]
+    if len(kinds) > 1:
+        raise ValueError("A build is either a beta or a release candidate, not both")
+    if not kinds:
+        return version
+    number = manifest[kinds[0]]
+    if not (isinstance(number, int) and not isinstance(number, bool) and 1 <= number <= 999):
+        raise ValueError(f"Unexpected {kinds[0]} number")
+    return f"{version}-{kinds[0]}{number}"
+
+
 def guid(key):
     return "{" + str(uuid.uuid5(uuid.NAMESPACE_URL, "MeteorCraft/windows-x64/user/" + key)).upper() + "}"
 
@@ -60,10 +74,7 @@ def build(freeze, output):
             or not application.is_file()
             or f'__version__ = "{version}"' not in application.read_text("utf8").splitlines()):
         raise ValueError("Unexpected release version")
-    rc = manifest.get("rc")
-    if rc is not None and not (isinstance(rc, int) and 1 <= rc <= 999):
-        raise ValueError("Unexpected release candidate number")
-    label = f"{version}-rc{rc}" if rc else version  # MSI compares only the numeric version; the rc gets its own product ID
+    label = release_label(manifest)  # MSI compares only the numeric version; a beta or rc gets its own product ID
     output.parent.mkdir(parents=True, exist_ok=True)
     db = msilib.init_database(str(output), schema, "MeteorCraft "+label, guid(label), version, "MeteorCraft")
     info = db.GetSummaryInformation(20)
@@ -77,7 +88,7 @@ def build(freeze, output):
     rows("Property", [("UpgradeCode",guid("family")),("ARPNOMODIFY","1"),("DefaultUIFont","AppFont"),
                       ("ARPPRODUCTICON",icon_name)])
     rows("Property", [("SecureCustomProperties", "OLDERPRODUCTS;NEWERPRODUCTS")])
-    rows("Upgrade", [(guid("family"), None, version, None, 1 | 512, None, "OLDERPRODUCTS"),  # 512: same version replaces (rc to rc, rc to final)
+    rows("Upgrade", [(guid("family"), None, version, None, 1 | 512, None, "OLDERPRODUCTS"),  # 512: same version replaces (beta/rc to rc, rc to final)
                      (guid("family"), version, None, None, 2, None, "NEWERPRODUCTS")])
     rows("LaunchCondition", [("Installed OR NOT NEWERPRODUCTS", "A newer MeteorCraft version is already installed.")])
     rows("LaunchCondition",[("NOT ALLUSERS AND VersionNT64", "Use a per-user installation on 64-bit Windows.")])
