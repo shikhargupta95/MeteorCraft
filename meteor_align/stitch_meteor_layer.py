@@ -296,11 +296,29 @@ def projected_region(polygon, model, size):
     return (np.min(lows, axis=0), np.max(highs, axis=0)), clipped
 
 
+def projected_outlines(polygon, model, size):
+    """The outline of each visible copy of a selection, as canvas pixel polygons (for hit testing)."""
+    polygon = np.asarray(polygon, dtype=float)
+    edges = np.concatenate([np.linspace(a, b, max(2, int(np.linalg.norm(a-b)/4)+2))
+                            for a, b in zip(polygon, np.roll(polygon, -1, axis=0))])
+    outline = forward(edges, model)
+    outline = outline[np.isfinite(outline).all(axis=1)]
+    if len(outline) < 3:
+        return []
+    period = _wrap_period(model)
+    if period is None:
+        return [outline]
+    outline[:, 0] = np.unwrap(outline[:, 0], period=period)
+    copies = (outline + [turn*period, 0] for turn in (-1, 0, 1))
+    return [copy for copy in copies if copy[:, 0].max() >= 0 and copy[:, 0].min() < size[0]]
+
+
 def projected_box(polygon, model, size):
     box, _ = projected_region(polygon, model, size)
     return box
 
 
+KEPT_TILE_BYTES = 256 * 1024**2
 TILE_JOB_BYTES = 128 * 1024**2  # generous for one supersampled 48x24 tile
 
 
@@ -424,6 +442,24 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
 
     # numpy and OpenCV release the GIL; results come back in tile order.
     yield from ordered_map(render, wanted(), TILE_JOB_BYTES, limit=4)  # 8 threads were no faster than 4
+
+
+def _kept_tiles(cache, key, tiles):
+    """One meteor's visible sample tiles. With a `cache`, a meteor resampled before is not read again,
+    so ticking or unticking one only costs that meteor; blending the kept tiles gives the same pixels."""
+    if cache is None:
+        return tiles
+    kept = cache.setdefault("tiles", {})
+    found = kept.get(key)
+    if found is None:
+        found = [tile for tile in tiles if np.any(tile[1] > 0)]
+        size = sum(alpha.nbytes + flux.nbytes for _, alpha, flux in found)
+        if cache.get("tile_bytes", 0) + size > KEPT_TILE_BYTES:
+            kept.clear()
+            cache["tile_bytes"] = 0
+        kept[key] = found
+        cache["tile_bytes"] = cache.get("tile_bytes", 0) + size
+    return found
 
 
 def blend_signal(background, composite, layer, alpha, flux, adobe):
@@ -611,9 +647,13 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
             sky = _load_sky(project, preview, cache)
         if not current_alignment(row, binding(row["path"], reference), identity):
             raise ValueError(tr("{v0} 的定位已变化，请重新检查。", v0=row['id']))
+        # The candidate list is already in `chosen`; copying it with the projection is half of a cached preview.
+        model = {key: value for key, value in model.items() if key != "candidates"}
         if transform is not None:
             model = resized_model(model, canvas)
         observed.append(row["binding"][1])
+        # What a resampled tile depends on, with the outline and colour: the original and its projection.
+        stamp = None if cache is None or focus is not None else repr((row["binding"][1], sorted(model.items()), canvas))
         check(cancelled)
         source = None
         for candidate in chosen:
@@ -635,9 +675,10 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
                     source = row['path']
             visible = False
             before_mask = after_mask = False
-            for area,alpha,flux in _resample(polygon,source,model,source_icc,base_icc,
-                                             transfer,canvas,cancelled,
-                                             boxes=boxes):
+            tiles = _resample(polygon,source,model,source_icc,base_icc,transfer,canvas,cancelled,boxes=boxes)
+            if stamp is not None:
+                tiles = _kept_tiles(cache, (stamp, repr(polygon), base_icc, transfer), tiles)
+            for area,alpha,flux in tiles:
                 if np.any(alpha > 0):
                     visible = True
                     before_mask |= bool(np.any(flux > 0))
@@ -708,9 +749,11 @@ def region_preview(project, source_id, candidates, candidate_id, cancelled, cach
     return pixels, f"{source_id} · {candidate_id}" in occluded
 
 
-def preview_composite(project, cancelled, *, occluded=None, outside=None, in_base=None, layer_only=False):
+def preview_composite(project, cancelled, *, occluded=None, outside=None, in_base=None, layer_only=False,
+                      cache=None):
+    """`cache` is a dict the caller keeps between previews: decoded base, sky mask and meteor tiles."""
     return _render(project, cancelled, preview=True, occluded=occluded, outside=outside, in_base=in_base,
-                   layer_only=layer_only)
+                   layer_only=layer_only, cache=cache)
 
 
 def export(project, parent, cancelled=lambda: False):
