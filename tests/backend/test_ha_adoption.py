@@ -69,6 +69,24 @@ class AdoptionTest(unittest.TestCase):
         self.assertEqual(external.shape[:2], (16, 24))
 
 
+class AdoptedRecipeTest(unittest.TestCase):
+    def test_a_current_recipe_stays_active_and_paints_from_its_own_sources(self):
+        with TemporaryDirectory() as temp:
+            from test_ha_recipe import Ref
+            ref = Ref(temp)
+            ref.record['stitch_geometry'] = dict(ref.record['stitch_geometry'])
+            recipe = ref.recipe()
+            effect = dict(recipe, reference=ha_adoption.reference_binding(recipe['panorama']))
+            project = dict(reference=ref.record['image'], meteorcraft_ui=dict(
+                selected_reference=ref.record, ha_adoption=effect))
+            self.assertIs(ha_adoption.active_effect(project), effect)
+            self.assertEqual(len(ha_adoption.effect_inputs(effect)), 4)
+            base = np.full((64, 96, 3), 10000, np.uint16)
+            painted = ha_adoption.enhanced(base, effect, (0, 0, 96, 64), effect['grid'])
+            self.assertGreater(int(painted[30, 40, 0]), 10000)
+            self.assertIs(ha_adoption.enhanced(base, None, None), base)
+
+
 class PreviewCacheTest(unittest.TestCase):
     def test_oldest_entries_leave_when_bytes_run_out(self):
         cache = PreviewCache(max_bytes=100)
