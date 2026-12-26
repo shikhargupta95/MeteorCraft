@@ -4,12 +4,13 @@ A candidate is selected by its `decision`. `auto` marks a decision made here, wh
 may change; a `manual` candidate, or a decided one without `auto`, belongs to the user.
 """
 import logging
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from . import radiant
+from . import radiant, showers
 from .batch_solver import frame_metadata
 from .i18n import tr
 from .stitch_meteor import chart_pixels, chart_rays, forward
@@ -17,6 +18,7 @@ from .stitch_meteor_layer import projected_regions
 from .stitch_stars import camera_rays, engine, monotone, rotation
 
 _SOURCE_PIXELS = 2  # detection's own endpoint error, a floor under a very good alignment
+_SAME = 5.  # deg: a stored tick belongs to the radiant this close to it
 
 
 def endpoints(polygon):
@@ -187,13 +189,56 @@ def _reason(result):
     return tr("没有可用的轨迹。")
 
 
-def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, **options):
+def _night(sources):
+    """The capture date of the first frame that has one, or None."""
+    for source in sources:
+        try:
+            time = frame_metadata(source["path"]).get("time_seconds")
+        except (OSError, ValueError):
+            continue
+        if time is not None:
+            return date.fromtimestamp(time)
+    return None
+
+
+def _near(a, b):
+    """Within _SAME of each other; an antipode counts, as its pick keeps the same trails."""
+    return abs(float(_ray(a) @ _ray(b))) >= np.cos(np.radians(_SAME))
+
+
+def set_tick(ticks, position, ticked):
+    """`ticks` ([RA, Dec, bool], the user's explicit choices) with the one at `position` replaced."""
+    kept = [t for t in ticks or () if not _near(t[:2], position)]
+    return kept if ticked is None else kept + [[float(position[0]), float(position[1]), bool(ticked)]]
+
+
+def apply_ticks(record):
+    """Set each radiant's `ticked`: the user's choice, else only the first (main) one."""
+    for index, row in enumerate(record["radiants"]):
+        position = row["ra_deg"], row["dec_deg"]
+        row["ticked"] = next((t[2] for t in record.get("ticks") or () if _near(t[:2], position)), index == 0)
+
+
+def decide(rows, record, chart):
+    """Accept the members of the ticked radiants and reject the rest; the user's own decisions stay.
+
+    `rows` are (model, candidate) pairs carrying the radiant_id (1-based) of `record["radiants"]`."""
+    ticked = {number for number, row in enumerate(record["radiants"], 1) if row["ticked"]}
+    for model, item in rows:
+        if not _user_decided(item):
+            member = item.get("radiant_id") in ticked
+            item.update(decision="accepted" if member and _visible(item, model, chart) else "rejected", auto=True)
+
+
+def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, ticks=None, **options):
     """Solve the radiant over every candidate of `aligned` and write the automatic selection.
 
+    Every significant radiant is listed in the record; the members of the ticked ones are selected.
     `aligned` are sources with a current stitch_alignment (changed in place), `participating` all
     enabled meteor sources (for capture order), `mask` the base's sky mask. `user` is a radiant
     [RA, Dec] the user set, used instead of solving; `prefer` the one they picked of an unresolved
-    antipode pair. Returns the record stored on the project, which carries both for the next run.
+    antipode pair, `ticks` their radiant ticks. Returns the record stored on the project, which carries
+    all three for the next run.
     """
     log = logging.getLogger(__name__)
     models = [source["stitch_alignment"] for source in aligned]
@@ -215,8 +260,10 @@ def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, 
     stars = set(result.get("star_trails", ()))
     record = dict(found=result["radiant"] is not None, candidates=len(rows), trails=len(trails),
                   merged=len(result.get("merged", ())), star_trails=len(stars))
-    record.update({key: list(value) for key, value in (("user", user), ("prefer", prefer)) if value is not None})
-    main = second = None
+    record.update({key: list(value) for key, value in (("user", user), ("prefer", prefer), ("ticks", ticks))
+                   if value is not None})
+    record["radiants"] = []
+    main, directions, members = None, [], {}
     if record["found"]:
         if user is None:
             main, other = resolve_antipode(result, chart, to_icrs, mask)
@@ -233,10 +280,23 @@ def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, 
             main = np.asarray(result["radiant"])
             record.update(ra_deg=float(user[0]), dec_deg=float(user[1]))
         record["inliers"] = len(result["inliers"])
-        if result["second"]:
-            second = result["second"]
-            ra, dec = _radec(resolve_antipode(second, chart, to_icrs, mask)[0])
-            record["second"] = dict(ra_deg=ra, dec_deg=dec, inliers=len(second["inliers"]))
+        night = _night(participating)
+        named = set()
+        for number, found in enumerate((result, *result["others"]), 1):
+            direction = main if number == 1 else resolve_antipode(found, chart, to_icrs, mask)[0]
+            ra, dec = (record["ra_deg"], record["dec_deg"]) if number == 1 else _radec(direction)
+            row = dict(ra_deg=ra, dec_deg=dec, inliers=len(found["inliers"]))
+            if "significance" in found:  # a typed radiant has none
+                row.update(sigma_deg=list(found["sigma_deg"]), observed=found["significance"]["observed"],
+                           p99=found["significance"]["p99"])
+            code = None if night is None else showers.identify(ra, dec, night)
+            if code and code not in named:  # a second radiant beside a shower must not borrow its name
+                named.add(code)
+                row["shower"] = code
+            record["radiants"].append(row)
+            directions.append(direction)
+            members.update(dict.fromkeys(found["inliers"], number))
+        apply_ticks(record)
     else:
         record["reason"] = (tr("底图定位缺少可核对的星表恒星，无法确定天球朝向。")
                             if rows and to_icrs is None else _reason(result))
@@ -247,20 +307,16 @@ def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, 
     for index, (model, item, _) in enumerate(rows):
         if index in stars:
             item["star_trail"] = True
-        member = record["found"] and index in result["inliers"]
-        if member:
-            item["radiant_id"] = 1
-        elif second and index in second["inliers"]:
-            item["radiant_id"] = 2
-        if record["found"] and index in by_index:
+        number = members.get(index)
+        if number:
+            item["radiant_id"] = number
+        if record["found"] and index in by_index:  # to its own radiant; a sporadic to the main one
             normal = np.cross(by_index[index]["start"], by_index[index]["end"])
-            off = abs(normal @ main) / np.linalg.norm(normal)
+            off = abs(normal @ directions[(number or 1) - 1]) / np.linalg.norm(normal)
             item["radiant_distance_deg"] = float(np.degrees(np.arcsin(min(1., off))))
-        if _user_decided(item):
-            continue
-        if record["found"]:
-            item.update(decision="accepted" if member and _visible(item, model, chart) else "rejected", auto=True)
-        elif item.pop("auto", False):
+        if not record["found"] and not _user_decided(item) and item.pop("auto", False):
             item["decision"] = "pending"
+    if record["found"]:
+        decide([(model, item) for model, item, _ in rows], record, chart)
     log.info("radiant: %s", record)
     return record

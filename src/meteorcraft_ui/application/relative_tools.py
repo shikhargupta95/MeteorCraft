@@ -129,20 +129,20 @@ def set_candidate_selected(session, captured, source_id, candidate_id, selected)
 
 
 def _stored_radiant(project, record):
-    """The radiant record made on this base. A typed radiant and an antipode pick do not outlive their base."""
+    """The radiant record made on this base. A typed radiant, an antipode pick and ticks do not outlive it."""
     stored = project["meteorcraft_ui"].get("meteor_radiant") or {}
     if stored.get("base") == record["image_signature"]:
         return stored
-    if stored.get("user") or stored.get("prefer"):
+    if stored.get("user") or stored.get("prefer") or stored.get("ticks"):
         import logging
-        logging.getLogger(__name__).info("radiant: base changed, back to automatic (dropped user=%s prefer=%s)",
-                                         stored.get("user"), stored.get("prefer"))
+        logging.getLogger(__name__).info("radiant: base changed, back to automatic (dropped user=%s prefer=%s ticks=%s)",
+                                         stored.get("user"), stored.get("prefer"), stored.get("ticks"))
     return {}
 
 
-def _select_by_radiant(session, project, record, chart, identity, deps):
-    """Auto-select over every frame aligned to this base, not only the group just solved."""
-    from meteor_align import meteor_radiant, stitch_meteor, target_sky
+def _radiant_frames(session, project, record, identity, deps):
+    """(participating meteor sources, those among them aligned to this base); adds their files to `deps`."""
+    from meteor_align import stitch_meteor
     backend = RelativeBackend(session._backend)
     participating = [source for source in project["sources"] if session._backend.enabled(source, "meteor")]
     aligned = []
@@ -157,13 +157,21 @@ def _select_by_radiant(session, project, record, chart, identity, deps):
             aligned.append(source)
             for signed in binding[1:]:
                 deps.setdefault(signed[0], signed)
+    return participating, aligned
+
+
+def _select_by_radiant(session, project, record, chart, identity, deps):
+    """Auto-select over every frame aligned to this base, not only the group just solved."""
+    from meteor_align import meteor_radiant, target_sky
+    participating, aligned = _radiant_frames(session, project, record, identity, deps)
     try:
         mask = target_sky.load_mask(project)
     except (ValueError, KeyError, TypeError, OSError):
         mask = None  # not generated yet: an unmeasured direction then shows both radiant and antipode
     previous = _stored_radiant(project, record)
     result = meteor_radiant.select(aligned, participating, chart, mask,
-                                   user=previous.get("user"), prefer=previous.get("prefer"))
+                                   user=previous.get("user"), prefer=previous.get("prefer"),
+                                   ticks=previous.get("ticks"))
     result["base"] = record["image_signature"]
     project["meteorcraft_ui"]["meteor_radiant"] = result
 
@@ -180,11 +188,35 @@ def set_radiant(session, captured, changes):
     identity = stitch_meteor.base_identity(record, chart, geometry_deps)
     import logging
     logging.getLogger(__name__).info("radiant: the user chose %s", changes)
-    project["meteorcraft_ui"]["meteor_radiant"] = {**_stored_radiant(project, record), **changes,
-                                                   "base": record["image_signature"]}
+    stored = {**_stored_radiant(project, record), **changes, "base": record["image_signature"]}
+    if changes.get("user") and stored.get("ticks"):  # "select by this radiant" must not meet an old untick
+        from meteor_align.meteor_radiant import set_tick
+        stored["ticks"] = set_tick(stored["ticks"], changes["user"], None)
+    project["meteorcraft_ui"]["meteor_radiant"] = stored
     deps = {signed[0]: signed for signed in (record["image_signature"], *geometry_deps)}
     _select_by_radiant(session, project, record, chart, identity, deps)
     return project, deps
+
+
+def set_radiant_tick(session, captured, index, ticked):
+    """Select or drop one listed radiant's members, without solving again."""
+    from meteor_align import meteor_radiant, stitch_meteor
+    project = deepcopy(captured[2])
+    record = project["meteorcraft_ui"]["selected_reference"]
+    stored = _stored_radiant(project, record)
+    if not 0 <= index < len(stored.get("radiants") or ()):
+        raise ProjectError(tr("轨迹已变化，请重新打开检查窗口。"))
+    chart, _, geometry_deps = stitch_meteor.geometry(record)
+    identity = stitch_meteor.base_identity(record, chart, geometry_deps)
+    deps = {signed[0]: signed for signed in (record["image_signature"], *geometry_deps)}
+    _, aligned = _radiant_frames(session, project, record, identity, deps)
+    row = stored["radiants"][index]
+    stored["ticks"] = meteor_radiant.set_tick(stored.get("ticks"), (row["ra_deg"], row["dec_deg"]), ticked)
+    meteor_radiant.apply_ticks(stored)
+    meteor_radiant.decide([(source["stitch_alignment"], item) for source in aligned
+                           for item in source["stitch_alignment"].get("candidates") or ()], stored, chart)
+    with session.edit():
+        apply(session, captured, project, deps)
 
 
 def group_edit(session, captured, group_id, values):

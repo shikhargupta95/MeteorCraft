@@ -10,6 +10,7 @@ import numpy as np
 SIDEREAL = 2 * np.pi / 86164.0905  # rad/s, as stitch_meteor's sequence seed
 MIN_INLIERS = 5
 MIN_SPREAD = np.deg2rad(10)
+MAX_RADIANTS = 6
 
 
 def _unit(v):
@@ -181,7 +182,7 @@ def _randomised(starts, ends, rng):
     return turn(starts), turn(ends)
 
 
-def solve(trails, *, samples=2000, randomised=200, seed=0, second=True, direction=None):
+def solve(trails, *, samples=2000, randomised=200, seed=0, direction=None):
     """trails: [{id, start (3,), end (3,), sigma (rad), frame (int, optional), directed (bool, optional),
     exposure (s, optional)}] with start and end as ICRS unit rays.
 
@@ -190,13 +191,14 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True, directio
     vector), ra_deg, dec_deg, sigma_deg (major, minor), inliers (trail ids, merged groups expanded),
     residual_deg (per inlier trail), spread_deg, significance (observed, p99), direction_measured,
     antipode (the other intersection, offered when the direction was not measured), star_trails,
-    merged (lists of ids voting once), and second (a further radiant among the rest, or None).
+    merged (lists of ids voting once), and others: the further radiants, each solved and tested on the
+    trails no earlier one took (same keys, strongest first), so a trail belongs to one radiant at most.
 
     A given `direction` (ICRS unit ray) is taken as the radiant as it is: no search, refinement or
-    significance test, only the same membership test, and only radiant and inliers are returned.
+    significance test, only the same membership test, and only radiant and inliers (plus others) are returned.
     """
     if not trails:
-        return dict(radiant=None, reason="no trails", code="empty", star_trails=[], merged=[], second=None)
+        return dict(radiant=None, reason="no trails", code="empty", star_trails=[], merged=[], others=[])
     ids = [t["id"] for t in trails]
     starts = _unit([t["start"] for t in trails])
     ends = _unit([t["end"] for t in trails])
@@ -209,16 +211,19 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True, directio
     groups = [usable[g] for g in merge_tracks(starts[usable], ends[usable],
                                               None if frames is None else frames[usable], sigma[usable])]
     result = _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, samples, randomised)
-    if direction is not None:  # solved first all the same: it leaves rng where the second radiant expects it
+    if direction is not None:  # solved first all the same: it leaves rng where the other radiants expect it
         result = _at(direction, ids, starts, ends, sigma, directed, frames, groups)
     result.update(star_trails=[ids[i] for i in np.flatnonzero(stars)],
                   merged=[[ids[i] for i in g] for g in groups if len(g) > 1])
-    result["second"] = None
-    if second and result["radiant"] is not None:
-        taken = set(result["inliers"])
-        rest = [g for g in groups if not taken.intersection(ids[i] for i in g)]
-        other = _solve_groups(ids, starts, ends, sigma, directed, frames, rest, rng, samples, randomised)
-        result["second"] = other if other["radiant"] is not None else None
+    result["others"] = []
+    taken, rest = set(), groups
+    found = result
+    while found["radiant"] is not None and len(result["others"]) < MAX_RADIANTS - 1:
+        taken.update(found["inliers"])
+        rest = [g for g in rest if not taken.intersection(ids[i] for i in g)]
+        found = _solve_groups(ids, starts, ends, sigma, directed, frames, rest, rng, samples, randomised)
+        if found["radiant"] is not None:
+            result["others"].append(found)
     return result
 
 

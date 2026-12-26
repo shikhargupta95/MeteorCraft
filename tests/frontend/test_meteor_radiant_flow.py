@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtTest import QTest
 
-from meteor_align import external_panorama, stitch_meteor, stitch_meteor_layer
+from meteor_align import external_panorama, meteor_radiant, stitch_meteor, stitch_meteor_layer
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import reference_actions, relative_tools as actions
 from meteorcraft_ui.application.session import ProjectSession
@@ -26,11 +26,14 @@ from meteorcraft_ui.ui import meteor_lists, relative_tools as relative_dialogs
 from meteorcraft_ui.ui.window import MainWindow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from test_meteor_radiant import CHART, SIZE, sources as synthetic  # noqa: E402
+from test_meteor_radiant import CHART, SIZE, sources as synthetic, two_showers  # noqa: E402
 
 
 class Flow(unittest.TestCase):
     """A project whose frames are already aligned to an external base, so solve() only reviews them."""
+
+    def make_rows(self):
+        return synthetic(8, 2)
 
     def setUp(self):
         root = Path(__file__).resolve().parents[2]
@@ -41,7 +44,7 @@ class Flow(unittest.TestCase):
         self.session.create("radiant", self.folder)
         self.addCleanup(lambda: self.session.close())
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-        self.rows = synthetic(8, 2)
+        self.rows = self.make_rows()
         files = []
         for row in self.rows:
             files.append(self.folder / row["path"])
@@ -162,10 +165,10 @@ class SelectionFlowTests(Flow):
 
     def test_list_text_for_every_kind_of_outcome(self):
         radiant = dict(found=True, ra_deg=1., dec_deg=-2., sigma_deg=[.1, .1], inliers=8, candidates=10, p99=4,
-                       antipode=[181., 2.], second=dict(ra_deg=3., dec_deg=4., inliers=5))
-        self.assertEqual(len(meteor_lists.radiant_summary(radiant).splitlines()), 4)
+                       antipode=[181., 2.])
+        self.assertEqual(len(meteor_lists.radiant_summary(radiant).splitlines()), 3)
         self.assertIn("无交点", meteor_lists.radiant_summary(dict(found=False, reason="无交点")))
-        for item, word in ((dict(star_trail=True), "恒星"), (dict(radiant_id=2), "第二"),
+        for item, word in ((dict(star_trail=True), "恒星"), (dict(radiant_id=2, radiant_distance_deg=1.), "辐射点 2 成员"),
                            (dict(radiant_distance_deg=20.), "偶现"), (dict(), "人工")):
             self.assertIn(word, meteor_lists._reason(dict(item, target=[1]), True))
         self.assertIn("之外", meteor_lists._reason(dict(radiant_id=1, radiant_distance_deg=.4, auto=True, decision="rejected"), True))
@@ -262,8 +265,8 @@ class UserRadiantFlowTests(Flow):
         self.assertEqual(self.radiant()["antipode"], first)
 
 
-class PageTests(Flow):
-    """The inspector's checklists on the real window."""
+class WindowFlow(Flow):
+    """The solved project shown on the real window."""
 
     @classmethod
     def setUpClass(cls):
@@ -291,6 +294,17 @@ class PageTests(Flow):
 
     def item(self, widget, name):
         return next(widget.item(i) for i in range(widget.count()) if name in widget.item(i).text())
+
+    def finish(self):
+        for _ in range(3000):
+            if self.controller.relative_tools.worker is None:
+                return
+            QTest.qWait(10)
+        self.fail("radiant worker did not finish")
+
+
+class PageTests(WindowFlow):
+    """The inspector's checklists on the real window."""
 
     def test_members_are_green_and_ticking_changes_the_project(self):
         self.assertIn("成员 8 条", self.lists.summary.text())
@@ -428,12 +442,89 @@ class PageTests(Flow):
         self.assertTrue(self.lists.automatic.isHidden())
         self.assertNotIn("手动设置", self.lists.summary.text())
 
-    def finish(self):
-        for _ in range(3000):
-            if self.controller.relative_tools.worker is None:
-                return
-            QTest.qWait(10)
-        self.fail("radiant worker did not finish")
+
+class RadiantListFlowTests(WindowFlow):
+    """Two showers on the real window: f frames the main one, g frames mostly a second."""
+
+    def make_rows(self):
+        return two_showers()
+
+    def accepted(self):
+        return {name for name, item in self.candidates().items() if item["decision"] == "accepted"}
+
+    def members(self, number):
+        """The selectable members: those of this radiant that fall on the base."""
+        model = self.session.project["sources"][0]["stitch_alignment"]
+        return {name for name, item in self.candidates().items()
+                if item.get("radiant_id") == number and meteor_radiant._visible(item, model, model["chart"])}
+
+    def tick(self, row, on):
+        self.lists.radiants.list.item(row).setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
+
+    def states(self):
+        rows = self.lists.radiants.list
+        return [rows.item(i).checkState() == QtCore.Qt.Checked for i in range(rows.count())]
+
+    def test_the_card_lists_every_radiant_and_a_tick_rebuilds_the_preview(self):
+        main, second = self.members(1), self.members(2)
+        self.assertGreaterEqual(len(second), 4)
+        self.assertFalse(self.lists.radiants.isHidden())
+        count = self.radiant()["radiants"][1]["inliers"]
+        self.assertIn(f"辐射点 2 · {count} 条", self.lists.radiants.list.item(1).text())
+        self.assertEqual((self.states(), self.accepted()), ([True, False], main))
+        before = self.page._composite_stamp
+        with patch.object(self.page, "_schedule_preview") as rebuild:
+            self.tick(1, True)
+        rebuild.assert_called()
+        self.assertNotEqual(self.page._composite_stamp, before)
+        self.assertEqual((self.states(), self.accepted()), ([True, True], main | second))
+        self.tick(0, False)
+        self.assertEqual((self.states(), self.accepted()), ([False, True], second))
+        self.assertIn("该辐射点未勾选", self.item(self.lists.candidates, "f00").toolTip())
+        self.assertTrue(self.session.history_step())  # one tick is one step, decisions and tick together
+        self.assertEqual(([row["ticked"] for row in self.radiant()["radiants"]], self.accepted()),
+                         ([True, True], main | second))
+
+    def test_a_manual_choice_outlives_radiant_ticks(self):
+        out, kept = sorted(self.members(1))[0], sorted(self.members(2))[0]
+        self.item(self.lists.candidates, out[:-4]).setCheckState(QtCore.Qt.Unchecked)
+        self.item(self.lists.candidates, kept[:-4]).setCheckState(QtCore.Qt.Checked)
+        self.tick(0, False)
+        self.assertEqual(self.accepted(), {kept})
+        self.tick(0, True)
+        self.assertEqual(self.accepted(), (self.members(1) - {out}) | {kept})
+
+    def test_ticks_survive_a_solve_and_reopen_but_not_another_base(self):
+        main = self.members(1)
+        self.tick(1, True)
+        self.tick(0, False)
+        self.session.save()
+        path = self.session.path
+        self.session.close()
+        self.session.open(path)
+        self.solve()
+        self.assertEqual(([r["ticked"] for r in self.radiant()["radiants"]], self.accepted()),
+                         ([False, True], self.members(2)))
+        self.use_base("other.tif", 1)
+        self.solve()
+        self.assertEqual(self.accepted(), main)
+        self.assertNotIn("ticks", self.radiant())
+
+    def test_typing_a_radiant_selects_it_even_after_it_was_unticked(self):
+        first, main = self.radiant()["radiants"][0], self.members(1)
+        self.tick(0, False)
+        self.lists.set_position.click()  # the fields hold the main radiant
+        self.finish()
+        self.assertEqual(self.radiant()["user"], [round(first["ra_deg"], 2), round(first["dec_deg"], 2)])
+        self.assertIn("手动设置", self.lists.radiants.list.item(0).text())
+        self.assertEqual((self.states()[0], self.accepted()), (True, main))
+
+    def test_a_refused_radiant_tick_is_taken_back(self):
+        main = self.members(1)
+        self.controller.busy = True
+        self.tick(1, True)
+        self.controller.busy = False
+        self.assertEqual((self.states(), self.accepted()), ([True, False], main))
 
 
 if __name__ == "__main__":
