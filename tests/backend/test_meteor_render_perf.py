@@ -2,9 +2,10 @@
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
-from meteor_align import stitch_meteor_layer as layer
+from meteor_align import performance, stitch_meteor_layer as layer
 
 NEVER = lambda: False
 
@@ -70,6 +71,40 @@ class OutlineTileTests(unittest.TestCase):
         with patch.object(layer, "_inverse", side_effect=ValueError("singular")):
             self.assertEqual(layer._outline_tiles(tiles, None, None, None, None, None), tiles)
         self.assertEqual(layer._outline_tiles([], None, None, None, None, None), [])
+
+class TileThreadTests(unittest.TestCase):
+    def test_threads_give_the_serial_tiles_in_the_same_order(self):
+        case = OutlineTileTests("setUp")
+        case.setUp()
+
+        def tiles(workers):
+            with patch.object(performance, "workers", return_value=workers):
+                return list(layer._resample(case.diagonal, case.photo, model(0), None, None, False,
+                                            (320, 240), NEVER))
+
+        serial, threaded = tiles(1), tiles(4)
+        self.assertEqual([t[0] for t in serial], [t[0] for t in threaded])
+        for one, other in zip(serial, threaded):
+            np.testing.assert_array_equal(one[1], other[1])
+            np.testing.assert_array_equal(one[2], other[2])
+
+    def test_overlapping_pools_restore_opencv_threads(self):
+        before = cv2.getNumThreads()
+        self.addCleanup(cv2.setNumThreads, before)
+        cv2.setNumThreads(3)
+        with patch.object(performance, "workers", return_value=2):
+            first, second = (performance.ordered_map(abs, range(8)) for _ in range(2))
+            next(first), next(second)
+            list(first)  # the pool that started first also finishes first
+            self.assertEqual(cv2.getNumThreads(), 1)
+            list(second)
+        self.assertEqual(cv2.getNumThreads(), 3)
+
+    def test_cancel_stops_a_threaded_render(self):
+        case = OutlineTileTests("setUp")
+        case.setUp()
+        with patch.object(performance, "workers", return_value=4), self.assertRaises(InterruptedError):
+            list(layer._resample(case.diagonal, case.photo, model(0), None, None, False, (320, 240), lambda: True))
 
 
 if __name__ == "__main__":

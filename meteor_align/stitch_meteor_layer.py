@@ -15,6 +15,7 @@ from .detail_cache import read_window
 from .display_color import display_pixels, is_linear_srgb, tiff_color_options
 from .image_input import associated_alpha, normalize
 from .meteor_background import linear_to_srgb, srgb_to_linear
+from .performance import ordered_map
 from .panorama_encoding import _convert_rgb, _profile
 from .project import binding, signature
 from . import target_sky
@@ -300,6 +301,9 @@ def projected_box(polygon, model, size):
     return box
 
 
+TILE_JOB_BYTES = 128 * 1024**2  # a 16x supersampled 48x24 tile peaks near 100 MB
+
+
 def _sample_tiles(boxes):
     for low, high in boxes:
         for top in range(low[1], high[1], 24):
@@ -382,7 +386,9 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
         # Keep bilinear sums invariant to OpenCV's vector/scalar split at a tile edge.
         premultiplied = premultiplied.astype(np.float64)
     edges = list(zip(polygon, np.roll(polygon, -1, axis=0)))
-    for left, top, width, height in _outline_tiles(_sample_tiles(boxes), polygon, model, anchor, transform, period):
+
+    def render(tile):
+        left, top, width, height = tile
         check(cancelled)
         x = (np.arange(left,left+width)[:,None]+step).ravel()
         y = (np.arange(top,top+height)[:,None]+step).ravel()
@@ -408,9 +414,13 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
         support_here = inside.reshape(xx.shape)
         alpha *= support_here
         flux *= support_here[..., None]
-        yield (np.s_[top:top+height,left:left+width],
+        return (np.s_[top:top+height,left:left+width],
                cv2.resize(alpha,(width,height),interpolation=cv2.INTER_AREA),
                cv2.resize(flux,(width,height),interpolation=cv2.INTER_AREA).astype(np.float32, copy=False))
+
+    # numpy and OpenCV release the GIL; results come back in tile order.
+    yield from ordered_map(render, _outline_tiles(_sample_tiles(boxes), polygon, model, anchor, transform, period),
+                           TILE_JOB_BYTES, limit=4)  # 8 threads were no faster than 4
 
 
 def blend_signal(background, composite, layer, alpha, flux, adobe):

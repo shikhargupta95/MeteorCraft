@@ -39,15 +39,29 @@ def star_processes(frames):
     saved=c.get('star_processes','auto')
     return max(1,min(frames,ceiling if saved=='auto' else min(saved,ceiling)))
 
+_cv_lock=threading.Lock();_cv_users=_cv_outer=0
+
+@contextmanager
+def _single_threaded_opencv():
+    """cv2.setNumThreads is process-wide and pools may overlap (preview and viewport): the last one out restores it."""
+    global _cv_users,_cv_outer
+    import cv2
+    with _cv_lock:
+        if not _cv_users:_cv_outer=cv2.getNumThreads();cv2.setNumThreads(1)
+        _cv_users+=1
+    try:yield
+    finally:
+        with _cv_lock:
+            _cv_users-=1
+            if not _cv_users:cv2.setNumThreads(_cv_outer)
+
 def ordered_map(fn,items,bytes_per_job=512*1024**2,limit=None):
     count=workers(bytes_per_job,limit);iterator=iter(items)
     if count==1:
         for item in iterator:yield fn(item)
         return
     # OpenCV operations release the GIL. Do not multiply their internal threads.
-    import cv2
-    outer=cv2.getNumThreads();cv2.setNumThreads(1)
-    try:
+    with _single_threaded_opencv():
         with ThreadPoolExecutor(max_workers=count,thread_name_prefix='meteor') as pool:
             pending=deque()
             for _ in range(count):
@@ -61,8 +75,6 @@ def ordered_map(fn,items,bytes_per_job=512*1024**2,limit=None):
                     except StopIteration:pass
             finally:
                 for future in pending:future.cancel()
-    finally:
-        cv2.setNumThreads(outer)  # process-wide: restore only after the pool has drained
 
 class Timings:
     def __init__(self):self.started=time.perf_counter();self.rows={};self.lock=threading.Lock()
