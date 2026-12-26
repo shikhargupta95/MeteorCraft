@@ -15,6 +15,7 @@ from .detail_cache import read_window
 from .display_color import display_pixels, is_linear_srgb, tiff_color_options
 from .image_input import associated_alpha, normalize
 from .meteor_background import linear_to_srgb, srgb_to_linear
+from .performance import ordered_map
 from .panorama_encoding import _convert_rgb, _profile
 from .project import binding, signature
 from . import target_sky
@@ -300,11 +301,44 @@ def projected_box(polygon, model, size):
     return box
 
 
+TILE_JOB_BYTES = 128 * 1024**2  # generous for one supersampled 48x24 tile
+
+
 def _sample_tiles(boxes):
     for low, high in boxes:
         for top in range(low[1], high[1], 24):
             for left in range(low[0], high[0], 48):
                 yield left, top, min(48, high[0]-left), min(24, high[1]-top)
+
+
+def _outline_tiles(tiles, polygon, model, anchor, transform, period):
+    """Drop output tiles whose samples all invert to points outside the outline, so they would be empty.
+
+    A long diagonal trail fills little of its bounding box. Each tile's corners, edge midpoints and centre
+    are inverted together; the outline test stays in source pixels, so it needs no projected outline
+    (part of which may have none). Tiles are only dropped whole, because _inverse's iteration count,
+    hence the last bits of each sample, depends on its tile-mates.
+    """
+    tiles = list(tiles)
+    if not tiles:
+        return tiles
+    left, top, width, height = np.asarray(tiles, dtype=float).T
+    half = np.array([0, .5, 1])
+    x = left[:, None] - .5 + width[:, None]*np.tile(half, 3)
+    y = top[:, None] - .5 + height[:, None]*np.repeat(half, 3)
+    target = np.column_stack((x.ravel(), y.ravel()))
+    try:
+        points = _inverse(target, model, anchor, transform, period=period)
+    except ValueError:
+        return tiles  # no decision possible; the per-tile inversion reports what matters
+    residual = np.linalg.norm(_wrap_delta(forward(points, model) - target, period), axis=1)
+    points = points.reshape(-1, 9, 2)
+    # 2 source px covers what a tile's image bulges past its nine probes.
+    reach = np.linalg.norm(points - points[:, 4:5], axis=2).max(axis=1) + 2
+    sure = (residual.reshape(-1, 9) < .05).all(axis=1)
+    contour = polygon.astype(np.float32)
+    return [tile for tile, centre, radius, known in zip(tiles, points[:, 4], reach, sure)
+            if not known or cv2.pointPolygonTest(contour, (float(centre[0]), float(centre[1])), True) >= -radius]
 
 
 def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancelled, *, clip=None, box=None,
@@ -351,8 +385,10 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
     if period is not None:
         # Keep bilinear sums invariant to OpenCV's vector/scalar split at a tile edge.
         premultiplied = premultiplied.astype(np.float64)
-    for left, top, width, height in _sample_tiles(boxes):
-        check(cancelled)
+    edges = list(zip(polygon, np.roll(polygon, -1, axis=0)))
+
+    def render(tile):
+        left, top, width, height = tile
         x = (np.arange(left,left+width)[:,None]+step).ravel()
         y = (np.arange(top,top+height)[:,None]+step).ravel()
         xx,yy = np.meshgrid(x,y)
@@ -367,17 +403,27 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
         # Subpixel point-in-polygon keeps empty target pixels completely clear.
         inside = np.zeros(len(points), dtype=bool)
         px, py = points.T
-        for first, second in zip(polygon, np.roll(polygon, -1, axis=0)):
-            if first[1] != second[1]:
+        low, high = py.min(), py.max()
+        for first, second in edges:
+            # An edge wholly above or below every sample of the tile crosses none of them.
+            if first[1] != second[1] and max(first[1], second[1]) > low and min(first[1], second[1]) <= high:
                 crossed = (first[1] > py) != (second[1] > py)
                 edge_x = first[0] + (py-first[1])*(second[0]-first[0])/(second[1]-first[1])
                 inside ^= crossed & (px < edge_x)
         support_here = inside.reshape(xx.shape)
         alpha *= support_here
         flux *= support_here[..., None]
-        yield (np.s_[top:top+height,left:left+width],
+        return (np.s_[top:top+height,left:left+width],
                cv2.resize(alpha,(width,height),interpolation=cv2.INTER_AREA),
                cv2.resize(flux,(width,height),interpolation=cv2.INTER_AREA).astype(np.float32, copy=False))
+
+    def wanted():  # ordered_map draws tiles on the caller's thread, where the cancel callback belongs
+        for tile in _outline_tiles(_sample_tiles(boxes), polygon, model, anchor, transform, period):
+            check(cancelled)
+            yield tile
+
+    # numpy and OpenCV release the GIL; results come back in tile order.
+    yield from ordered_map(render, wanted(), TILE_JOB_BYTES, limit=4)  # 8 threads were no faster than 4
 
 
 def blend_signal(background, composite, layer, alpha, flux, adobe):

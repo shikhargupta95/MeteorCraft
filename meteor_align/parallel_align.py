@@ -4,9 +4,11 @@ Same process discipline as parallel_stars: spawn, a Windows job object, a parent
 PoolFailed for any pool-level failure so the caller can go serial. The base chart must already be
 verified, so every worker aligns against the same chart.
 """
+import logging
 import multiprocessing
 import os
 import threading
+import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
@@ -59,6 +61,7 @@ def align(jobs, processes, check=lambda: None, done=lambda count: None):
     """
     from .desktop_stitch import _WindowsJob
     result, procs, ok, cancelled = {}, [], False, []
+    log, started = logging.getLogger(__name__), time.perf_counter()
     try:
         with (_WindowsJob() if os.name == "nt" else nullcontext()) as job:
             with _single_threaded_children():
@@ -95,6 +98,10 @@ def align(jobs, processes, check=lambda: None, done=lambda count: None):
         import cv2
         if not cancelled and (isinstance(error, (OSError, RuntimeError, ValueError, ImportError, MemoryError, cv2.error))
                               or type(error).__name__ == "BrokenProcessPool"):
-            raise PoolFailed(f"{error} (worker exit codes {[p.exitcode for p in procs]})") from error
+            reason = f"{error} (worker exit codes {[p.exitcode for p in procs]})"
+            log.info("meteor alignment pool failed after %.1fs, %d processes, %d jobs; going serial: %s",
+                     time.perf_counter() - started, processes, len(jobs), reason)
+            raise PoolFailed(reason) from error
         raise
+    log.info("meteor alignment pool: %d processes, %d jobs, %.1fs", processes, len(jobs), time.perf_counter() - started)
     return result

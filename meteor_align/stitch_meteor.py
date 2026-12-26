@@ -146,7 +146,8 @@ def _distort(rays, coefficients, inverse=False):
         angle = np.minimum(target, limit)
         with np.errstate(divide="ignore", invalid="ignore"):  # a zero slope at the limit ends as NaN below
             for _ in range(12):  # Newton, kept inside the monotone range
-                angle = np.clip(angle - (curve(angle)-target) / (1+3*k1*angle**2+5*k2*angle**4), 0, limit)
+                a2, a4 = angle**2, angle**4  # shared by value and slope: pow dominates meteor rendering
+                angle = np.clip(angle - (angle*(1+k1*a2+k2*a4)-target) / (1+3*k1*a2+5*k2*a4), 0, limit)
         moved = np.where((target <= curve(limit)) & (np.abs(curve(angle)-target) < 1e-9), angle, np.nan)
     else:
         moved = angle*(1+k1*angle**2+k2*angle**4)
