@@ -60,5 +60,42 @@ class TerrainSeedTest(unittest.TestCase):
             t.search_rotation(pair,[500,300,200])
 
 
+class TerrainPoseTest(unittest.TestCase):
+    def test_solved_ground_and_search_hypotheses_become_star_search_states(self):
+        model={'payload':{'camera_calibration_profile':{'intrinsics':{'scale_x_px':500.,'principal_point_x_px':300.,'principal_point_y_px':200.}},
+                          'frame_pose':{'icrs_to_camera':np.eye(3).tolist()}}}
+        items=[dict(id='anchor',path='a',content_role='mixed',astrometry=model),dict(id='posed',path='b',content_role='mixed'),
+               dict(id='searched',path='c',content_role='mixed'),dict(id='land',path='d',content_role='ground'),
+               dict(id='off',path='e',content_role='mixed',enabled=False)]
+        times=dict(a=100,b=130,c=160,d=None)
+        pair=dict(check_a=np.zeros((6,2)),check_b=np.zeros((6,2)))
+        def pairs(a,b,**kw):
+            if 'd' in (a,b):raise ValueError('terrain only')
+            return dict(pair,names={a,b})
+        def rotation(p,intr):
+            if 'c' in p['names']:raise ValueError('held out')
+            return np.eye(3),{}
+        ground=dict(anchor_id='anchor',poses=dict(anchor=np.eye(3).tolist(),posed=np.eye(3).tolist(),land=np.eye(3).tolist()),intrinsics=[500,300,200])
+        def features(path,mask,**kw):
+            if kw and path=='d':raise ValueError('no features')
+            return path
+        with ExitStack() as stack:
+            for name,value in dict(model_current=lambda m,p:bool(m),segment_probability=lambda p:np.zeros((8,8)),image_features=features,
+                                   pair_matches=pairs,rotation_edge=rotation,solve_ground=lambda *a:ground,
+                                   search_rotation=lambda p,i:(np.eye(3),.5),frame_metadata=lambda p:{'time_seconds':times[p]},
+                                   save_project=lambda p,d:None).items():
+                stack.enter_context(patch.object(t,name,value))
+            states=t.terrain_states({'sources':items},'unused',lambda s:None,lambda:False)
+            with self.assertRaises(InterruptedError):
+                t.terrain_states({'sources':items},'unused',lambda s:None,lambda:True)
+            self.assertEqual(t.terrain_states({'sources':items[:1]},'unused',lambda s:None,lambda:False),{})
+        self.assertEqual(sorted(states),['anchor','posed','searched'])
+        center,matrix=states['anchor']
+        self.assertAlmostEqual(center[1],90)
+        self.assertEqual(matrix.shape,(3,3))
+        # Thirty seconds later the sky has turned; the two states must differ.
+        self.assertFalse(np.allclose(matrix,states['posed'][1]))
+
+
 if __name__=='__main__':
     unittest.main()
