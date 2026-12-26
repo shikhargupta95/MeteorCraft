@@ -8,7 +8,10 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 import tifffile
+
+from meteor_align import geometry_migration
 
 from meteor_align.geometry_migration import equivalent, migrate
 from meteor_align import stitch_meteor
@@ -150,6 +153,187 @@ class TestPureResize(unittest.TestCase):
     def test_exact_integer_downscale_preserves_the_same_geometry(self):
         full = self.record("doubled",(714,526),(62,604,44,478))
         self.assertTrue(equivalent(full,self.old))
+
+
+def turn(degrees, axis="z"):
+    return Rotation.from_euler(axis, degrees, degrees=True).as_matrix()
+
+
+class TestChangedProjection(unittest.TestCase):
+    """A re-stitched base: reviewed meteors move only when shared originals and stars agree."""
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        env = patch.dict(os.environ, {"METEOR_CACHE_ROOT": str(self.folder / "cache")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.raw = [self.folder / p for p in ("one.tif", "two.tif", "meteor.tif")]
+        for path in self.raw:
+            tifffile.imwrite(path, np.zeros((30, 40, 3), np.uint16), photometric="rgb")
+        self.old = self.record("old", 0)
+        self.new = self.record("new", 1)
+        self.rotations = {"old.pto": np.eye(3), "new.pto": turn(6)}
+        test = self
+
+        class Native:
+            """Where Hugin would put an original pixel: one sphere, rotated per base."""
+            def __init__(self, folder, cancelled):
+                pass
+
+            def transform(self, pto, rows):
+                record = test.old if pto.name == "old.pto" else test.new
+                chart = stitch_meteor.geometry(record)[0]
+                index, x, y = np.asarray(rows, dtype=float).T
+                rays = test.rays(index, x, y) @ test.rotations[pto.name]
+                meta = geometry_migration._Base.read(record)
+                return stitch_meteor.chart_pixels(rays, chart) + meta.origin
+        native = patch.object(geometry_migration, "_Native", Native)
+        native.start()
+        self.addCleanup(native.stop)
+
+    def record(self, tag, yaw):
+        pto, image = self.folder / (tag + ".pto"), self.folder / (tag + ".tif")
+        content = ['p f4 w357 h263 v100 S31,302,22,239 E1 n"TIFF_m"']
+        for index, path in enumerate(self.raw[:2]):
+            content.append(f'i w40 h30 f0 v60 r0 p0 y{index + yaw} Eev0 n"{path}"')
+        content.append("c n0 N1 x20 y15 X21 Y15 t0")
+        meta = dict(bounds=[[32, 23], [300, 237]], layers=[[50, 50], [51, 53]], wrap=False)
+        content.append("# meteorcraft-render " + json.dumps(meta))
+        pto.write_text("\n".join(content) + "\n", encoding="utf8")
+        tifffile.imwrite(image, np.zeros((217, 271, 3), np.uint16), photometric="rgb")
+        return dict(flavor="desktop_stitch", image=str(image), image_signature=signature(image),
+                    size=[271, 217], stitch_geometry=dict(pto=signature(pto),
+                                                          sources=[signature(p) for p in self.raw[:2]]))
+
+    def rays(self, index, x, y):
+        rays = np.column_stack(((x - 20) / 60 + (index - .5) * .3, (y - 15) / 60, np.ones_like(x)))
+        return rays / np.linalg.norm(rays, axis=1)[:, None]
+
+    def camera_source(self, rays):
+        return np.column_stack((19.5 + 70 * rays[:, 0] / rays[:, 2], 14.5 + 70 * rays[:, 1] / rays[:, 2]))
+
+    def project(self, correction=False, manual=False):
+        chart, _, deps = stitch_meteor.geometry(self.old)
+        camera = dict(size=[40, 30], kind="rectilinear", focal=70.0, params=[0.] * 8,
+                      orientation=np.eye(3).tolist())
+        model = dict(chart=chart, camera=camera, base_identity=stitch_meteor.base_identity(self.old, chart, deps),
+                     geometry_signature=deps[0])
+        if correction:
+            model["correction"] = (np.arange(12).reshape(6, 2) * .02).tolist()
+        sources = [[x, y] for x in (6, 14, 24, 33) for y in (7, 16, 23)]
+        targets = stitch_meteor.forward(sources, model).tolist()
+        model["holdout"] = [dict(hip=i, source=a, target=b, predicted=b)
+                            for i, (a, b) in enumerate(zip(sources, targets))]
+        x = np.array([10., 30, 12, 28, 20, 18])
+        y = np.array([8., 9, 22, 21, 15, 12])
+        index = np.array([0, 1, 0, 1, 0, 1])
+        rays = self.rays(index, x, y)
+        canvas = stitch_meteor.chart_pixels(rays, chart)
+        model["original_pairs"] = [
+            dict(frame=self.raw[int(i)].name, original=[a, b], canvas=c.tolist(), source=d.tolist())
+            for i, a, b, c, d in zip(index, x, y, canvas, self.camera_source(rays))]
+        model["candidates"] = [dict(id="m", decision="accepted", source=[[10, 10], [20, 11], [20, 14], [10, 13]])]
+        row = dict(id="m", path=str(self.raw[-1]), binding=binding(self.raw[-1], self.old["image"]),
+                   stitch_alignment=model, status="ok", metrics={})
+        if manual:
+            row["calibration"] = dict(mode="stitch_manual")
+            row["manual_points"] = dict(binding=row["binding"], pairs=[sources, targets])
+            model["original_pairs"] = []
+        return dict(reference=self.old["image"], sources=[row, dict(id="plain", path="x")],
+                    meteorcraft_ui=dict(selected_reference=self.old)), targets
+
+    def moved(self, targets):
+        old, new = (stitch_meteor.geometry(r)[0] for r in (self.old, self.new))
+        return stitch_meteor.chart_pixels(stitch_meteor.chart_rays(targets, old) @ self.rotations["new.pto"], new)
+
+    def migrate(self, project, stars):
+        with patch.object(stitch_meteor, "peaks", return_value=(stars, None)), \
+             patch.object(stitch_meteor, "prepare", side_effect=ValueError("no field")):
+            observed = []
+            return migrate(project, self.new, lambda: False, verified_inputs=observed)
+
+    def test_review_moves_with_the_rotation_measured_from_shared_originals(self):
+        self.assertFalse(equivalent(self.old, self.new))
+        for correction in (False, True):
+            with self.subTest(correction=correction):
+                project, targets = self.project(correction)
+                before = deepcopy(project)
+                stars = self.moved(targets)
+                result = self.migrate(project, stars)
+                self.assertEqual(project, before)
+                row = result[0]
+                self.assertNotIn("stitch_migration_error", row)
+                self.assertEqual(row["binding"], binding(self.raw[-1], self.new["image"]))
+                model = row["stitch_alignment"]
+                np.testing.assert_allclose(model["camera"]["orientation"], self.rotations["new.pto"], atol=1e-6)
+                held = np.array([h["source"] for h in model["holdout"]])
+                np.testing.assert_allclose(stitch_meteor.forward(held, model),
+                                           [h["target"] for h in model["holdout"]], atol=.05)
+                self.assertEqual(row["metrics"]["holdout_stars"], len(targets))
+                self.assertEqual(row["metrics"]["migration_original_stars"], 6)
+                self.assertIn("nearest_error_px", model["candidates"][0])
+                self.assertEqual(len(model["candidates"][0]["target"]), 4)
+
+    def test_manual_points_move_with_the_base(self):
+        project, targets = self.project(manual=True)
+        result = self.migrate(project, self.moved(targets))
+        np.testing.assert_allclose(result[0]["manual_points"]["pairs"][1], self.moved(targets), atol=.05)
+        self.assertEqual(result[0]["metrics"]["point_count"], len(targets))
+        self.assertEqual(result[0]["status"], "人工星点已核对")
+
+    def assert_retained(self, project, result, message):
+        row = result[0]
+        self.assertIn(message, row["stitch_migration_error"])
+        self.assertEqual(row["status"], "待处理")
+        self.assertEqual(row["stitch_alignment"], project["sources"][0]["stitch_alignment"])
+
+    def test_unverifiable_rows_keep_their_old_review_and_say_why(self):
+        project, targets = self.project()
+        self.assert_retained(project, self.migrate(project, self.moved(targets) + 40), "留出星")
+        for pairs, message in ((project["sources"][0]["stitch_alignment"]["original_pairs"][:2], "同名星不足"),):
+            broken = deepcopy(project)
+            broken["sources"][0]["stitch_alignment"]["original_pairs"] = pairs
+            self.assert_retained(broken, self.migrate(broken, self.moved(targets)), message)
+        for field, value, message in (("canvas", [0, 0], "落点"), ("source", [0, 0], "位置与同名星")):
+            broken = deepcopy(project)
+            broken["sources"][0]["stitch_alignment"]["original_pairs"][0][field] = value
+            if field == "source":
+                for pair in broken["sources"][0]["stitch_alignment"]["original_pairs"]:
+                    pair["source"] = [0, 0]
+            self.assert_retained(broken, self.migrate(broken, self.moved(targets)), message)
+        outline = deepcopy(project)
+        outline["sources"][0]["stitch_alignment"]["candidates"][0]["source"] = [[0, 0], [1, 1]]
+        self.assert_retained(outline, self.migrate(outline, self.moved(targets)), "轮廓")
+        stale = deepcopy(project)
+        stale["meteorcraft_ui"]["selected_reference"] = dict(self.old, image="elsewhere.tif")
+        self.assert_retained(stale, self.migrate(stale, self.moved(targets)), "旧采用底图")
+
+    def test_pixel_correction_only_survives_a_similar_view(self):
+        self.rotations["new.pto"] = turn(8, "y")
+        project, targets = self.project(correction=True)
+        self.assert_retained(project, self.migrate(project, self.moved(targets)), "像素修正")
+
+    def test_no_reviewed_rows_and_cancellation(self):
+        project = dict(sources=[dict(id="a")])
+        self.assertEqual(migrate(project, self.new, lambda: False), project["sources"])
+        with self.assertRaises(InterruptedError):
+            migrate(project, self.new, lambda: True)
+
+    def test_too_few_shared_originals_cannot_anchor_the_move(self):
+        base = geometry_migration._Base.read(self.old)
+        native = geometry_migration._Native(None, None)
+        with self.assertRaisesRegex(ValueError, "共同原片不足"):
+            geometry_migration._common_rotation(native, base, base, {}, lambda: False)
+        pairs, names = geometry_migration._shared_frames(base, geometry_migration._Base.read(self.new))
+        self.assertEqual(sorted(names), ["one.tif", "two.tif"])
+        with patch.object(native, "transform", side_effect=lambda pto, rows: np.full((len(rows), 2), -1.)), \
+             self.assertRaisesRegex(ValueError, "有效投影不足"):
+            geometry_migration._common_rotation(native, base, base, pairs, lambda: False)
+        with self.assertRaisesRegex(ValueError, "工程拼接几何"):
+            geometry_migration._Base.read(dict(flavor="external"))
+        with self.assertRaisesRegex(ValueError, "无法识别"):
+            geometry_migration._camera_fields(b"i 123 n\"a\"")
 
 
 if __name__ == "__main__":
