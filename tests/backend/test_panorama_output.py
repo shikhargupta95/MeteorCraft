@@ -179,3 +179,18 @@ class PanoramaOutputTests(unittest.TestCase):
                                 if bits == 8:
                                     expected = np.rint(expected / 257).astype(np.uint8)
                                 np.testing.assert_array_equal(page.asarray(), expected)
+
+
+class ExportSettingsTests(unittest.TestCase):
+    def test_each_invalid_setting_is_named(self):
+        from meteor_align.panorama_output import filename, normalize
+        for options, text in (([], "规格"), (dict(extra=1), "规格"), (dict(percent=30), "25%"),
+                              (dict(width=1), "至少 2"), (dict(acceleration="gpu"), "仅 CPU"),
+                              (dict(format="gif"), "色彩空间"), (dict(color="p3"), "色彩空间"),
+                              (dict(format="png"), "8 位"), (dict(quality=0), "JPEG 质量"),
+                              (dict(background="black"), "背景颜色")):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, text):
+                normalize(options)
+        self.assertEqual(normalize(dict(background="#abcdef"))["background"], "#ABCDEF")
+        self.assertEqual(filename(dict(format="jpeg", bits=8)), "全景图.jpg")
+        self.assertEqual(filename(), "全景图.tif")
