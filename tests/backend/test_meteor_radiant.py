@@ -201,12 +201,19 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(items(rows)[12]["decision"], "pending")
         self.assertNotIn("auto", items(rows)[12])
 
-    def test_a_member_outside_the_base_votes_but_is_not_selected(self):
+    def test_visibility_comes_from_the_projection_not_the_stored_target(self):
         rows = sources()
+        # locate_candidates stores no target for a trail running partly off a photo base; it is still drawn.
         items(rows)[0]["target"] = []
         small = dict(CHART, size=[60, 40])
         self.assertFalse(module._visible(items(rows)[1], rows[1]["stitch_alignment"], small))
         select(rows)
+        self.assertEqual((items(rows)[0]["radiant_id"], items(rows)[0]["decision"]), (1, "accepted"))
+
+    def test_a_member_outside_the_base_votes_but_is_not_selected(self):
+        rows = sources()
+        with patch.object(module, "_visible", side_effect=lambda item, *_: item is not items(rows)[0]):
+            select(rows)
         self.assertEqual((items(rows)[0]["radiant_id"], items(rows)[0]["decision"]), (1, "rejected"))
 
     def test_no_orientation_and_no_candidates_say_why(self):
