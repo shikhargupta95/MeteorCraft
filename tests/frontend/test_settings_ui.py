@@ -185,7 +185,7 @@ class SettingsUiTests(unittest.TestCase):
         self.assertIsInstance(author, QLabel)
         self.assertTrue(author.isVisible())
         self.assertTrue(author.wordWrap())
-        self.assertEqual(author.text(), "作者 门涯、EnderBull、shikhargupta95 · 愿每一道划过夜空的微光都被妥善留存。")
+        self.assertEqual(author.text(), "作者 门涯、EnderBull、Shikhar Gupta · 愿每一道划过夜空的微光都被妥善留存。")
         self.assertEqual(card_layout.itemAt(2).widget().text(), f"版本 {__version__}")
 
         renderer = QSvgRenderer(str(BRAND_ASSET))

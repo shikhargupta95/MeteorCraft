@@ -336,7 +336,7 @@ class SettingsPage(QWidget):
         space.setContentsMargins(0, 0, 0, 0)
         space.setSpacing(10)
         card, box = _card(tr("关于 MeteorCraft"))
-        box.addWidget(label(tr("作者 门涯、EnderBull、shikhargupta95 · 愿每一道划过夜空的微光都被妥善留存。"), wrap=True))
+        box.addWidget(label(tr("作者 门涯、EnderBull、Shikhar Gupta · 愿每一道划过夜空的微光都被妥善留存。"), wrap=True))
         box.addWidget(label(tr("版本 {__version__}", __version__=__version__)))
         box.addWidget(label(tr("星空全景拼接与流星合成"), "caption"))
         actions = QHBoxLayout()
