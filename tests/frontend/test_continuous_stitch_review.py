@@ -1,5 +1,6 @@
 """Exercise continuous candidate review with real Qt controls and a TIFF crop."""
 import os
+import time
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -11,10 +12,19 @@ import numpy as np
 import tifffile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PyQt5 import QtWidgets as W
+from PyQt5 import QtGui, QtWidgets as W
+from PyQt5.QtCore import QCoreApplication, QEvent
 from meteorcraft_ui.qt_runtime import prepare_qt
-from meteorcraft_ui.ui.relative_tools import StitchReviewDialog
+from meteorcraft_ui.ui.relative_tools import (
+    ExportDialog, GroupDialog, RelativePreviewDialog, StarPairsDialog, StitchReviewDialog, _StitchReviewPhoto)
 from tests.tempcache import cache_root
+
+
+def dispose_windows():
+    # Closed windows kept alive by the test case are destroyed in arbitrary order at exit and can crash Qt.
+    for widget in W.QApplication.topLevelWidgets():
+        widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 class ContinuousReviewTests(unittest.TestCase):
@@ -24,6 +34,7 @@ class ContinuousReviewTests(unittest.TestCase):
         cls.app = W.QApplication.instance() or W.QApplication([])
 
     def setUp(self):
+        self.addCleanup(dispose_windows)  # registered first, so it runs after the dialogs close
         folder = TemporaryDirectory(dir=cache_root())
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "source.tif"
@@ -49,6 +60,90 @@ class ContinuousReviewTests(unittest.TestCase):
         self.dialog = StitchReviewDialog(None, backend, path, ("A", "2"), self.sources.__getitem__, self.commit, state)
         self.dialog.show()
         self.addCleanup(self.dialog.close)
+
+    def test_photo_tabs_show_evidence_outlines_and_render_previews(self):
+        source = deepcopy(self.sources["A"])
+        source["stitch_alignment"].update(
+            holdout=[dict(target=[10, 10], predicted=[11, 10])])
+        source["stitch_alignment"]["candidates"][0].update(
+            local_status="nearby", nearest_distance_px=3.0, nearest_error_px=0.5)
+        source["stitch_alignment"]["candidates"][1]["decision"] = "rejected"
+        answers = iter([(np.zeros((8, 8, 4), np.uint8), True), (np.zeros((8, 8, 4), np.uint8), False)])
+
+        def render(source_id, rows, candidate_id, cancelled):
+            return next(answers)
+
+        base = QtGui.QImage(64, 64, QtGui.QImage.Format_RGB32)
+        base.fill(0)
+        photo = _StitchReviewPhoto(source, "1", base, (64, 64), render)
+        self.addCleanup(photo.close)
+        self.addCleanup(photo.preview.stop)
+        self.assertTrue(any("3.0 px" in text.text() for text in photo.findChildren(W.QLabel)))
+        with patch("meteor_align.stitch_meteor.forward", return_value=np.array([[1., 1], [9, 1], [9, 9]])) as forward:
+            photo.tabs.setCurrentWidget(photo.view)
+        self.assertEqual(forward.call_count, 1)  # the rejected trail is not drawn
+        shown = []
+        photo.preview.shown.connect(shown.append)
+        for candidate in ("1", "2"):
+            photo.editor.choice.setCurrentText(candidate)
+            photo.tabs.setCurrentWidget(photo.preview)
+            photo.show_preview()
+            self.wait(lambda: len(shown) == int(candidate))
+            status = photo.preview.status.text()
+            self.assertEqual("遮挡" in status, candidate == "1")
+        photo.show_preview()  # unchanged scene is not rendered again
+        self.assertEqual(len(shown), 2)
+
+    def test_star_pairs_alternate_snap_undo_and_fit_on_the_chart(self):
+        preview = np.zeros((64, 64, 3), np.uint8)
+        stars = np.array([[10., 10.]])
+        backend = SimpleNamespace(core=None, manual=None, project=SimpleNamespace(display_rgb=lambda image: image))
+        payload = ([(preview, (64, 64), stars)] * 2, ["binding"])
+        dialog = StarPairsDialog(None, backend, {"id": "a"}, payload, chart=object())
+        self.addCleanup(dialog.close)
+        dialog._pick(1, [1., 1.])
+        self.assertEqual(dialog.points, [[], []])
+        dialog._pick(0, [12., 11.])
+        dialog._pick(0, [1., 1.])
+        self.assertEqual(dialog.points, [[[10., 10.]], []])
+        dialog.snap.setChecked(False)
+        dialog._pick(1, [30., 30.])
+        dialog._undo()
+        self.assertEqual(dialog.points, [[], []])
+        dialog._pick(0, [12., 11.])
+        dialog._pick(1, [30., 30.])
+        metrics = dict(residuals_px=[0.25], holdout_stars=3, holdout_p95_px=0.5)
+        with patch("meteor_align.stitch_meteor.manual_fit", return_value=({"fit": 1}, metrics)):
+            dialog._fit()
+        self.assertTrue(dialog.adopt.isEnabled())
+        self.assertEqual(dialog.table.item(0, 2).text(), "0.25")
+        with patch("meteor_align.stitch_meteor.manual_fit", side_effect=ValueError("星点不足")):
+            dialog._fit()
+        self.assertFalse(dialog.adopt.isEnabled())
+        self.assertEqual(dialog.status.text(), "星点不足")
+        dialog._reset()
+        self.assertEqual(dialog.points, [[], []])
+
+    def test_group_export_and_preview_dialogs(self):
+        group = GroupDialog(None, {"name": "g", "anchor_id": "b"}, [{"id": "a"}, {"id": "b"}])
+        self.assertEqual(group.values(), {"name": "g", "camera": "", "lens": "", "position": "", "anchor_id": "b"})
+        preview = RelativePreviewDialog(None, "preview", np.zeros((8, 8, 3), np.uint8), ["a"])
+        self.assertTrue(any("1" in text.text() for text in preview.findChildren(W.QLabel)))
+        export = ExportDialog(None, ((64, 64), None, [({"id": "a"}, "clipped", "ok")]))
+        self.assertFalse(export.findChild(W.QPlainTextEdit).toPlainText() == "")
+        confirm = next(button for button in export.findChildren(W.QPushButton) if "文件夹" in button.text())
+        self.assertFalse(confirm.isEnabled())
+        export.clip.setChecked(True)
+        self.assertTrue(confirm.isEnabled())
+        for dialog in (group, preview, export):
+            dialog.close()
+
+    def wait(self, ready):
+        deadline = time.monotonic() + 20
+        while not ready():
+            self.assertLess(time.monotonic(), deadline)
+            self.app.processEvents()
+            time.sleep(.005)
 
     def test_visit_order_dirty_back_and_finish(self):
         d = self.dialog
