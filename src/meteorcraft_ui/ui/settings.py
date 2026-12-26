@@ -289,6 +289,7 @@ class SettingsPage(QWidget):
         self.star_processes.setObjectName("settingsValue")
         self.star_processes.setAccessibleName(tr("星点检测进程数"))
         self.star_processes.setFixedWidth(114)
+        self.star_processes.setToolTip(tr("省资源模式下只使用 1 个进程。"))
         self.star_processes.currentIndexChanged.connect(self._changed)
         form.addRow(_field_label(tr("星点检测进程数")), self.star_processes)
         self.star_limit = label("—", "numeric")
@@ -391,7 +392,8 @@ class SettingsPage(QWidget):
         self._mode = values["performance_mode"]
         self.modes[self._mode].setChecked(True)
         self.gpu_sky.setChecked(values["gpu_sky"])
-        self.workers.setRange(1, record["cores"])
+        # workers() leaves one core free; keep an oversized saved value so loading never looks edited.
+        self.workers.setRange(1, max(record["cores"] - 1, values["max_workers"], 1))
         self.workers.setValue(values["max_workers"])
         self._fill_star_processes(record["star_choices"], values["star_processes"])
         self.star_limit.setText(tr("{cores} 核 · 当前最多 {now} 个进程", cores=record["cores"], now=record["star_choices"][-1]))
@@ -444,7 +446,7 @@ class SettingsPage(QWidget):
         self.worker_label.setVisible(custom)
         self.workers.setVisible(custom)
         self.workers.setEnabled(loaded and not busy and custom)
-        self.star_processes.setEnabled(loaded and not busy)
+        self.star_processes.setEnabled(loaded and not busy and self._mode != "eco")
         for card in self.storage.values():
             card.set_access(loaded, busy)
             card.calculate.setEnabled(loaded and not self._worker_busy and not self._project_busy)

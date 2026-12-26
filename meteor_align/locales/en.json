@@ -1477,6 +1477,7 @@
  "最大化": "Maximize",
  "最大并发数": "Maximum concurrency",
  "最大并发数须为不小于 1 的整数。": "The maximum concurrency must be an integer of at least 1.",
+ "省资源模式下只使用 1 个进程。": "Eco mode uses a single process.",
  "星点检测进程数": "Star-detection processes",
  "星点检测进程数须为“auto”或不小于 1 的整数。": "Star-detection processes must be \"auto\" or an integer of at least 1.",
  "本机并行上限": "This machine's limit",

@@ -71,7 +71,8 @@ class SettingsUiTests(unittest.TestCase):
         self.assertFalse(self.page.workers.isVisible())
         self.page.modes["custom"].click()
         self.page.workers.setValue(2)
-        self.assertEqual(self.page.workers.maximum(), 8)
+        self.assertEqual(self.page.workers.maximum(), 7)
+        self.assertTrue(self.page.star_processes.isEnabled())
         self.assertEqual([self.page.star_processes.itemData(i) for i in range(self.page.star_processes.count())],
                          ["auto", 1, 2, 4, 6, 8])
         self.page.star_processes.setCurrentIndex(self.page.star_processes.findData(4))
@@ -84,6 +85,16 @@ class SettingsUiTests(unittest.TestCase):
         self.page.save_button.click()
         self.assertEqual(list(preferences), [[{"performance_mode": "custom", "max_workers": 2, "star_processes": 4, "logs_mb": 160}]])
         self.assertEqual(len(saved), 0)
+
+    def test_oversized_saved_values_load_clean_and_eco_locks_star_processes(self):
+        self.window._nav_buttons["settings"].click()
+        self.page.set_settings({**SETTINGS, "max_workers": 32, "star_processes": 48})
+        self.assertFalse(self.page.save_button.isEnabled())
+        self.assertEqual(self.page.workers.value(), 32)
+        self.assertEqual(self.page.star_processes.currentData(), 48)
+        self.page.modes["eco"].click()
+        self.assertFalse(self.page.star_processes.isEnabled())
+        self.page.set_settings(SETTINGS)
 
     def test_appearance_choice_fades_and_persists_without_saving_the_project(self):
         self.window._nav_buttons["settings"].click()
