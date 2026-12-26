@@ -246,17 +246,18 @@ def projected_regions(polygon, model, size):
     limit = np.asarray(size) - .5
     finite = np.isfinite(boundary).all(axis=1)
     if not finite.all():
-        # A single photo ends at its lens range (NaN beyond). An outline with no part on it is just outside.
-        on_canvas = ((boundary[finite] > -.5) & (boundary[finite] < limit)).all(axis=1)
-        if model["chart"]["kind"] == 0 and not on_canvas.any():
+        if "distortion" not in model["chart"]:  # only a single-photo base has lens terms
+            raise ValueError(singular)
+        # A single photo ends at its lens range, past its corners: the NaN part of an outline is off the canvas.
+        boundary = boundary[finite]
+        if len(boundary) < 3:
             return [], True
-        raise ValueError(singular)
     period = _wrap_period(model)
     if period is not None:
         boundary[:, 0] = np.unwrap(boundary[:, 0], period=period)
         if abs(boundary[-1, 0] - boundary[0, 0]) > .5*period:
             raise ValueError(singular)
-    clipped = bool(np.any(boundary < -.5) or np.any(boundary > limit))
+    clipped = bool(not finite.all() or np.any(boundary < -.5) or np.any(boundary > limit))
     if clipped or period is not None:
         if np.linalg.matrix_rank(boundary - boundary[0]) < 2 or _contains_projection_pole(edges, model):
             raise ValueError(singular)
@@ -331,6 +332,14 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
         crop = np.dstack((rgb, crop[..., 3])) if crop.shape[2] == 4 else rgb
     signal, mask = _sky_signal(crop, polygon-origin, adobe)
     anchor = polygon.mean(axis=0)
+    if not np.isfinite(forward(anchor[None], model)).all():
+        # Mostly past a single photo's lens range: start the inversion from the part that is on it.
+        edges = np.concatenate([np.linspace(a,b,64) for a,b in zip(polygon,np.roll(polygon,-1,axis=0))])
+        placed = forward(edges, model)
+        on_canvas = ((placed > -.5) & (placed < np.asarray(size)-.5)).all(axis=1)
+        if not on_canvas.any():
+            return
+        anchor = edges[on_canvas].mean(axis=0)
     center, dx, dy = forward(anchor+np.array([[0,0],[1,0],[0,1]]), model)
     period = _wrap_period(model)
     transform = np.linalg.inv(_wrap_delta(np.array([dx, dy]) - center, period).T)

@@ -15,7 +15,7 @@ from meteor_align import cloud_occlusion, formal_meteor_export as formal, projec
 from meteor_align.meteor_background import srgb_to_linear
 from meteor_align.meteor_viewport import MeteorViewportSource
 from meteor_align.panorama_output import normalize
-from meteor_align.stitch_meteor import base_identity, chart_rays, is_base_frame
+from meteor_align.stitch_meteor import base_identity, chart_rays, forward, is_base_frame
 from meteor_align.stitch_meteor_layer import (
     _render, display_meteor_pixels, preview_composite, projected_regions,
 )
@@ -191,12 +191,20 @@ class SinglePhotoCompositeTests(unittest.TestCase):
         outside = []
         preview_composite(self.scene(self.row(self.source)), running, outside=outside)
         self.assertEqual(outside, ["frame · M1", "frame · M2", "frame · M3"])
-        # Partly on the photo and partly past its horizon still cannot be drawn.
-        angle = np.deg2rad(60)
-        side = dict(self.camera, focal=60, orientation=[[np.cos(angle), 0, -np.sin(angle)], [0, 1, 0],
-                                                        [np.sin(angle), 0, np.cos(angle)]])
-        with self.assertRaisesRegex(ValueError, "奇点"):
-            projected_regions(box(1, 70, 238, 90), dict(chart=photo_chart(), camera=side), [W, H])
+
+    def test_trail_running_off_a_photo_past_its_lens_range_is_clipped_and_drawn(self):
+        angle = np.deg2rad(60)  # the frame looks 60 degrees to the side; its far end is behind the base's horizon
+        self.camera = dict(self.camera, focal=60, orientation=[[np.cos(angle), 0, -np.sin(angle)], [0, 1, 0],
+                                                               [np.sin(angle), 0, np.cos(angle)]])
+        outline = box(1, 82, 238, 98)
+        model = dict(chart=photo_chart(), camera=self.camera)
+        self.assertFalse(np.isfinite(forward(np.array(outline, float), model)).all())
+        boxes, clipped = projected_regions(outline, model, [W, H])
+        self.assertTrue(boxes and clipped)
+        self.candidates = [dict(id="M1", source=outline, decision="accepted")]
+        layer, composite = self.export(self.scene(self.row(self.source)))
+        self.assertTrue(layer[..., 3].any())
+        np.testing.assert_array_equal(composite[..., :3][layer[..., 3] == 0], self.base[layer[..., 3] == 0])
 
     def test_cloud_weight_and_cache_key_include_the_lens_terms(self):
         chart = photo_chart()
