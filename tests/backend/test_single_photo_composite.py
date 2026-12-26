@@ -1,0 +1,219 @@
+"""Compositing on a single-photo base: unaltered base, preview = export, the base's own frame, lens range."""
+import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import imagecodecs
+import numpy as np
+from PIL import ImageCms
+import tifffile
+
+from meteor_align import cloud_occlusion, formal_meteor_export as formal, project, target_sky
+from meteor_align.meteor_background import srgb_to_linear
+from meteor_align.meteor_viewport import MeteorViewportSource
+from meteor_align.panorama_output import normalize
+from meteor_align.stitch_meteor import base_identity, chart_rays, is_base_frame
+from meteor_align.stitch_meteor_layer import (
+    _render, display_meteor_pixels, preview_composite, projected_regions,
+)
+
+W, H = 240, 160
+LENS = [-.08, .012]
+
+
+def running():
+    return False
+
+
+def box(left, top, right, bottom):
+    return [[left, top], [right, top], [right, bottom], [left, bottom]]
+
+
+def photo_chart():
+    return dict(kind=0, size=[W, H], center=[119.5, 79.5], scale=180., pose=np.eye(3).tolist(), distortion=LENS)
+
+
+class SinglePhotoCompositeTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        environment = patch.dict(os.environ, METEOR_CONFIG_HOME=str(self.root / "settings"),
+                                 METEOR_CACHE_ROOT=str(self.root / "cache"))
+        environment.start()
+        self.addCleanup(environment.stop)
+        rng = np.random.default_rng(7)
+        self.icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        self.base = (9000 + rng.integers(-300, 300, (H, W, 3))).astype(np.uint16)
+        self.target = self.root / "base.tif"
+        tifffile.imwrite(self.target, self.base, photometric="rgb", iccprofile=self.icc)
+        # A warmer, brighter sky in another colour space, with three trails.
+        pixels = (np.array([17000, 13000, 11000]) + rng.integers(-200, 200, (H, W, 3))).astype(np.uint16)
+        for row in (40, 90, 140):
+            pixels[row - 1:row + 2, 60:180] = 52000
+        self.source = self.root / "frame.tif"
+        tifffile.imwrite(self.source, pixels, photometric="rgb", iccprofile=imagecodecs.cms_profile("adobergb"))
+        stamp = project.signature(self.target)
+        chart = dict(photo_chart(), image_signature=stamp, stars=rng.uniform(5, 150, (20, 2)).tolist(),
+                     verification=dict(training_stars=40, holdout_stars=11,
+                                       holdout_median_px=.1, holdout_p95_px=.2))
+        self.record = dict(image=str(self.target), flavor="external", size=[W, H], dependencies=[],
+                           image_signature=stamp, external_chart=chart)
+        self.sky = np.full((H, W), 255, np.uint8)
+        self.sky[125:] = 0  # foreground
+        self.camera = dict(size=[W, H], kind="rectilinear", params=[0] * 8, focal=180,
+                           orientation=np.eye(3).tolist())
+        self.candidates = [dict(id=f"M{n}", source=box(50, row - 7, 190, row + 8), decision="accepted")
+                           for n, row in enumerate((40, 90, 140), 1)]
+
+    def row(self, path, name="frame", candidates=None):
+        chart = self.record["external_chart"]
+        model = dict(chart=chart, camera=self.camera, candidates=candidates or self.candidates,
+                     base_identity=base_identity(self.record, chart, [self.record["image_signature"]]))
+        return dict(id=name, usage="meteor", path=str(path), binding=project.binding(path, self.target),
+                    stitch_alignment=model)
+
+    def scene(self, *rows):
+        matte = target_sky.reviewed_mask(self.record, target_sky.png_bytes(self.sky))
+        return dict(schema_version=1, sources=list(rows), reference=str(self.target),
+                    meteorcraft_ui=dict(selected_reference=self.record, target_sky_mask=matte))
+
+    def export(self, scene):
+        work, out = self.root / "work", self.root / "out"
+        work.mkdir(exist_ok=True)
+        out.mkdir(exist_ok=True)
+        plan = formal.plan_export(scene, work)
+        folder = formal.export_pair(plan, normalize(dict(bits=16, percent=100, width=None)), out, work,
+                                    lambda *_: None, running)
+        result = []
+        for name in ("流星透明层.tif", "流星合成图.tif"):
+            with tifffile.TiffFile(folder / name) as tif:
+                self.assertEqual(tif.pages[0].tags[34675].value, self.icc)  # the base's profile, not the source's
+                result.append(tif.asarray())
+        return result
+
+    def regions(self, candidate):
+        model = self.row(self.source)["stitch_alignment"]
+        boxes, _ = projected_regions(candidate["source"], model, [W, H])
+        mask = np.zeros((H, W), bool)
+        for low, high in boxes:
+            mask[low[1]:high[1], low[0]:high[0]] = True
+        return mask
+
+    def test_base_is_unaltered_and_preview_layer_and_export_agree(self):
+        scene = self.scene(self.row(self.source))
+        occluded = []
+        layer, composite, _, _ = _render(scene, running, occluded=occluded)
+        exported_layer, exported = self.export(scene)
+        for first, second in ((layer, exported_layer), (composite, exported)):
+            self.assertLessEqual(int(np.abs(first.astype(int) - second.astype(int)).max()), 1)
+
+        alpha = exported_layer[..., 3]
+        np.testing.assert_array_equal(exported[..., :3][alpha == 0], self.base[alpha == 0])
+        changed = (exported[..., :3] != self.base).any(axis=2)
+        allowed = np.zeros((H, W), bool)
+        for candidate in self.candidates:
+            allowed |= self.regions(candidate)
+        self.assertFalse(changed[~(allowed & (self.sky > 0))].any())
+        for candidate in self.candidates[:2]:
+            self.assertGreater(int((alpha * self.regions(candidate)).max()), 3000, candidate["id"])
+        self.assertEqual(occluded, ["frame · M3"])  # wholly over the foreground
+        over = self.base + (exported_layer[..., :3].astype(float) - self.base) * (alpha[..., None] / 65535)
+        self.assertLessEqual(float(np.abs(np.rint(over) - exported[..., :3]).max()), 1)
+
+        # Between the trail core and the outline the source's different sky colour leaves no tint.
+        ring = self.regions(self.candidates[0])
+        ring[35:46] = False
+        difference = np.abs(srgb_to_linear(exported[..., :3] / 65535) - srgb_to_linear(self.base / 65535))
+        self.assertLessEqual(float(difference[ring].mean(axis=0).max()), .005)
+
+        opaque = np.dstack((self.base, np.full((H, W), 65535, np.uint16)))
+        np.testing.assert_array_equal(composite[alpha == 0], opaque[alpha == 0])
+        expected = display_meteor_pixels(composite, self.icc, False)
+        np.testing.assert_array_equal(preview_composite(scene, running), expected)
+        viewport = MeteorViewportSource(scene)
+        renderer = viewport.renderer(viewport.context[0], (W, H), viewport.context[2])
+        _, shown = renderer.render(self.root, (0, 0, W, H), running)
+        np.testing.assert_array_equal(shown, expected)
+
+    def test_rejected_candidate_leaves_preview_layer_and_export(self):
+        self.candidates[0]["decision"] = "rejected"
+        scene = self.scene(self.row(self.source))
+        layer, composite = self.export(scene)
+        area = self.regions(self.candidates[0])
+        self.assertFalse(layer[area].any())
+        np.testing.assert_array_equal(composite[..., :3][area], self.base[area])
+        np.testing.assert_array_equal(preview_composite(scene, running)[area],
+                                      preview_composite(self.scene(), running)[area])
+
+    def test_base_frame_is_not_composited_again(self):
+        own = self.row(self.target, "own", [dict(self.candidates[0])])
+        other = self.row(self.source)
+        in_base = []
+        with_own = preview_composite(self.scene(other, own), running, in_base=in_base)
+        np.testing.assert_array_equal(with_own, preview_composite(self.scene(other), running))
+        self.assertEqual(in_base, ["own · M1"])
+        self.assertEqual(own["stitch_alignment"]["candidates"][0]["decision"], "accepted")
+        plan = formal.reviewed_plan(self.scene(other, own))
+        self.assertEqual(([s[0] for s in plan.sources], plan.in_base), ([str(self.source)], 1))
+        self.assertEqual({row for row, _ in target_sky.review_regions(
+            self.scene(other, own), None, include_clear=True)}, {"frame"})
+
+        alone = self.scene(own)
+        np.testing.assert_array_equal(preview_composite(alone, running),
+                                      preview_composite(self.scene(), running))
+        viewport = MeteorViewportSource(alone)
+        renderer = viewport.renderer(viewport.context[0], (W, H), viewport.context[2])
+        _, shown = renderer.render(self.root, (0, 0, W, H), running)
+        np.testing.assert_array_equal(shown, preview_composite(self.scene(), running))
+        for call in (lambda: formal.reviewed_plan(alone), lambda: _render(alone, running)):
+            with self.assertRaisesRegex(ValueError, "底图"):
+                call()
+
+    def test_base_frame_is_recognised_by_path_or_identical_content(self):
+        copy, edited = self.root / "copy.tif", self.root / "edited.tif"
+        shutil.copyfile(self.target, copy)
+        tifffile.imwrite(edited, self.base + 1, photometric="rgb", iccprofile=self.icc)
+        self.assertTrue(is_base_frame(dict(path=str(self.target)), self.record))
+        self.assertTrue(is_base_frame(dict(path=str(copy)), self.record))
+        self.assertTrue(is_base_frame(dict(path=str(self.source), original_path=str(copy)), self.record))
+        self.assertFalse(is_base_frame(dict(path=str(edited)), self.record))
+        self.assertFalse(is_base_frame(dict(path=str(self.root / "missing.tif")), self.record))
+
+    def test_outline_beyond_the_lens_range_is_outside_not_an_error(self):
+        turned = dict(self.camera, orientation=[[-1, 0, 0], [0, 1, 0], [0, 0, -1]])
+        model = dict(chart=photo_chart(), camera=turned)
+        self.assertEqual(projected_regions(box(50, 30, 190, 50), model, [W, H]), ([], True))
+        self.camera = turned
+        outside = []
+        preview_composite(self.scene(self.row(self.source)), running, outside=outside)
+        self.assertEqual(outside, ["frame · M1", "frame · M2", "frame · M3"])
+        # Partly on the photo and partly past its horizon still cannot be drawn.
+        angle = np.deg2rad(60)
+        side = dict(self.camera, focal=60, orientation=[[np.cos(angle), 0, -np.sin(angle)], [0, 1, 0],
+                                                        [np.sin(angle), 0, np.cos(angle)]])
+        with self.assertRaisesRegex(ValueError, "奇点"):
+            projected_regions(box(1, 70, 238, 90), dict(chart=photo_chart(), camera=side), [W, H])
+
+    def test_cloud_weight_and_cache_key_include_the_lens_terms(self):
+        chart = photo_chart()
+        chart.update(scale=120., distortion=[-.2, .05])
+        points = np.array([[119.5, 79.5], [200., 30.], [10., 150.]])
+        points = np.floor(points)
+
+        def derivative(delta):
+            return chart_rays(points + delta, chart) - chart_rays(points - delta, chart)
+
+        area = np.linalg.norm(np.cross(derivative([.001, 0]), derivative([0, .001])), axis=1)
+        density = cloud_occlusion._density_factor((H, W), chart)[tuple(points.astype(int).T[::-1])]
+        np.testing.assert_allclose(density / density[0], area[0] / area, rtol=1e-4)
+        record = dict(self.record, size=[640, 480],
+                      external_chart=dict(self.record["external_chart"], size=[640, 480]))
+        self.assertEqual(target_sky.cloud_key(record)[2]["distortion"], LENS)
+
+
+if __name__ == "__main__":
+    unittest.main()
