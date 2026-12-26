@@ -45,5 +45,48 @@ class LocalWarpTest(unittest.TestCase):
                            points, points, 3., lambda: False)
 
 
+class LocalWarpGuardTest(unittest.TestCase):
+    grid = np.stack(np.meshgrid(np.arange(80, 900, 80), np.arange(80, 720, 80)), axis=-1).reshape(-1, 2)
+
+    def fit(self, a=None, b=None, aa=None, bb=None, predict=lambda p: p, cancelled=lambda: False,
+            target=(1100, 900)):
+        a = self.grid if a is None else a
+        aa = self.grid[::3] + 9 if aa is None else aa
+        return fit_local_warp(predict, (1000, 800), target, a, a if b is None else b, aa,
+                              aa if bb is None else bb, 2.5, cancelled)
+
+    def test_weak_or_contaminated_evidence_is_refused(self):
+        with self.assertRaises(InterruptedError):
+            self.fit(cancelled=lambda: True)
+        with self.assertRaisesRegex(InsufficientCoverage, '不足'):
+            self.fit(a=self.grid[:10])
+        line = np.column_stack((np.arange(40) * 20., np.full(40, 100.)))  # no area at all
+        with self.assertRaisesRegex(InsufficientCoverage, '空间覆盖'):
+            self.fit(a=line)
+        with self.assertRaisesRegex(ValueError, '重复'):
+            self.fit(aa=self.grid[::3])
+        with self.assertRaisesRegex(ValueError, '门槛'):
+            self.fit(bb=self.grid[::3] + 200)
+
+    def test_folded_or_off_canvas_mappings_are_refused(self):
+        held = self.grid[::3] + 9
+        fold = lambda p: np.column_stack((np.abs(p[:, 0] - 500), p[:, 1]))
+        with self.assertRaisesRegex(ValueError, '折叠'):
+            self.fit(b=fold(self.grid), bb=fold(held), predict=fold)
+        away = lambda p: p + 5000
+        with self.assertRaisesRegex(ValueError, '没有重叠'):
+            self.fit(b=away(self.grid), bb=away(held), predict=away)
+        # Training stars fit, but the held-out stars lie beyond the reference canvas.
+        with self.assertRaisesRegex(ValueError, '未覆盖'):
+            self.fit(target=(500, 400))
+
+    def test_damaged_saved_grid_is_rejected(self):
+        model, _ = self.fit()
+        for change, message in ((dict(shape=[1, 5]), '尺寸'), (dict(grid='!!'), '损坏'),
+                                (dict(shape=[model['shape'][0] + 1, model['shape'][1]]), '长度')):
+            with self.assertRaisesRegex(ValueError, message):
+                inverse_local(dict(model, **change), 1., 1.)
+
+
 if __name__ == '__main__':
     unittest.main()

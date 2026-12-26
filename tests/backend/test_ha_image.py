@@ -344,5 +344,111 @@ class HaImageTests(unittest.TestCase):
                 np.testing.assert_array_equal(image, reference)
 
 
+class HaImageGuardTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.base, self.source = self.root / 'base.tif', self.root / 'ha.tif'
+        tifffile.imwrite(self.base, np.full((64, 80, 3), 9000, np.uint16), photometric='rgb')
+        tifffile.imwrite(self.source, np.full((64, 80), 30000, np.uint16))
+        self.layers = [(self.source, {'kind': 'identity'})]
+
+    def test_unsupported_sources_are_refused(self):
+        bad = self.root / 'bad.tif'
+        for pixels, options, message in (
+                (np.zeros((8, 8), np.float32), {}, '8 位或 16 位'),
+                (np.zeros((8, 8), np.uint16), dict(extratags=[(274, 'H', 1, 6, True)]), '朝向'),
+                (np.zeros((8, 8, 5), np.uint16), dict(planarconfig='contig'), '灰度')):
+            tifffile.imwrite(bad, pixels, **options)
+            with self.assertRaisesRegex(ValueError, message):
+                ha.ha_size(bad)
+
+    def test_argument_and_output_guards(self):
+        for options, message in ((dict(strength=2), '0–1'), (dict(overlap='min'), '0–1'),
+                                 (dict(region=(0, 0, 500, 10)), '作用区域'),
+                                 (dict(separations=[1, 2]), '数量'),
+                                 (dict(view='gain'), '预览模式')):
+            with self.assertRaisesRegex(ValueError, message):
+                ha.preview_composite(self.base, self.layers, **options)
+        with self.assertRaisesRegex(ValueError, '预览模式'):
+            ha._composite(self.base, [], None, None, 1, 1, None, None, 'max', None, None, True, None, 'x', None)
+        mask = self.root / 'mask.tif'
+        tifffile.imwrite(mask, np.zeros((4, 4), np.uint8))
+        with self.assertRaisesRegex(ValueError, '遮罩宽高'):
+            ha.preview_composite(self.base, self.layers, mask_path=mask)
+        with self.assertRaisesRegex(ValueError, '数量不一致'):
+            ha.preview_composite(self.base, self.layers, background_samples=[[], []])
+        with self.assertRaisesRegex(ValueError, '合并方式'):
+            ha.export_merged(self.base, self.layers, self.root / 'm.tif', overlap='min')
+        with self.assertRaisesRegex(ValueError, 'TIFF 输出路径'):
+            ha.export_aligned(self.base, self.source, {'kind': 'identity'}, self.root / 'x.png')
+        with self.assertRaises(FileExistsError):
+            ha.export_aligned(self.base, self.source, {'kind': 'identity'}, self.base)
+        with self.assertRaisesRegex(ValueError, '尺寸须为正数'):
+            ha.preview_blink(self.base, self.source, {'kind': 'identity'}, size=0)
+        with self.assertRaises(InterruptedError):
+            ha.export_aligned(self.base, self.source, {'kind': 'identity'}, self.root / 'c.tif',
+                              cancelled=lambda: True)
+        self.assertFalse((self.root / 'c.tif').exists())
+        with self.assertRaisesRegex(ValueError, '已改变'):
+            ha._verify_inputs([[str(self.source), 1, 2]])
+
+    def test_background_samples_must_be_covered_sky(self):
+        pixels = np.full((64, 80), 30000, np.uint16)
+        layer = ha._EmissionLayer(pixels, {'kind': 'identity'}, sky=np.ones((64, 80), np.float32))
+        self.assertEqual(ha._background_points(layer, [], (80, 64), None), [])
+        np.testing.assert_allclose(ha._background_points(layer, [(3, 4)], (80, 64), None), [[3, 4]])
+        with self.assertRaisesRegex(ValueError, '底图内'):
+            ha._background_points(layer, [(80, 4)], (80, 64), None)
+        layer.sky = np.zeros((64, 80), np.float32)
+        with self.assertRaisesRegex(ValueError, '地景'):
+            ha._background_points(layer, [(3, 4)], (80, 64), None)
+        layer.pixels = np.zeros((64, 80, 2), np.uint16)
+        with self.assertRaisesRegex(ValueError, '覆盖范围外'):
+            ha._background_points(layer, [(3, 4)], (80, 64), None)
+
+    def test_empty_overlap_and_transparent_cutouts(self):
+        away = {'kind': 'plane', 'inverse': [[1, 0, 500], [0, 1, 500], [0, 0, 1]], 'bounds': [0, 0, 80, 64]}
+        self.assertEqual(ha.coverage_info(self.base, self.source, away),
+                         dict(ratio=0., center=None, bbox=None, outlines=[]))
+        cutout = np.full((200, 200, 2), 65535, np.uint16)
+        cutout[:, :100, 1] = 0
+        x, y = np.array([101., 150.]), np.array([100., 100.])
+        weights = ha._edge_weight(cutout, x, y, broad=True)
+        self.assertLess(weights[0], .5)
+        self.assertEqual(weights[1], 1)
+
+    def test_balance_needs_correlated_emission(self):
+        x, y = np.meshgrid(np.arange(80), np.arange(64))
+
+        class Layer:
+            scale = 1.
+
+            def __init__(self, field):
+                self.field = field
+
+            def measure(self, x, y, inverse_map, protection):
+                return self.field, np.ones_like(self.field)
+        ramp = (.1 + .005 * x).astype(np.float32)
+        noise = np.random.default_rng(0).uniform(.1, .5, ramp.shape).astype(np.float32)
+        layers = [Layer(ramp), Layer(noise)]
+        ha._balance_layers(layers, x, y, None, None)
+        self.assertEqual([layer.scale for layer in layers], [1., 1.])
+        sparse = [Layer(np.zeros_like(ramp)), Layer(ramp)]
+        ha._balance_layers(sparse, x, y, None, None)
+        self.assertEqual(sparse[1].scale, 1.)
+        matched = [Layer(ramp), Layer(ramp * 1.5)]
+        ha._balance_layers(matched, x, y, None, None)
+        self.assertAlmostEqual(matched[1].scale / matched[0].scale, 1 / 1.5, places=4)
+
+    def test_mask_region_and_missing_sky_model(self):
+        weight = ha._canvas_weight((4, 4), None, None, (1, 1, 3, 3), *np.meshgrid(np.arange(4), np.arange(4)),
+                                   alpha=np.ones((4, 4)))
+        self.assertEqual(weight.sum(), 4)
+        with patch('meteor_align.sky_segment.MODEL', self.root / 'none.onnx'):
+            self.assertIsNone(ha._sky_signature()[1])
+
+
 if __name__ == '__main__':
     unittest.main()

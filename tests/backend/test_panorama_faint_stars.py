@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -65,6 +65,45 @@ class NativeStarsTest(unittest.TestCase):
         decoys = StarCatalogue(other, stars.below_8bit_step, stars.low_snr)
         anchors = self.xy[[0, 4, 20, 25, 37, 46]]
         self.assertEqual(match_stars(stars, decoys, np.c_[anchors, anchors]).shape, (0, 4))
+
+    def test_masked_and_uncovered_areas_yield_no_stars(self):
+        native = self.frame(np.zeros(2), 3)
+        self.assertEqual(len(detect_stars(native, np.zeros((18, 24), np.float32)).xy), 0)
+        self.assertEqual(len(detect_stars(native, coverage=np.zeros(native.shape, bool)).xy), 0)
+
+    def test_weak_evidence_never_produces_matches(self):
+        def catalogue(points):
+            flags = np.zeros(len(points), bool)
+            return StarCatalogue(np.asarray(points, float), flags, flags)
+        rng = np.random.default_rng(5)
+        xy = rng.uniform(0, 500, (30, 2))
+        seeds = np.c_[xy[:8], xy[:8]]
+        line = np.c_[np.linspace(10, 900, 30), np.full(30, 200.)]
+        cases = (
+            (catalogue(xy[:6]), catalogue(xy[:6]), seeds),                      # too few stars
+            (catalogue(xy), catalogue(xy + 5000), seeds),                       # no predicted overlap
+            (catalogue(xy), catalogue(rng.uniform(0, 500, (30, 2))), seeds),    # unrelated fields
+            (catalogue(line), catalogue(line), np.c_[xy[:8], xy[:8]]),          # collinear stars
+        )
+        for left, right, controls in cases:
+            self.assertEqual(match_stars(left, right, controls).shape, (0, 4))
+
+    def test_prefetch_uses_workers_and_falls_back_when_the_pool_fails(self):
+        from meteor_align.parallel_stars import PoolFailed
+        empty = StarCatalogue(np.empty((0, 2)), np.empty(0, bool), np.empty(0, bool))
+        finder = FaintStarMatcher(Mock(paths=['a', 'b']))
+        with patch('meteor_align.parallel_stars.detect_catalogues') as detect:
+            finder.prefetch([0, 1], 1)
+            detect.assert_not_called()
+            detect.side_effect = PoolFailed('no workers')
+            with self.assertLogs('meteor_align.panorama_faint_stars', 'WARNING'):
+                finder.prefetch([0, 1], 2)
+            self.assertEqual((finder.catalogues, finder.stats['faint_star_pool_error']), ({}, 'no workers'))
+            detect.side_effect = None
+            detect.return_value = {0: empty, 1: empty}
+            finder.prefetch([1, 0, 1], 2)
+        self.assertEqual(sorted(finder.catalogues), [0, 1])
+        self.assertEqual(finder.stats['faint_star_frames'], 2)
 
     def test_isolated_high_leverage_match_has_no_local_geometric_support(self):
         cluster = np.random.default_rng(621).uniform([50, 50], [600, 500], (26, 2))

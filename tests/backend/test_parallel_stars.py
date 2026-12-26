@@ -1,13 +1,15 @@
 """Process-parallel star detection: agrees with serial, cancels cleanly and never leaves orphans."""
-import ctypes, json, os, subprocess, sys, tempfile, time
+import ctypes, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 import numpy as np, tifffile
+import multiprocessing
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-temp = tempfile.TemporaryDirectory(prefix='parallel-stars-')
-OUT = Path(temp.name)
+from meteor_align import parallel_stars, performance, storage
+from meteor_align.panorama_faint_stars import detect_stars
+from meteor_align.tiff_luminance import LuminanceReader
 
 
 def frame(path, seed, size=(2400, 3200)):
@@ -62,76 +64,91 @@ if __name__ == '__main__':
 ''' % str(ROOT)
 
 
-def main():
-    from meteor_align import parallel_stars
-    from meteor_align.panorama_faint_stars import detect_stars
-    from meteor_align.tiff_luminance import LuminanceReader
-    paths = []
-    for i in range(8):
-        paths.append(str(OUT / f'f{i}.tif'))
-        frame(paths[-1], i)
+class ParallelStarsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory(prefix='parallel-stars-')
+        cls.addClassCleanup(temp.cleanup)
+        cls.out = Path(temp.name)
+        cls.paths = []
+        for i in range(8):
+            cls.paths.append(str(cls.out / f'f{i}.tif'))
+            frame(cls.paths[-1], i)
 
-    # 1. Same catalogues as serial (SEP deblending jitters by a few stars, so compare with a tolerance).
-    reader = LuminanceReader(paths)
-    found = parallel_stars.detect_catalogues(paths, None, range(8), 3)
-    assert sorted(found) == list(range(8))
-    for i in range(8):
-        plane, cov = reader.get_full_raw(i, with_coverage=True)
-        serial = detect_stars(plane, None, coverage=cov).xy
-        assert abs(len(found[i].xy) - len(serial)) <= max(3, .01 * len(serial)), (i, len(found[i].xy), len(serial))
+    def test_same_catalogues_as_serial(self):
+        # SEP deblending jitters by a few stars, so compare with a tolerance.
+        reader = LuminanceReader(self.paths)
+        found = parallel_stars.detect_catalogues(self.paths, None, range(8), 3)
+        self.assertEqual(sorted(found), list(range(8)))
+        for i in range(8):
+            plane, cov = reader.get_full_raw(i, with_coverage=True)
+            serial = detect_stars(plane, None, coverage=cov).xy
+            self.assertLessEqual(abs(len(found[i].xy) - len(serial)), max(3, .01 * len(serial)), i)
 
-    # 2. Cancel: the exception passes through unwrapped and the workers are gone.
-    kids = []
+    def test_cancel_is_unwrapped_and_leaves_no_workers(self):
+        kids = []
+        Stop = InterruptedError  # an OSError subclass: a cancel must never be mistaken for a pool failure
 
-    Stop = InterruptedError  # an OSError subclass: a cancel must never be mistaken for a pool failure
+        def check():
+            kids.extend(p.pid for p in multiprocessing.active_children())
+            if kids:
+                raise Stop
+        with self.assertRaises(Stop):
+            parallel_stars.detect_catalogues(self.paths, None, range(8), 3, check)
+        self.assertTrue(kids)
+        self.assertEqual(wait_gone(set(kids)), [], 'workers survived cancel')
 
-    def check():
-        import multiprocessing
-        kids.extend(p.pid for p in multiprocessing.active_children())
-        if kids:
-            raise Stop
-    try:
-        parallel_stars.detect_catalogues(paths, None, range(8), 3, check)
-        raise AssertionError('cancel ignored')
-    except Stop:
-        pass
-    assert kids and not wait_gone(set(kids)), 'workers survived cancel'
+    def test_unreadable_frame_is_a_pool_failure(self):
+        bad = str(self.out / 'missing.tif')
+        with self.assertRaises(parallel_stars.PoolFailed):
+            parallel_stars.detect_catalogues(self.paths[:2] + [bad], None, range(3), 2)
 
-    # 3. Worker error (unreadable frame) is a PoolFailed, and nothing is left behind.
-    bad = str(OUT / 'missing.tif')
-    try:
-        parallel_stars.detect_catalogues(paths[:2] + [bad], None, range(3), 2)
-        raise AssertionError('error swallowed')
-    except parallel_stars.PoolFailed:
-        pass
+    def test_no_orphans_after_the_parent_is_killed(self):
+        # With the job object, and with only the worker watchdog.
+        for nojob in ('0', '1'):
+            with self.subTest(nojob=nojob):
+                proc = subprocess.Popen([sys.executable, '-c', CHILD, json.dumps(self.paths * 6), nojob],
+                                        stdout=subprocess.PIPE, text=True)
+                self.addCleanup(proc.stdout.close)
+                self.addCleanup(proc.kill)
+                pids = json.loads(proc.stdout.readline())
+                self.assertTrue(all(alive(p) for p in pids))
+                subprocess.run(['taskkill', '/F', '/PID', str(proc.pid)], capture_output=True, check=True)
+                proc.wait()
+                self.assertEqual(wait_gone(set(pids)), [], f'orphans after parent kill (nojob={nojob})')
 
-    # 4. Parent killed hard: with the job object, and with only the worker watchdog.
-    many = paths * 6
-    for nojob in ('0', '1'):
-        proc = subprocess.Popen([sys.executable, '-c', CHILD, json.dumps(many), nojob],
-                                stdout=subprocess.PIPE, text=True)
-        pids = json.loads(proc.stdout.readline())
-        assert all(alive(p) for p in pids)
-        subprocess.run(['taskkill', '/F', '/PID', str(proc.pid)], capture_output=True, check=True)
-        left = wait_gone(set(pids))
-        assert not left, f'orphans after parent kill (nojob={nojob}): {left}'
+    def test_worker_functions_read_one_frame_and_watch_the_parent(self):
+        with patch.object(parallel_stars, '_reader', None), \
+             patch.object(parallel_stars.threading, 'Thread') as thread:
+            parallel_stars._init(self.paths, os.getpid())
+            index, catalogue = parallel_stars._detect(1, None)
+        thread.assert_called_once_with(target=parallel_stars._watch, args=(os.getpid(),), daemon=True)
+        self.assertEqual(index, 1)
+        self.assertGreater(len(catalogue.xy), 100)
+        self.assertFalse(parallel_stars._parent_gone(os.getpid())())
+        child = subprocess.Popen([sys.executable, '-c', 'pass'])
+        child.wait()
+        with patch.object(parallel_stars.os, '_exit', side_effect=SystemExit) as leave, \
+             self.assertRaises(SystemExit):
+            parallel_stars._watch(child.pid)
+        leave.assert_called_once_with(1)
 
-    # 5. Process-count resolution on three machines.
-    from meteor_align import performance as p
-    for cores, free, want_ceiling in ((4, 8, 4), (32, 64, 32), (32, 4, 4), (32, 3, 2), (96, 256, 61)):
-        with patch.object(p, 'available_memory', return_value=free * 1024 ** 3), patch.object(p.os, 'cpu_count', return_value=cores):
-            choices = p.star_choices()
-            assert choices[-1] == want_ceiling and choices == sorted(set(choices)), (cores, free, choices)
-            assert p.machine_limits()[0] == cores
-    from meteor_align import storage
-    with patch.object(p, 'available_memory', return_value=64 * 1024 ** 3), patch.object(p.os, 'cpu_count', return_value=8):
-        for config, frames, want in (({'star_processes': 'auto'}, 20, 8), ({'star_processes': 48}, 20, 8),
-                                     ({'star_processes': 4}, 20, 4), ({'star_processes': 4}, 2, 2),
-                                     ({'performance_mode': 'eco', 'star_processes': 8}, 20, 1)):
-            with patch.object(storage, 'config', return_value=config):
-                assert p.star_processes(frames) == want, (config, frames, p.star_processes(frames))
-    print('ok')
+    def test_process_count_resolution(self):
+        for cores, free, want_ceiling in ((4, 8, 4), (32, 64, 32), (32, 4, 4), (32, 3, 2), (96, 256, 61)):
+            with patch.object(performance, 'available_memory', return_value=free * 1024 ** 3), \
+                 patch.object(performance.os, 'cpu_count', return_value=cores):
+                choices = performance.star_choices()
+                self.assertEqual(choices[-1], want_ceiling, (cores, free))
+                self.assertEqual(choices, sorted(set(choices)))
+                self.assertEqual(performance.machine_limits()[0], cores)
+        with patch.object(performance, 'available_memory', return_value=64 * 1024 ** 3), \
+             patch.object(performance.os, 'cpu_count', return_value=8):
+            for config, frames, want in (({'star_processes': 'auto'}, 20, 8), ({'star_processes': 48}, 20, 8),
+                                         ({'star_processes': 4}, 20, 4), ({'star_processes': 4}, 2, 2),
+                                         ({'performance_mode': 'eco', 'star_processes': 8}, 20, 1)):
+                with patch.object(storage, 'config', return_value=config):
+                    self.assertEqual(performance.star_processes(frames), want, (config, frames))
 
 
 if __name__ == '__main__':
-    main()
+    unittest.main()
