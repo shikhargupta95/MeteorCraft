@@ -348,9 +348,9 @@ class ThemeUiTests(unittest.TestCase):
         page._external_key = ("example.mcproj", ("adopted.tiff",))
         page.has_ha = True
         page._toggle_external()
-        buttons = (page.adopt_button, page.skip_ha, page.switch_canvas)
+        buttons = (page.adopt_button, page.skip_ha, page.export_adopt, page.switch_canvas)
         self.assertEqual([button.text() for button in buttons],
-                         ["前往 Hα 对齐与叠加", "直接前往流星处理", "使用素材拼接底图"])
+                         ["前往 Hα 对齐与叠加", "直接前往流星处理", "采用底图并前往导出", "使用素材拼接底图"])
         self.assertEqual(page.step.text(), "已采用外部全景")
         self.assertEqual(page.hint.text(), "adopted.tiff")
 
