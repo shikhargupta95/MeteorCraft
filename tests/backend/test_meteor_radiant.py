@@ -1,0 +1,273 @@
+"""Candidates to radiant trails and auto-selection, on synthetic rectilinear cameras."""
+import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+from scipy.spatial.transform import Rotation
+
+from meteor_align import meteor_radiant as module
+from meteor_align.stitch_meteor import forward
+
+SIZE = [6000, 4000]
+FOCAL = 3000.
+
+
+def ray(ra, dec):
+    ra, dec = np.deg2rad(ra), np.deg2rad(dec)
+    return np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+
+
+def pointing(ra, dec):
+    """Camera-to-ICRS rows: camera_rays @ result."""
+    ahead = ray(ra, dec)
+    right = np.cross(ahead, [0, 0, 1.])
+    right /= np.linalg.norm(right)
+    return np.array([right, np.cross(ahead, right), ahead])
+
+
+ORIENTATION = pointing(150, 25)
+RADIANT = ray(152, 22)
+CHART = dict(kind=0, center=[2999.5, 1999.5], scale=FOCAL, size=SIZE, pose=ORIENTATION.tolist())
+
+
+def pixels(rays, orientation=ORIENTATION, focal=FOCAL):
+    camera = np.asarray(rays) @ orientation.T
+    return camera[:, :2] / camera[:, 2:] * focal + (np.array(SIZE) - 1) / 2
+
+
+def outline(start, end, **kwargs):
+    a, b = pixels([start, end], **kwargs)
+    along = (b - a) / np.linalg.norm(b - a)
+    across = np.array([-along[1], along[0]]) * 4
+    return [(a - across).tolist(), (b - across).tolist(), (b + across).tolist(), (a + across).tolist()]
+
+
+def shower(rng, offset, length, source=RADIANT):
+    axis = np.cross(source, rng.normal(size=3))
+    axis /= np.linalg.norm(axis)
+    return [Rotation.from_rotvec(axis * np.deg2rad(angle)).apply(source) for angle in (offset, offset + length)]
+
+
+def model(candidates=(), orientation=ORIENTATION, chart=CHART, error=2.):
+    camera = dict(size=SIZE, kind="rectilinear", focal=FOCAL, params=[0.] * 8, orientation=orientation.tolist())
+    result = dict(camera=camera, chart=chart, candidates=list(candidates))
+    source = np.array([[1500., 1000], [4500, 3000], [3000, 2000], [1000, 3000], [5000, 1000]])
+    predicted = forward(source, result)
+    result["holdout"] = [dict(source=s.tolist(), target=(p + [error, 0]).tolist(), predicted=p.tolist())
+                         for s, p in zip(source, predicted)]
+    return result
+
+
+def candidate(number, ends, **extra):
+    polygon = outline(*ends)
+    return dict(id=f"candidate-{number}", source=polygon,
+                target=forward(np.array(polygon), model()).tolist(), **extra)
+
+
+def sources(count=12, sporadic=3, seed=4):
+    rng = np.random.default_rng(seed)
+    result = []
+    for index in range(count + sporadic):
+        if index < count:
+            ends = shower(rng, rng.uniform(8, 20), rng.uniform(4, 8))
+        else:
+            start = ray(rng.uniform(135, 170), rng.uniform(10, 40))
+            end = Rotation.from_rotvec(np.cross(start, rng.normal(size=3)) / 2 * np.deg2rad(12)).apply(start)
+            ends = [start, end]
+        result.append(dict(id=f"f{index:02}", path=f"f{index:02}.tif", stitch_alignment=model([candidate(1, ends)])))
+    return result
+
+
+def select(rows, chart=CHART, **kwargs):
+    with patch.object(module, "frame_numbers", lambda found: {s["id"]: (3 * i, 15.) for i, s in enumerate(found)}):
+        return module.select(rows, rows, chart, randomised=40, **kwargs)
+
+
+def items(rows):
+    return [row["stitch_alignment"]["candidates"][0] for row in rows]
+
+
+class TrailTests(unittest.TestCase):
+    def test_endpoints_follow_the_long_axis_whatever_the_vertex_order(self):
+        polygon = [[0, 0], [50, -2], [100, 0], [100, 4], [50, 2], [0, 4]]
+        for rows in (polygon, polygon[2:] + polygon[:2], polygon[::-1]):
+            np.testing.assert_allclose(sorted(module.endpoints(rows).tolist()), [[0, 2], [100, 2]], atol=1e-9)
+
+    def test_sigma_is_the_holdout_angle_over_the_trail_length(self):
+        ends = [ray(150, 25), ray(150, 30)]
+        polygon = outline(*ends)
+        found = module.trail(polygon, model(error=30), np.eye(3))
+        length = np.arccos(ends[0] @ ends[1])
+        self.assertAlmostEqual(found["sigma"], 30 / FOCAL / length, delta=.1 * 30 / FOCAL / length)
+        # the same pixel error on a base with half the resolution is twice the angle
+        coarse = dict(CHART, scale=FOCAL / 2)
+        self.assertGreater(module.trail(polygon, model(chart=coarse, error=30), np.eye(3))["sigma"],
+                           1.7 * found["sigma"])
+        np.testing.assert_allclose(sorted([found["start"][2], found["end"][2]]), [ends[0][2], ends[1][2]], atol=1e-4)
+
+    def test_a_perfect_holdout_still_keeps_the_detection_error(self):
+        found = module.trail(outline(ray(150, 25), ray(150, 30)), model(error=0), np.eye(3))
+        self.assertGreater(found["sigma"], 0)
+
+    def test_a_trail_outside_the_lens_model_is_left_out(self):
+        bent = model()
+        bent["camera"]["params"] = [0, 0, 0, 0, 0, 0, -.9, 0]
+        self.assertIsNone(module.trail([[0, 0], [5999, 3999], [5999, 3990]], bent, np.eye(3)))
+
+
+class RotationTests(unittest.TestCase):
+    def test_a_panorama_chart_recovers_icrs_from_the_named_stars(self):
+        rng = np.random.default_rng(1)
+        stars = np.array([ray(rng.uniform(130, 170), rng.uniform(5, 45)) for _ in range(8)])
+        fake = SimpleNamespace(star_catalog_IDs=np.arange(100, 108),
+                               star_table=np.column_stack([np.zeros((8, 2)), stars]))
+        chart_to_icrs = Rotation.from_rotvec([.3, -1.1, .4]).as_matrix()
+        flat = {k: v for k, v in CHART.items() if k != "pose"}
+        solved = model(chart=flat, orientation=ORIENTATION @ chart_to_icrs.T)
+        solved["holdout"] = [dict(source=p.tolist(), hip=100 + i) for i, p in enumerate(pixels(stars))]
+        with patch.object(module, "engine", lambda: fake):
+            np.testing.assert_allclose(module.icrs_rotation([solved]), chart_to_icrs, atol=1e-6)
+            solved["holdout"] = [dict(source=[0, 0])]
+            self.assertIsNone(module.icrs_rotation([solved]))
+
+    def test_external_charts_are_already_icrs(self):
+        np.testing.assert_array_equal(module.icrs_rotation([model()]), np.eye(3))
+
+
+class FrameTests(unittest.TestCase):
+    def numbers(self, times, exposure=15.):
+        found = [dict(id=f"s{i}", path=f"{9 - i}.tif") for i in range(len(times))]
+        stamps = {row["path"]: time for row, time in zip(found, times)}
+        with patch.object(module, "frame_metadata", lambda path: {"time_seconds": stamps[path]}), \
+                patch.object(module, "_exposure", lambda path: exposure):
+            return {key: value[0] for key, value in module.frame_numbers(found).items()}
+
+    def test_only_back_to_back_exposures_are_adjacent(self):
+        self.assertEqual(self.numbers([100, 16, 116]), {"s1": 0, "s0": 2, "s2": 3})
+        self.assertEqual(self.numbers([0, 100, 200], exposure=None), {"s0": 0, "s1": 1, "s2": 2})
+
+    def test_without_every_capture_time_file_order_stands_in(self):
+        self.assertEqual(self.numbers([0, None, 30]), {"s2": 0, "s1": 1, "s0": 2})
+
+    def test_exposure_and_unreadable_files(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "a.jpg"
+            exif = Image.Exif()
+            exif.get_ifd(34665)[33434] = 13.0
+            Image.new("RGB", (4, 4)).save(path, exif=exif)
+            self.assertEqual(module._exposure(path), 13.0)
+            self.assertIsNone(module._exposure(Path(folder) / "missing.tif"))
+            found = [dict(id="m", path=str(Path(folder) / "missing.tif"))]
+            self.assertEqual(module.frame_numbers(found), {"m": (0, None)})
+
+
+class SelectionTests(unittest.TestCase):
+    def test_members_are_selected_and_sporadics_are_not(self):
+        rows = sources()
+        record = select(rows)
+        self.assertTrue(record["found"], record.get("reason"))
+        self.assertAlmostEqual(record["ra_deg"] % 180, 152, delta=.5)
+        self.assertAlmostEqual(abs(record["dec_deg"]), 22, delta=.5)
+        self.assertEqual([item["decision"] for item in items(rows)[:12]], ["accepted"] * 12)
+        self.assertEqual(sum(item["decision"] == "rejected" for item in items(rows)[12:]), 3)
+        self.assertTrue(all(item["auto"] and item["radiant_distance_deg"] >= 0 for item in items(rows)))
+        self.assertEqual([item.get("radiant_id") for item in items(rows)[:12]], [1] * 12)
+        self.assertEqual((record["candidates"], record["trails"]), (15, 15))
+
+    def test_user_decisions_survive_and_auto_ones_reset_without_a_radiant(self):
+        rows = sources()
+        items(rows)[0].update(decision="rejected", manual=True)
+        items(rows)[12].update(decision="accepted")  # decided before this feature: no auto mark
+        select(rows)
+        self.assertEqual(items(rows)[0]["decision"], "rejected")
+        self.assertEqual(items(rows)[12]["decision"], "accepted")
+        record = select(rows[:3] + rows[12:13])
+        self.assertFalse(record["found"])
+        self.assertIn("4", record["reason"])
+        self.assertEqual([item["decision"] for item in items(rows[1:3])], ["pending"] * 2)
+        self.assertNotIn("auto", items(rows)[1])
+        self.assertNotIn("radiant_id", items(rows)[1])
+        self.assertEqual((items(rows)[0]["decision"], items(rows)[12]["decision"]), ("rejected", "accepted"))
+
+    def test_a_member_outside_the_base_votes_but_is_not_selected(self):
+        rows = sources()
+        items(rows)[0]["target"] = []
+        small = dict(CHART, size=[60, 40])
+        self.assertFalse(module._visible(items(rows)[1], rows[1]["stitch_alignment"], small))
+        select(rows)
+        self.assertEqual((items(rows)[0]["radiant_id"], items(rows)[0]["decision"]), (1, "rejected"))
+
+    def test_no_orientation_and_no_candidates_say_why(self):
+        rows = sources(5, 0)
+        with patch.object(module, "icrs_rotation", lambda models: None):
+            record = select(rows)
+        self.assertFalse(record["found"])
+        self.assertIn("天球朝向", record["reason"])
+        self.assertNotIn("decision", items(rows)[0])
+        self.assertFalse(select([])["found"])
+
+    def test_every_solver_refusal_has_a_reason(self):
+        for result in (dict(code="few", count=2), dict(code="crossing"), dict(code="members", count=3),
+                       dict(code="parallel", angle=4.), dict(code="empty"),
+                       dict(code="chance", significance=dict(observed=6, p99=8))):
+            self.assertTrue(module._reason(result))
+
+    def test_a_second_radiant_is_marked_but_not_selected(self):
+        rng = np.random.default_rng(9)
+        rows = sources(14, 0)
+        for index in range(7):
+            ends = shower(rng, rng.uniform(8, 20), rng.uniform(4, 8), ray(120, 45))
+            rows.append(dict(id=f"g{index}", path=f"g{index}.tif",
+                             stitch_alignment=model([candidate(1, ends)])))
+        record = select(rows)
+        self.assertIn("second", record)
+        second = [item for item in items(rows) if item.get("radiant_id") == 2]
+        self.assertGreaterEqual(len(second), 5)
+        self.assertEqual({item["decision"] for item in second}, {"rejected"})
+
+
+class AntipodeTests(unittest.TestCase):
+    def resolve(self, direction, mask, measured=False):
+        result = dict(radiant=direction.tolist(), direction_measured=measured)
+        first, other = module.resolve_antipode(result, CHART, np.eye(3), mask)
+        return first, other
+
+    def test_the_base_horizon_picks_the_direction(self):
+        sky = np.full((SIZE[1], SIZE[0]), 255, np.uint8)
+        ground = np.zeros_like(sky)
+        inside = ORIENTATION[2]
+        for direction, mask, expected in ((inside, sky, inside), (-inside, sky, inside),
+                                          (inside, ground, -inside), (-inside, ground, -inside)):
+            first, other = module.resolve_antipode(
+                dict(radiant=direction.tolist(), direction_measured=False), CHART, np.eye(3), mask)
+            np.testing.assert_allclose(first, expected)
+            self.assertIsNone(other)
+
+    def test_outside_the_base_or_without_a_mask_both_are_offered(self):
+        sideways = np.array([1., 0, 0]) @ ORIENTATION  # 90 degrees off the photo's axis
+        for mask in (None, np.zeros((SIZE[1], SIZE[0]), np.uint8)):
+            first, other = self.resolve(sideways, mask)
+            np.testing.assert_allclose(first, -other)
+        self.assertIsNone(self.resolve(sideways, None, measured=True)[1])
+
+
+class CarryTests(unittest.TestCase):
+    def test_only_the_users_decisions_return_to_the_same_outline(self):
+        old = [dict(source=[1], decision="accepted", manual=True, outline=[2], target=[3]),
+               dict(source=[4], decision="accepted", auto=True)]
+        new = [dict(source=[1], target=[9]), dict(source=[4])]
+        module.carry_decisions(dict(candidates=old), ["a", "same"], new, ["b", "same"])
+        self.assertEqual(new, [dict(source=[1], target=[3], decision="accepted", manual=True, outline=[2]),
+                               dict(source=[4])])
+        for previous, binding in ((None, None), (dict(candidates=old), ["a", "other"])):
+            fresh = [dict(source=[1])]
+            module.carry_decisions(previous, binding, fresh, ["b", "same"])
+            self.assertEqual(fresh, [dict(source=[1])])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -171,14 +171,15 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True):
     """trails: [{id, start (3,), end (3,), sigma (rad), frame (int, optional), directed (bool, optional),
     exposure (s, optional)}] with start and end as ICRS unit rays.
 
-    Returns a dict. radiant is None when there is none, with `reason`. Otherwise: radiant (unit
+    Returns a dict. radiant is None when there is none, with `reason` (English, for logs) and a `code` with
+    its numbers for the UI. Otherwise: radiant (unit
     vector), ra_deg, dec_deg, sigma_deg (major, minor), inliers (trail ids, merged groups expanded),
     residual_deg (per inlier trail), spread_deg, significance (observed, p99), direction_measured,
     antipode (the other intersection, offered when the direction was not measured), star_trails,
     merged (lists of ids voting once), and second (a further radiant among the rest, or None).
     """
     if not trails:
-        return dict(radiant=None, reason="no trails", star_trails=[], merged=[], second=None)
+        return dict(radiant=None, reason="no trails", code="empty", star_trails=[], merged=[], second=None)
     ids = [t["id"] for t in trails]
     starts = _unit([t["start"] for t in trails])
     ends = _unit([t["end"] for t in trails])
@@ -204,19 +205,22 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True):
 
 def _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, samples, randomised):
     if len(groups) < MIN_INLIERS:
-        return dict(radiant=None, reason=f"only {len(groups)} independent trails; a radiant needs {MIN_INLIERS}")
+        return dict(radiant=None, reason=f"only {len(groups)} independent trails; a radiant needs {MIN_INLIERS}",
+                    code="few", count=len(groups))
     normal, tol, first, last, known = _votes(starts, ends, sigma, directed, frames, groups)
     weight = 1 / np.array([sigma[g].min() for g in groups]) ** 2
     guess, mask = _ransac(normal, tol, first, last, known, rng, samples)
     if guess is None:
-        return dict(radiant=None, reason="the trails' great circles do not cross")
+        return dict(radiant=None, reason="the trails' great circles do not cross", code="crossing")
     radiant, mask = _refine(guess, normal, tol, first, last, known, weight)
     observed = int(mask.sum())
     if observed < MIN_INLIERS:
-        return dict(radiant=None, reason=f"the best radiant has {observed} trails; {MIN_INLIERS} needed")
+        return dict(radiant=None, reason=f"the best radiant has {observed} trails; {MIN_INLIERS} needed",
+                    code="members", count=observed)
     spread = _spread(normal[mask])
     if spread < MIN_SPREAD:
-        return dict(radiant=None, reason=f"the agreeing trails are nearly parallel ({np.degrees(spread):.1f} deg apart)")
+        return dict(radiant=None, reason=f"the agreeing trails are nearly parallel ({np.degrees(spread):.1f} deg apart)",
+                    code="parallel", angle=float(np.degrees(spread)))
     counts = []
     singles = np.array([g[0] for g in groups])  # one representative per vote keeps the test fair
     for _ in range(randomised):
@@ -227,6 +231,7 @@ def _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, sampl
     p99 = float(np.percentile(counts, 99)) if counts else 0.
     if observed <= p99:
         return dict(radiant=None, reason=f"{observed} agreeing trails is within chance (99th percentile {p99:.0f})",
+                    code="chance",
                     significance=dict(observed=observed, p99=p99))
     members = np.concatenate([groups[i] for i in np.flatnonzero(mask)])
     measured = bool(known[mask].any())
