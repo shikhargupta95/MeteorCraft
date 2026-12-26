@@ -386,9 +386,10 @@ def _inspect_kept(source, candidates):
         return
     from meteor_align import meteor_filter
     from meteor_align.detail_cache import read_pixels
+    from tifffile import TiffFileError
     try:
         raw = read_pixels(source["path"])
-    except (ValueError, OSError):
+    except (ValueError, OSError, TiffFileError):  # best effort: an unreadable photo must not stop alignment
         return
     for item in pending:
         item.update(meteor_filter.inspect(raw, item.get("outline", item["source"])))
