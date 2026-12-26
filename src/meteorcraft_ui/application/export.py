@@ -15,6 +15,7 @@ EXPORT_VIEWS = ("base", "meteors", "composite", "range")
 HA_OUTPUTS = {"base_tif": tr("全景底图 TIFF（16 位）"), "ha_merged": tr("单通道 Hα 合并 TIFF"), "ha_aligned": tr("各片独立对齐 Hα TIFF"), "ha_rgb": tr("Hα 合成 RGB TIFF")}
 DEFAULT_SETTINGS = {"route": "B", "output_directory": "", "background": True, "meteor_layer_only": False,
                     "bits": 16, "percent": 100, "width": None, "include_base": False, "include_meteors": True,
+                    "layer_only_tiff": False,
                     **dict.fromkeys(HA_OUTPUTS, False)}
 LAYER_OUTPUTS = {"meteors": tr("天球流星合并透明层"), "mask": tr("流星灰度蒙版")}
 OUTPUTS = {"base": tr("全景底图"), "meteors": tr("流星合并透明层"), "composite": tr("完整合成图")}
@@ -24,7 +25,7 @@ def update_settings(settings, patch):
     if not isinstance(patch, dict) or set(patch) - (DEFAULT_SETTINGS.keys() | {"clipped_confirmation"}):
         raise ValueError(tr("无法识别导出设置。"))
     values = {**DEFAULT_SETTINGS, **settings, **patch}
-    if values["route"] != "B" or any(type(values[key]) is not bool for key in ("background", "meteor_layer_only", "include_meteors", *HA_OUTPUTS)):
+    if values["route"] != "B" or any(type(values[key]) is not bool for key in ("background", "meteor_layer_only", "include_meteors", "layer_only_tiff", *HA_OUTPUTS)):
         raise ValueError(tr("无法识别输出方式或背景设置。"))
     from meteor_align.panorama_output import normalize
     normalize({key: values[key] for key in ("bits", "percent", "width")})

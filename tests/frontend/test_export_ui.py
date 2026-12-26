@@ -134,6 +134,23 @@ class ExportUiTests(unittest.TestCase):
                       for x in range(32, 64)}
             self.assertEqual(colors, {TOKENS["canvas"], TOKENS["canvas_checker"]})
 
+    def test_group_export_offers_the_meteor_layer_alone(self):
+        context = dict(route="B", stitch_group=True, can_preview=True, bits=16, percent=100, include_base=True)
+        self.window.set_export_context(context)
+        rows = self.page.output_rows
+        self.assertFalse(self.page.layer_tiff.isChecked())
+        self.assertTrue(self.page.layer_tiff_note.isHidden())
+        self.assertEqual([key for key, row in rows.items() if not row.isHidden()], ["base", "meteors", "composite"])
+        requests = QSignalSpy(self.page.settings_requested)
+        self.page.layer_tiff.click()
+        self.assertEqual(list(requests), [[{"layer_only_tiff": True}]])
+        self.window.set_export_context(dict(context, layer_only_tiff=True))
+        self.assertFalse(self.page.layer_tiff_note.isHidden())
+        self.assertFalse(self.page.include_base.isEnabled())
+        self.assertEqual([key for key, row in rows.items() if not row.isHidden()], ["meteors"])
+        self.window.set_export_context(dict(context, stitch_group=False))
+        self.assertTrue(self.page.group_spec.isHidden())
+
     def test_group_preview_survives_output_checks_until_content_changes(self):
         context = dict(route="B", stitch_group=True, inspection_key="100%",
                        preview_key="adopted", can_preview=True, bits=16,

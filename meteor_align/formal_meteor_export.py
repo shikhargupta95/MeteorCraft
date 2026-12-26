@@ -120,7 +120,7 @@ def scaled_sources(plan, size):
         yield path, model, polygons
 
 
-def requirements(plan, options, include_base=False):
+def requirements(plan, options, include_base=False, layer_only=False):
     size = stitch.export_size(plan.native_size, options)
     if plan.external_image:
         work = int(8 * plan.native_size[0] * plan.native_size[1])
@@ -132,7 +132,7 @@ def requirements(plan, options, include_base=False):
         for polygon in polygons:
             for low, high in projected_regions(polygon, model, size)[0]:
                 signals += 16 * int(high[0]-low[0]) * int(high[1]-low[1])
-    return base + max(work, signals), (2 + int(include_base)) * lzw_tiff_bytes(size, options["bits"])
+    return base + max(work, signals), (1 if layer_only else 2 + int(include_base)) * lzw_tiff_bytes(size, options["bits"])
 
 
 def _signals(plan, size, storage, icc, adobe, block, progress, cancelled):
@@ -253,7 +253,7 @@ def _segments(tif, signals, storage, layer_only, block, adobe, progress, cancell
         yield lzw_encode(layer if layer_only else composite)
 
 
-def write_pair(base_path, plan, options, work, stage, progress, cancelled, include_base=False):
+def write_pair(base_path, plan, options, work, stage, progress, cancelled, include_base=False, layer_only=False):
     size = stitch.export_size(plan.native_size, options)
     from contextlib import ExitStack
     from .ha_adoption import is_recipe
@@ -273,9 +273,11 @@ def write_pair(base_path, plan, options, work, stage, progress, cancelled, inclu
         tile = (page.tilelength,page.tilewidth) if page.is_tiled else None
         block = tile or (page.rowsperstrip,size[0])
         signals = _signals(plan, size, storage, profile, transfer, block, portion(progress, 0, 20), cancelled)
-        files = ["流星透明层.tif", "流星合成图.tif"]
-        if include_base:
-            files.append("全景底图.tif")
+        files = ["流星透明层.tif"]
+        if not layer_only:
+            files.append("流星合成图.tif")
+            if include_base:
+                files.append("全景底图.tif")
         transform = None
         if plan.ha_effect:
             from .external_tiff import coordinates
@@ -313,12 +315,12 @@ def write_pair(base_path, plan, options, work, stage, progress, cancelled, inclu
                         raise ValueError(tr("{filename} 图像数据不完整。", filename=filename))
 
 
-def export_pair(plan, options, directory, work_parent, progress, cancelled, *, include_base=False, stage_only=False, rendered_base=None):
+def export_pair(plan, options, directory, work_parent, progress, cancelled, *, include_base=False, stage_only=False, rendered_base=None, layer_only=False):
     if options["format"] != "tiff" or options["bits"] not in (8, 16) or options["color"] != "source":
         raise ValueError(tr("正式流星双图需要原片色彩空间和 8/16 位 TIFF。"))
     directory = Path(directory)
     destination = directory / ((".meteorcraft-ready-" if stage_only else "流星双图-") + uuid4().hex[:12])
-    work_bytes, output_bytes = requirements(plan, options, include_base)
+    work_bytes, output_bytes = requirements(plan, options, include_base, layer_only)
     def verify_inputs():
         check(cancelled)
         if any(signature(s[0]) != s for s in plan.signatures):
@@ -342,7 +344,7 @@ def export_pair(plan, options, directory, work_parent, progress, cancelled, *, i
             rendering.mkdir()
             stitch.render_export(plan.paths,plan.composition,plan.native_size,{**options, "bits": 16},rendering,base,portion(progress, 1, 68),cancelled)
         verify_inputs()
-        write_pair(base, plan, options, work, stage, portion(progress, 68, 99), cancelled, include_base)
+        write_pair(base, plan, options, work, stage, portion(progress, 68, 99), cancelled, include_base, layer_only)
         verify_inputs()
         stage.rename(destination)
     return destination

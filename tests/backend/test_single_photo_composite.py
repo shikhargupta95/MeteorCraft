@@ -141,6 +141,31 @@ class SinglePhotoCompositeTests(unittest.TestCase):
         _, shown = renderer.render(self.root, (0, 0, W, H), running)
         np.testing.assert_array_equal(shown, expected)
 
+    def test_layer_only_export_writes_one_file_equal_to_the_full_exports_layer(self):
+        scene = self.scene(self.row(self.source))
+        full, _ = self.export(scene)
+        backend = ProjectBackend(Path(__file__).resolve().parents[2])
+        out = self.root / "layer only"
+        out.mkdir()
+        settings = dict(DEFAULT_SETTINGS, output_directory=str(out), include_base=True, layer_only_tiff=True)
+        request = dict(kind="export_run", stitch_group=True, snapshot=scene, files_dir=self.root / "files",
+                       export_settings=settings)
+        written = []
+        write = tifffile.imwrite
+
+        def record(path, *args, **kwargs):
+            written.append(Path(path).name)
+            return write(path, *args, **kwargs)
+
+        with patch.object(formal.tifffile, "imwrite", side_effect=record):
+            result = backend.export._stitch_group(request, lambda *_: None, running)
+        self.assertEqual(result["state"], "completed", result["message"])
+        self.assertEqual([item["key"] for item in result["_files"]], ["meteors"])
+        self.assertEqual(written, ["base.tif", "流星透明层.tif"])  # base.tif: the scratch input the layer is solved against
+        folder = Path(result["staging_directory"])
+        self.assertEqual([path.name for path in folder.iterdir()], ["流星透明层.tif"])
+        np.testing.assert_array_equal(tifffile.imread(folder / "流星透明层.tif"), full)
+
     def test_rejected_candidate_leaves_preview_layer_and_export(self):
         self.candidates[0]["decision"] = "rejected"
         scene = self.scene(self.row(self.source))

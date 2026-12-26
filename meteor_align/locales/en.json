@@ -2691,5 +2691,8 @@
  "勾选决定哪些流星进入合成。未计入天顶引力与周日光行差（通常小于 1°）。": "Ticked meteors go into the composite. Zenith attraction and diurnal aberration are ignored (usually under 1°).",
  "流星候选": "Meteor candidates",
  "照片对齐": "Photo alignment",
- "落在底图之外，未自动选中": "Outside the base; not selected automatically"
+ "落在底图之外，未自动选中": "Outside the base; not selected automatically",
+ "仅导出": "Export only",
+ "流星透明层": "the meteor layer",
+ "透明层只能叠加在本次导出所用的底图上还原合成图；换图或修改底图后颜色不再一致。": "This layer reproduces the composite only over the exact base used for this export. Over a different or edited base the colours will not match."
 }
