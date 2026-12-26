@@ -155,8 +155,8 @@ def carry_decisions(previous, previous_binding, model, binding):
 
 
 def _visible(item, model, chart):
-    if not item.get("target"):
-        return False
+    # Not item["target"]: locate_candidates leaves it empty for a trail that runs partly off a
+    # single-photo base, which the renderer still draws up to the edge.
     try:
         return bool(projected_regions(item.get("outline", item["source"]), model, chart["size"])[0])
     except ValueError:
