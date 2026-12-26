@@ -97,11 +97,12 @@ class NativeHaGuardTests(unittest.TestCase):
         self.assertEqual(ha_reference._native_size(dict(native_size=(61, 41)), b"", None, {}, None), (61, 41))
         self.assertEqual(ha_reference._native_size(dict(canvas_policy="x", size=[2400, 100]), b"", None,
                                                    dict(size=[24, 16]), None), (24, 16))
-        with patch.object(ha_reference.desktop_stitch, "_panorama_fields", return_value=(40, 24, None)), \
+        with patch.object(ha_reference.desktop_stitch, "_export_layout", return_value="layout") as layout, \
              patch.object(ha_reference.desktop_stitch, "_Native"), \
-             patch.object(ha_reference.desktop_stitch, "_native_size", return_value=(80, 48)) as measured:
-            self.assertEqual(ha_reference._native_size(dict(size=[10, 10]), b"pto", None, {}, None), (80, 48))
-        self.assertEqual(measured.call_args.args[1], (40, 24, None))
+             patch.object(ha_reference.desktop_stitch, "_native_size", return_value=(80, 48)):
+            self.assertEqual(ha_reference._native_size(dict(size=[10, 10]), b"pto", None, dict(size=[20, 12]), None),
+                             (80, 48))
+        self.assertEqual((layout.call_args.args[0], layout.call_args.args[2]), (b"pto", [20, 12]))
 
     def test_publication_keeps_the_first_result(self):
         with TemporaryDirectory() as tmp:
