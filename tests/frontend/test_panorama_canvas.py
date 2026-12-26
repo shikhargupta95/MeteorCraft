@@ -17,11 +17,21 @@ def picture(width=400, height=300):
     return image
 
 
+def dispose_windows():
+    # Closed windows kept alive by the test case are destroyed in arbitrary order at exit and can crash Qt.
+    for widget in QtWidgets.QApplication.topLevelWidgets():
+        widget.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
 class CanvasTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         prepare_qt()
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.addCleanup(dispose_windows)  # registered first, so it runs after the views close
 
     def view(self, view=None, size=(200, 150)):
         view = view or ImageView()

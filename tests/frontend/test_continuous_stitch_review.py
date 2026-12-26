@@ -13,10 +13,18 @@ import tifffile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtGui, QtWidgets as W
+from PyQt5.QtCore import QCoreApplication, QEvent
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui.relative_tools import (
     ExportDialog, GroupDialog, RelativePreviewDialog, StarPairsDialog, StitchReviewDialog, _StitchReviewPhoto)
 from tests.tempcache import cache_root
+
+
+def dispose_windows():
+    # Closed windows kept alive by the test case are destroyed in arbitrary order at exit and can crash Qt.
+    for widget in W.QApplication.topLevelWidgets():
+        widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 class ContinuousReviewTests(unittest.TestCase):
@@ -26,6 +34,7 @@ class ContinuousReviewTests(unittest.TestCase):
         cls.app = W.QApplication.instance() or W.QApplication([])
 
     def setUp(self):
+        self.addCleanup(dispose_windows)  # registered first, so it runs after the dialogs close
         folder = TemporaryDirectory(dir=cache_root())
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "source.tif"

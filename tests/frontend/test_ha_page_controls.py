@@ -50,6 +50,7 @@ class PageTests(unittest.TestCase):
         self.page._initial_preview_timer.stop()
         self.wait()
         self.page.close()
+        QtCore.QThreadPool.globalInstance().waitForDone()  # thumbnail readers hold the fixture files open
         self.page.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
