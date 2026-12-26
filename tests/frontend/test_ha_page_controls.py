@@ -222,7 +222,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in self.page._state["layers"]], ["ready", "failed"])
         self.assertIn("1 张对齐，1 张处理失败", " ".join(self.messages))
         self.assertEqual(self.saved[-1]["layers"][1]["error"], "星少")
-        self.page._register_pending  # only unready layers are retried
+        # only unready layers are retried
         with patch.object(self.page, "_register") as register:
             self.page._register_pending()
         self.assertEqual([row["path"] for row in register.call_args.args[0]], [str(self.layers[1])])
