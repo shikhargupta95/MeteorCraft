@@ -83,6 +83,6 @@ def detect_catalogues(paths, masks, indices, processes, check=lambda: None):
         raise
     except Exception as error:
         if isinstance(error, (OSError, RuntimeError, ValueError, ImportError)) or type(error).__name__ == 'BrokenProcessPool':
-            raise PoolFailed(str(error)) from error
+            raise PoolFailed(f'{error} (worker exit codes {[p.exitcode for p in procs]})') from error
         raise
     return result
