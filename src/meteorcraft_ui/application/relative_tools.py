@@ -128,6 +128,18 @@ def set_candidate_selected(session, captured, source_id, candidate_id, selected)
         apply(session, captured, project, {row[0]: row for row in source.get("binding", [])[1:]})
 
 
+def _stored_radiant(project, record):
+    """The radiant record made on this base. A typed radiant and an antipode pick do not outlive their base."""
+    stored = project["meteorcraft_ui"].get("meteor_radiant") or {}
+    if stored.get("base") == record["image_signature"]:
+        return stored
+    if stored.get("user") or stored.get("prefer"):
+        import logging
+        logging.getLogger(__name__).info("radiant: base changed, back to automatic (dropped user=%s prefer=%s)",
+                                         stored.get("user"), stored.get("prefer"))
+    return {}
+
+
 def _select_by_radiant(session, project, record, chart, identity, deps):
     """Auto-select over every frame aligned to this base, not only the group just solved."""
     from meteor_align import meteor_radiant, stitch_meteor, target_sky
@@ -149,7 +161,7 @@ def _select_by_radiant(session, project, record, chart, identity, deps):
         mask = target_sky.load_mask(project)
     except (ValueError, KeyError, TypeError, OSError):
         mask = None  # not generated yet: an unmeasured direction then shows both radiant and antipode
-    previous = project["meteorcraft_ui"].get("meteor_radiant") or {}
+    previous = _stored_radiant(project, record)
     result = meteor_radiant.select(aligned, participating, chart, mask,
                                    user=previous.get("user"), prefer=previous.get("prefer"))
     result["base"] = record["image_signature"]
@@ -166,8 +178,10 @@ def set_radiant(session, captured, changes):
     record = project["meteorcraft_ui"]["selected_reference"]
     chart, _, geometry_deps = stitch_meteor.geometry(record)
     identity = stitch_meteor.base_identity(record, chart, geometry_deps)
-    project["meteorcraft_ui"]["meteor_radiant"] = {**(project["meteorcraft_ui"].get("meteor_radiant") or {}),
-                                                   **changes}
+    import logging
+    logging.getLogger(__name__).info("radiant: the user chose %s", changes)
+    project["meteorcraft_ui"]["meteor_radiant"] = {**_stored_radiant(project, record), **changes,
+                                                   "base": record["image_signature"]}
     deps = {signed[0]: signed for signed in (record["image_signature"], *geometry_deps)}
     _select_by_radiant(session, project, record, chart, identity, deps)
     return project, deps

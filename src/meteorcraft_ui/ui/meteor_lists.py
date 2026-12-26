@@ -5,6 +5,7 @@ from PyQt5.QtCore import pyqtSignal
 from PyQt5.QtWidgets import QDoubleSpinBox, QGridLayout, QPushButton, QVBoxLayout, QWidget
 
 from meteor_align.i18n import tr
+from meteor_align.radiant import MIN_INLIERS
 from .checklist import CheckList
 from .materials import detail_group
 from .widgets import label, set_action_height
@@ -29,6 +30,9 @@ def radiant_summary(radiant):
     if radiant.get("user"):
         lines = [tr("手动设置的辐射点 {position}", position=position),
                  tr("成员 {inliers} 条 / 候选 {count} 条", inliers=radiant["inliers"], count=radiant["candidates"])]
+        if radiant["inliers"] < MIN_INLIERS:
+            lines.append("⚠ " + tr("只有 {count} 条轨迹与此辐射点相符（至少 {needed} 条才算可信）",
+                                   count=radiant["inliers"], needed=MIN_INLIERS))
     else:
         lines = [tr("辐射点 {position} ± {sigma:.1f}°", position=position, sigma=radiant["sigma_deg"][0]),
                  tr("成员 {inliers} 条 / 候选 {count} 条 · 随机轨迹第 99 百分位 {p99:.0f}",

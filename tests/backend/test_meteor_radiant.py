@@ -276,6 +276,16 @@ class UserRadiantTests(unittest.TestCase):
         self.assertEqual(items(rows)[0]["decision"], "accepted")
         self.assertLess(sum(item["decision"] == "accepted" for item in items(rows)[1:]), 4)
 
+    def test_only_a_weak_typed_radiant_is_warned_about_and_it_still_applies(self):
+        rows = sources()
+        automatic = select(rows)
+        with self.assertNoLogs(module.__name__, "WARNING"):
+            select(rows, user=[automatic["ra_deg"], automatic["dec_deg"]])
+        with self.assertLogs(module.__name__, "WARNING") as logs:
+            record = select(rows, user=[20., -60.])
+        self.assertIn(f"only {record['inliers']} member trails", logs.output[0])
+        self.assertEqual((record["found"], record["user"]), (True, [20., -60.]))
+
     def test_a_setting_survives_having_nothing_to_select(self):
         record = select([], user=[1., 2.])
         self.assertEqual((record["found"], record["user"]), (False, [1., 2.]))

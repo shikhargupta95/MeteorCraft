@@ -240,6 +240,9 @@ def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, 
     else:
         record["reason"] = (tr("底图定位缺少可核对的星表恒星，无法确定天球朝向。")
                             if rows and to_icrs is None else _reason(result))
+    if user is not None and record["found"] and record["inliers"] < radiant.MIN_INLIERS:  # applied all the same
+        log.warning("radiant: the user's %s has only %d member trails (%d make one credible)",
+                    record["user"], record["inliers"], radiant.MIN_INLIERS)
     by_index = {row["id"]: row for row in trails}
     for index, (model, item, _) in enumerate(rows):
         if index in stars:
