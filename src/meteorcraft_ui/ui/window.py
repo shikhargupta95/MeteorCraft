@@ -664,6 +664,8 @@ class MainWindow(QMainWindow):
         self._meteors.detect_requested.connect(self.meteor_detect_requested.emit)
         self._meteors.adopt_requested.connect(self.meteor_adopt_requested.emit)
         self._meteors.decision_requested.connect(self.meteor_decision_requested.emit)
+        self._meteors.frame_enabled_requested.connect(
+            lambda source_id, enabled: self.material_enabled_requested.emit(source_id, "meteor", enabled))
         self._meteors.batch_requested.connect(self.meteor_batch_decision_requested.emit)
         self._meteors.parameters_requested.connect(self.meteor_parameters_requested.emit)
         self._meteors.preview_requested.connect(self.meteor_preview_requested.emit)

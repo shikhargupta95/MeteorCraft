@@ -17,6 +17,7 @@ from ..application.relative_tools import reference_for
 from ..application.session import ProjectError
 from .manual import ManualDialog, manual_outline, scene_point, source_point
 from .materials import _record, _text, detail_group
+from .meteor_lists import MeteorLists
 from .motion import highlight, reveal
 from .panorama import CanvasZoomBar, PreviewImageView, ResetLabel
 from .theme import TOKENS
@@ -401,6 +402,11 @@ class MeteorInspector(QWidget):
             reference.addWidget(self.reference_button)
             self.review_button = _button(REVIEW_TEXT, owner.open_review)
             groups.addWidget(self.review_button)
+            self.lists = MeteorLists()
+            self.lists.candidate_toggled.connect(owner.toggle_stitch_candidate)
+            self.lists.frame_toggled.connect(owner.toggle_frame)
+            self.lists.retry_requested.connect(owner.alignment_requested)
+            groups.addWidget(self.lists)
             groups.addWidget(self.reference_card)
             edit_card, edit = detail_group(tr("编辑选区"), expanded=False, hint=tr("补充，正常流程无需手动圈选"))
             self.manual_group = edit_card.layout().itemAt(0).widget()
@@ -492,6 +498,11 @@ class MeteorInspector(QWidget):
         self.more_card.setVisible(not owner.generated_target or bool(source.get("stitch_alignment")))
         self.recheck.setVisible(owner.generated_target and bool(info.get("stitch")))
         self.recheck.setEnabled(not (owner.busy or owner.working or owner.manual_draft))
+        if not self.review:
+            self.lists.setVisible(owner.generated_target)
+            self.lists.setEnabled(not (owner.busy or owner.working or owner.manual_draft))
+            if owner.generated_target:
+                self.lists.refresh(owner.sources, owner.photos, owner.radiant)
 
 
     def refresh_manual(self, owner):
@@ -672,6 +683,8 @@ class MeteorPage(QWidget):
     parameters_requested = pyqtSignal(str, dict)
     preview_requested = pyqtSignal(str, str, str)
     alignment_requested = pyqtSignal()
+    stitch_selection_requested = pyqtSignal(str, str, bool)
+    frame_enabled_requested = pyqtSignal(str, bool)
     stitch_review_requested = pyqtSignal(str, str)
     import_requested = pyqtSignal()
     navigate_requested = pyqtSignal(str)
@@ -691,6 +704,8 @@ class MeteorPage(QWidget):
         self.generated_target = False
         self._adopted_preview = None
         self.sources = {}
+        self.photos = {}
+        self.radiant = None
         self.frames = {}
         self.review = {}
         self.source_id = ""
@@ -1035,11 +1050,16 @@ class MeteorPage(QWidget):
         except ProjectError:
             self.target_name = ""
         review = _record(metadata.get("meteor_review"))
-        self.sources = {
+        self.photos = {
             source["id"]: source for source in project.get("sources", [])
             if source.get("usage") in ("meteor", "both")
-            and source.get("meteor_enabled", source.get("enabled", True))
         }
+        self.sources = {
+            key: source for key, source in self.photos.items()
+            if source.get("meteor_enabled", source.get("enabled", True))
+        }
+        radiant = metadata.get("meteor_radiant")
+        self.radiant = radiant if radiant and radiant.get("base") == signature else None
         self.frames = _review_frames(review.get("frames"))
         if self.generated_target:
             self.frames = {key: _stitch_frame(src["stitch_alignment"])
@@ -1329,6 +1349,14 @@ class MeteorPage(QWidget):
 
     def confirm_base_adoption(self):
         highlight(self.inspector.action if self.inspector.action.isVisible() else self.compact_action)
+
+    def toggle_stitch_candidate(self, source_id, candidate_id, selected):
+        self.stitch_selection_requested.emit(source_id, candidate_id, selected)
+        self._refresh()  # a refused change must not stay ticked
+
+    def toggle_frame(self, source_id, enabled):
+        self.frame_enabled_requested.emit(source_id, enabled)
+        self._refresh()
 
     def keep_candidate(self):
         self.decide("accepted")

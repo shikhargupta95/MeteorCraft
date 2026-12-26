@@ -189,6 +189,13 @@ class RelativeTools(QtCore.QObject):
         except (KeyError, OSError, ValueError, actions.ProjectError) as error:
             self.window.show_error(str(error))
 
+    def select_candidate(self, source_id, candidate_id, selected):
+        try:
+            actions.set_candidate_selected(self.session, self._capture(), source_id, candidate_id, selected)
+            self.controller._refresh()
+        except Exception as error:
+            self.window.show_error(str(error))
+
     def _formal_pair(self):
         from meteor_align.formal_meteor_export import export_pair, plan_export
         from .ui.stitch_export_dialog import StitchExportDialog
