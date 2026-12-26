@@ -2746,7 +2746,7 @@
  "小熊座流星雨": "Ursids",
  "辐射点 {number}": "Radiant {number}",
  "{name}（手动设置）": "{name} (set by hand)",
- "{name} · {count} 条 · 赤经 {ra:.1f}° 赤纬 {dec:+.1f}°": "{name} · {count} meteors · RA {ra:.1f}° Dec {dec:+.1f}°",
+ "{name} · {count} 条\n赤经 {ra:.1f}° 赤纬 {dec:+.1f}°": "{name} · {count} meteors\nRA {ra:.1f}° Dec {dec:+.1f}°",
  "相符轨迹 {count} 条 · 随机轨迹第 99 百分位 {p99:.0f}": "{count} agreeing trails · 99th percentile of random trails {p99:.0f}",
  "辐射点列表": "Radiants",
  "勾选辐射点即选中其成员；逐颗手动勾选的流星保持不变。": "Tick a radiant to select its members. Meteors you ticked yourself stay as they are.",

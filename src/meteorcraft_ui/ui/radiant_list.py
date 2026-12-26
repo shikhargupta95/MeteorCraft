@@ -15,7 +15,7 @@ def radiant_rows(radiant):
         name = showers.label(row["shower"]) if row.get("shower") else tr("辐射点 {number}", number=index + 1)
         if index == 0 and radiant.get("user"):
             name = tr("{name}（手动设置）", name=name)
-        text = tr("{name} · {count} 条 · 赤经 {ra:.1f}° 赤纬 {dec:+.1f}°", name=name, count=row["inliers"],
+        text = tr("{name} · {count} 条\n赤经 {ra:.1f}° 赤纬 {dec:+.1f}°", name=name, count=row["inliers"],
                   ra=row["ra_deg"], dec=row["dec_deg"])
         tip = text
         if "p99" in row:
