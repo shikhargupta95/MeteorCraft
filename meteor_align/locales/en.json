@@ -2725,5 +2725,6 @@
  "正在生成合成预览…": "Rendering the composite preview…",
  "该轨迹完全被前景遮挡，合成图中看不到。": "The foreground hides this trail completely; it will not show in the composite.",
  "保留后的合成效果（与导出相同的渲染，按预览尺寸）。": "The composite with this trail kept (same rendering as export, at preview size).",
- "手动添加的流星请先查看合成预览，再点一次应用确认。": "Check the composite preview of the hand-added meteor, then apply again to confirm."
+ "手动添加的流星请先查看合成预览，再点一次应用确认。": "Check the composite preview of the hand-added meteor, then apply again to confirm.",
+ "正在由多张流星照片拟合镜头模型": "Fitting the lens model from several meteor photos"
 }

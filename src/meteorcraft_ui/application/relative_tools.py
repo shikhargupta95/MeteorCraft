@@ -426,6 +426,13 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 progress(message)
 
         report(tr("准备流星照片"))
+        if external and chart is None:
+            found = external_panorama.camera_chart(
+                record, [row["path"] for row in project["sources"] if row["id"] in ids],
+                cancelled, report)
+            if found:
+                chart = record["external_chart"] = found
+                identity = stitch_meteor.base_identity(record, chart, geometry_deps)
         for position, source in enumerate(project["sources"]):
             if source["id"] not in ids:
                 continue

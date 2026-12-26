@@ -5,18 +5,21 @@ stitch_meteor. A saved pose maps chart rays directly into the ICRS frame.
 """
 from .i18n import tr
 from itertools import combinations
+import logging
 
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from .camera_lens import camera_key, fit_lens, repose
 from .project import signature
 from .stitch_meteor import chart_pixels, chart_rays, correction_basis, forward
 from .stitch_stars import camera_rays, check, engine, external_peaks, rotation, solve_photo
 
 
 _KINDS = (0, 1, 2, 4, 5, 6)
+_LENS_SAMPLE = 12  # frames; 12 of 67 gave the all-frame lens within 0.1 px at the corners
 _NO_MATCH = tr("外部全景与流星照片缺少可靠的共同星点，无法验证投影。请检查天空重叠范围、云层和星点清晰度。")
 
 
@@ -40,6 +43,12 @@ def verified_chart(record):
             if (chart["kind"] != 0 or type(lens) is not list or len(lens) != 2 or not np.isfinite(lens).all()
                     or abs(lens[0]) > .7 or abs(lens[1]) > .4 or stars.ndim != 2 or stars.shape[1] != 2
                     or not 17 <= len(stars) <= 2500 or not np.isfinite(stars).all()):
+                return None
+        if "lens" in chart:
+            values = np.asarray(chart["lens"]["params"], dtype=float)
+            if ("distortion" not in chart or type(chart["lens"]["camera"]) is not list or values.shape != (5,)
+                    or not np.isfinite(values).all() or values[0] <= 0
+                    or (np.abs(values[1:]) > [.15, .15, .7, .4]).any()):
                 return None
         if (type(indices) is not list or len(indices) > 2500 or
                 any(type(i) is not int or not 0 <= i < 2500 for i in indices)
@@ -79,16 +88,27 @@ def _covers(points, matched, size, cells=4):
     return bool((hit[detected >= 5] > 0).all())
 
 
-def _photo_base(record, catalog, hip, cancelled):
+def _photo_base(record, catalog, hip, cancelled, lens=None):
     """A single-photo base's chart from its own plate solve, checked on catalog stars that solve reserved.
 
     The check uses the stars the solve detected, not the brightest canvas peaks: on a light-polluted
     base those peaks are mostly not stars (external-pano.tif: 3 holdouts among peaks, 30 among stars).
+    A shared camera lens replaces the base's own when the base is from that camera and passes the check.
     """
     try:
         model, points, _ = solve_photo(record["image"], cancelled)
     except ValueError:
         return None
+    if lens and camera_key(record["image"]) == lens["camera"]:
+        sky = catalog[(hip % 4 != 0) & (engine().star_table[:, 5] < 6)]
+        shared = repose(model, points, lens["params"], sky)
+        chart = shared and _checked_photo_chart(record, shared, points, catalog, hip)
+        if chart:
+            return chart
+    return _checked_photo_chart(record, model, points, catalog, hip)
+
+
+def _checked_photo_chart(record, model, points, catalog, hip):
     chart = photo_chart(model)
     if chart is None or chart["size"] != record["size"]:
         return None
@@ -104,6 +124,62 @@ def _photo_base(record, catalog, hip, cancelled):
             or not _covers(points, np.r_[used, rest[j]], record["size"])):
         return None
     chart.update(verification=_quality(len(i), d), stars=np.round(points, 2).tolist())
+    return chart
+
+
+def camera_chart(record, paths, cancelled, progress):
+    """A single-photo base's chart carrying one lens fitted on a sample of the meteor frames.
+
+    None when the frames do not identify one camera, too few solve, or the base is not a single photo;
+    each frame then keeps the lens of its own solve and the chart is found as before. A read or numeric
+    error ends the same way: this runs before the per-frame loop, so it must not stop the whole run.
+    """
+    try:
+        return _shared_lens_chart(record, paths, cancelled, progress)
+    except InterruptedError:
+        raise
+    except (ValueError, OSError) as error:
+        logging.getLogger(__name__).warning("shared camera lens not used: %s", error)
+        return None
+
+
+def _shared_lens_chart(record, paths, cancelled, progress):
+    if signature(record["image"]) != record["image_signature"]:
+        return None
+    cameras = {}
+    for path in paths:
+        key = camera_key(path)
+        if key:
+            cameras.setdefault(tuple(key), []).append(path)
+    frames = max(cameras.values(), key=len, default=[])
+    if len(frames) < 5:
+        return None
+    key = camera_key(frames[0])
+    progress(tr("正在由多张流星照片拟合镜头模型"))
+    solves = []
+    for index in np.unique(np.linspace(0, len(frames) - 1, _LENS_SAMPLE).round().astype(int)):
+        check(cancelled)
+        try:
+            photo, points, _ = solve_photo(frames[index], cancelled)
+        except InterruptedError:
+            raise
+        except (ValueError, OSError):
+            continue
+        if photo["kind"] == "rectilinear":
+            solves.append((photo, points))
+    if len(solves) < 5:
+        return None
+    catalog = engine().star_table[:, 2:5].astype(float)
+    hip = engine().star_catalog_IDs.reshape(-1)
+    params = fit_lens(solves, catalog[(hip % 4 != 0) & (engine().star_table[:, 5] < 6)], cancelled)
+    if params is None:
+        return None
+    lens = dict(camera=key, params=params)
+    chart = _photo_base(record, catalog, hip, cancelled, lens)
+    if chart is None or signature(record["image"]) != record["image_signature"]:
+        return None
+    chart.update(lens=lens, image_signature=record["image_signature"])
+    logging.getLogger(__name__).info("shared camera lens from %d frames: %s", len(solves), np.round(params, 5).tolist())
     return chart
 
 
@@ -565,6 +641,10 @@ def solve(path, record, cancelled, progress):
         chart = _photo_base(record, catalog, hip, cancelled)
     if chart is not None and "distortion" in chart:
         # A single-photo base carries its own stars; its canvas peaks (~2 s per frame) are not needed.
+        lens = chart.get("lens")
+        if lens and camera_key(path) == lens["camera"]:
+            sky = catalog[(hip % 4 != 0) & (table[:, 5] < 6)]
+            photo = repose(photo, points, lens["params"], sky) or photo
         model, metrics = verify_photo_frame(photo, points, chart)
     else:
         targets, size = external_peaks(record["image"], cancelled, limit=2500)
