@@ -79,7 +79,8 @@ def input_snapshot(project, path, backend, route, settings=None):
                       background_samples=row["background_samples"]) for row in effect["layers"]]
     extra = {}
     if state.get("base"):
-        has_meteors = any(backend.enabled(row, "meteor") and (
+        from meteor_align.stitch_meteor import is_base_frame
+        has_meteors = any(backend.enabled(row, "meteor") and not is_base_frame(row, selected) and (
             row.get("polygons") or any(c.get("decision") == "accepted" for c in
                                        (row.get("stitch_alignment") or {}).get("candidates", [])))
             for row in current.get("sources", []))

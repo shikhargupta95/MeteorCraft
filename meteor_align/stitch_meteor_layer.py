@@ -18,7 +18,7 @@ from .meteor_background import linear_to_srgb, srgb_to_linear
 from .panorama_encoding import _convert_rgb, _profile
 from .project import binding, signature
 from . import target_sky
-from .stitch_meteor import base_identity, check, current_alignment, forward, geometry
+from .stitch_meteor import base_identity, check, current_alignment, forward, geometry, is_base_frame
 from .stitch_stars import camera_rays
 
 
@@ -407,7 +407,7 @@ def straight_layer(base, composite, layer):
     layer[visible,:3] = np.rint(original[visible]+brightening[visible]*(maximum/opacity[visible,None])).clip(0,maximum)
 
 
-def _render(project, cancelled, *, preview=False, occluded=None, outside=None, layer_only=False):
+def _render(project, cancelled, *, preview=False, occluded=None, outside=None, in_base=None, layer_only=False):
     from .stitch_meteor import check_migrated_sources
     check_migrated_sources(project)
     record = project["meteorcraft_ui"]["selected_reference"]
@@ -442,6 +442,7 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, l
     composite = base.copy()
     layer = np.zeros_like(base)
     accepted = 0
+    skipped = 0
     has_unclipped_sky = False
     sky = None
     had_visible_signal = False
@@ -451,6 +452,11 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, l
         model = row.get("stitch_alignment",{})
         chosen = [c for c in model.get("candidates",[]) if c.get("decision")=="accepted"]
         if not chosen:
+            continue
+        if is_base_frame(row, record):  # already in the base: compositing it would double the trail
+            skipped += len(chosen)
+            if in_base is not None:
+                in_base.extend(f"{row['id']} · {c.get('id','流星')}" for c in chosen)
             continue
         if sky is None:
             sky = target_sky.load_meteor_mask(project, formal=not preview)
@@ -507,7 +513,8 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, l
         output = layer if layer_only else composite
         return display_meteor_pixels(output, base_icc, transfer)
     if not accepted:
-        raise ValueError(tr("请先在流星原片上确认至少一个保留选区。"))
+        raise ValueError(tr("保留的流星都来自底图本身的原片，轨迹已在底图中，没有可合成的流星。") if skipped
+                         else tr("请先在流星原片上确认至少一个保留选区。"))
     for top in range(0, base.shape[0], 128):
         area = slice(top, top+128)
         straight_layer(base[area], composite[area], layer[area])
@@ -518,8 +525,9 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, l
     return layer, composite, options, observed
 
 
-def preview_composite(project, cancelled, *, occluded=None, outside=None, layer_only=False):
-    return _render(project, cancelled, preview=True, occluded=occluded, outside=outside, layer_only=layer_only)
+def preview_composite(project, cancelled, *, occluded=None, outside=None, in_base=None, layer_only=False):
+    return _render(project, cancelled, preview=True, occluded=occluded, outside=outside, in_base=in_base,
+                   layer_only=layer_only)
 
 
 def export(project, parent, cancelled=lambda: False):

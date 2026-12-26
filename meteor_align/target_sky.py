@@ -171,12 +171,15 @@ def review_flags(record, mask):
 
 def review_regions(project, flags, *, include_clear=False):
     """Include the interpolation margin and curved mapped edges of each retained track."""
+    from .stitch_meteor import is_base_frame
     from .stitch_meteor_layer import projected_regions
     if flags is None and not include_clear:
         return []
     regions = []
     for row in project.get("sources", ()):
         if row.get("usage") not in ("meteor", "both") or not row.get("meteor_enabled", row.get("enabled", True)):
+            continue
+        if is_base_frame(row, project["meteorcraft_ui"]["selected_reference"]):
             continue
         model = row.get("stitch_alignment") or {}
         for candidate in model.get("candidates", ()):
