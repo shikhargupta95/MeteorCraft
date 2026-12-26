@@ -113,6 +113,13 @@ def repose(solved, points, lens, sky):
     return posed[0]
 
 
+def _offsets(model, points, sky):
+    """Image pixels between each identified star and its catalog position, by detected star index."""
+    found, star = _match(model, points, sky, _unit(model))
+    world = _camera_rays(model, points[found]) @ np.asarray(model["orientation"])
+    return dict(zip(found.tolist(), np.linalg.norm(world - sky[star], axis=1) * model["focal"]))
+
+
 def repose_by_stars(solved, points, lens, sky, held):
     """repose for an image EXIF cannot tie to the camera: its stars alone must show the lens is its own.
 
@@ -121,18 +128,23 @@ def repose_by_stars(solved, points, lens, sky, held):
     shared = repose(solved, points, lens, sky)
     if shared is None:
         return None, "explains too few of its catalog stars"
-    own, found = (len(_match(model, points, held, _unit(model))[0]) for model in (solved, shared))
+    own, found = (_offsets(model, points, held) for model in (solved, shared))
+    both = sorted(own.keys() & found.keys())
+    before, after = (float(np.median([row[i] for i in both])) if both else 0. for row in (own, found))
     # An own solve that is poor at the corners is easy to beat with a wrong lens, so the lens must also
     # reach them: share of detected stars it identifies far from the centre against near it. The right lens
-    # gave 0.52 to 0.73 on three real bases; k2 wrong by 0.01 gave 0.33, by 0.03 gave 0.01.
+    # gave 0.53 to 0.73 on three real bases; k2 wrong by 0.01 gave 0.33, by 0.03 gave 0.01.
     size = np.asarray(shared["size"], float)
     radius = np.linalg.norm(points - (size - 1) / 2, axis=1) / (np.linalg.norm(size) / 2)
     hit = np.zeros(len(points), bool)
     hit[_match(shared, points, np.r_[sky, held], _unit(shared))[0]] = True
     near, far = radius < .4, radius >= .6
     reach = hit[far].mean() / max(hit[near].mean(), 1e-9) if near.any() and far.sum() >= 20 else 0
-    reason = f"held-out stars {found} against {own} with its own lens, corner reach {reach:.2f}"
-    return (shared if found >= .9 * own and reach >= .4 else None), reason
+    reason = (f"held-out stars {len(found)} against {len(own)} with its own lens, median {after:.2f} against "
+              f"{before:.2f} px on those both identify, corner reach {reach:.2f}")
+    # The own solve was fitted to the central stars, so allow it a small edge there.
+    good = len(found) >= .9 * len(own) and after <= before + .25 * _unit(shared) and reach >= .4
+    return (shared if good else None), reason
 
 
 def fit_lens(solves, sky, cancelled=lambda: False):

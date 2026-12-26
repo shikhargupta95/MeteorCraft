@@ -107,6 +107,8 @@ def _photo_base(record, catalog, hip, cancelled, lens=None):
         shared, reason = None, "EXIF names another camera"
         if match:
             shared, reason = repose(model, points, lens["params"], sky), "same camera by EXIF"
+            if shared is None:
+                reason = "same camera by EXIF, but the lens does not fit its stars"
         elif match is None and list(record["size"]) != lens["camera"][-2:]:
             reason = "another image size"
         elif match is None:

@@ -78,6 +78,17 @@ class CameraLensTest(unittest.TestCase):
         wrong = [LENS[0] * 1.04, 0, 0, .2, 0]
         self.assertIsNone(camera_lens.repose(*self.solves[0], wrong, self.sky))
 
+    def test_a_lens_that_places_the_stars_worse_than_the_own_solve_is_not_applied_by_stars(self):
+        lens = camera_lens.fit_lens(self.solves, self.sky)
+        solved, points = self.solves[0]
+        model_, reason = camera_lens.repose_by_stars(solved, points, lens, self.sky[::2], self.sky[1::2])
+        self.assertIsNotNone(model_, reason)
+        matched = range(20)
+        with patch.object(camera_lens, "_offsets", side_effect=[dict.fromkeys(matched, .5), dict.fromkeys(matched, 3.)]):
+            model_, reason = camera_lens.repose_by_stars(solved, points, lens, self.sky[::2], self.sky[1::2])
+        self.assertIsNone(model_)
+        self.assertIn("median 3.00 against 0.50 px", reason)
+
     def test_cancel_stops_the_fit(self):
         with self.assertRaises(InterruptedError):
             camera_lens.fit_lens(self.solves, self.sky, lambda: True)
@@ -213,6 +224,12 @@ class CameraChartTest(unittest.TestCase):
         chart, line = self.base_chart(true=[*LENS[:4], LENS[4] + .015])
         self.assert_own_lens(chart, POOR)
         self.assertRegex(line, r"does not use the shared lens: held-out stars .*corner reach 0\.1")
+
+    def test_a_base_with_the_cameras_exif_whose_stars_refute_it_keeps_its_own_lens(self):
+        lens = [3500., *LENS[1:]]
+        chart, line = self.base_chart(true=lens, reported=lens, key=KEY)
+        self.assert_own_lens(chart, lens)
+        self.assertIn("same camera by EXIF, but the lens does not fit its stars", line)
 
     def test_a_base_of_another_size_is_not_compared_by_its_stars(self):
         self.record["size"] = [SIZE[0], SIZE[1] + 2]
