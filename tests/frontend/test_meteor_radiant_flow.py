@@ -5,6 +5,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 
 import numpy as np
@@ -21,7 +22,7 @@ from meteorcraft_ui.application import reference_actions, relative_tools as acti
 from meteorcraft_ui.application.session import ProjectSession
 from meteorcraft_ui.backend.relative_tools import RelativeBackend
 from meteorcraft_ui.qt_runtime import prepare_qt
-from meteorcraft_ui.ui import meteor_lists
+from meteorcraft_ui.ui import meteor_lists, relative_tools as relative_dialogs
 from meteorcraft_ui.ui.window import MainWindow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -266,6 +267,45 @@ class PageTests(Flow):
         item.setCheckState(QtCore.Qt.Checked)
         self.assertEqual((asked, ticked), ([(source["id"], "manual:0")], []))
         self.assertEqual(self.item(self.lists.candidates, "f09").checkState(), QtCore.Qt.Unchecked)
+
+    def test_the_review_opened_from_the_list_renders_through_the_app(self):
+        captured = actions.capture(self.session)
+        project = deepcopy(captured[2])
+        source = next(s for s in project["sources"] if s["path"].endswith("f09.tif"))
+        source["stitch_alignment"]["candidates"][0].update(id="manual:0", decision="pending")
+        actions.apply(self.session, captured, project)
+        self.controller._refresh()
+        opened, calls = [], []
+
+        class Dialog:
+            def exec_(self):
+                return 0
+
+            def deleteLater(self):
+                pass
+
+        def warm_up(*args):
+            calls.append("warm")
+            worker = opened_preview[0]
+            cancelled = Event()
+            cancelled.set()
+            with self.assertRaises(InterruptedError):
+                worker(source["id"], [], "manual:0", cancelled.is_set)
+
+        opened_preview = []
+
+        def init(dialog, parent, backend, reference, target, load, commit, state, preview, warm):
+            opened.append(target)
+            opened_preview.append(preview)
+            warm(lambda: False)
+            preview(source["id"], [], "manual:0", lambda: False)
+
+        Dialog.__init__ = init
+        with patch.object(relative_dialogs, "StitchReviewDialog", Dialog), \
+                patch.object(stitch_meteor_layer, "warm_region_preview", warm_up), \
+                patch.object(stitch_meteor_layer, "region_preview", lambda *args: calls.append(args[3])):
+            self.item(self.lists.candidates, "f09").setCheckState(QtCore.Qt.Checked)
+        self.assertEqual((opened, calls), ([(source["id"], "manual:0")], ["warm", "manual:0"]))
 
     def test_a_refused_tick_is_taken_back(self):
         self.controller.busy = True

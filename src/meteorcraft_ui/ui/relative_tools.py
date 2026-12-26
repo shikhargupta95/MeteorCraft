@@ -252,13 +252,16 @@ class _RegionPreview(W.QWidget):
         self.view.setAccessibleName(tr("合成预览"))
         layout.addWidget(self.view, 1)
         self._render = render
-        self._job = self.key = None
+        self._job = self.key = self._scene = None
 
     def request(self, key, source_id, rows, candidate_id):
-        if key == self.key:
+        # Other trails of the photo can overlap the window, so their edits re-render too.
+        scene = key, str([(row["id"], row.get("decision"), row.get("outline")) for row in rows
+                          if row["id"] != candidate_id])
+        if scene == self._scene:
             return
         self.stop()
-        self.key = key
+        self.key, self._scene = key, scene
         self.view.set_image(None)
         self.status.setText(tr("正在生成合成预览…"))
         self._job = _RegionPreviewJob(

@@ -250,3 +250,10 @@ class PreviewBeforeConfirmTests(unittest.TestCase):
         d.editor.choice.setCurrentIndex(1)  # follows the chosen candidate while open
         self.finish()
         self.assertEqual([row[1] for row in self.renders], ["1", "manual:0"])
+        d._photo.tabs.setCurrentIndex(0)
+        d.editor.decide("rejected")
+        d.editor.decisions()
+        d.editor.rows[0]["decision"] = "rejected"  # another trail of the photo changed: render again
+        d._photo.tabs.setCurrentWidget(d._photo.preview)
+        self.finish()
+        self.assertEqual(len(self.renders), 3)

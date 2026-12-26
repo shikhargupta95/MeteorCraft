@@ -333,7 +333,7 @@ class ExportPage(QWidget):
         self.include_base = _InspectorCheckBox(tr("同时导出"), tr("独立全景底图"))
         self.include_base.clicked.connect(lambda checked: self.settings_requested.emit({"include_base": checked}))
         specs.addWidget(self.include_base)
-        self.layer_tiff = _InspectorCheckBox(tr("仅导出"), tr("流星透明层"))
+        self.layer_tiff = _InspectorCheckBox(tr("仅导出"), tr("流星透明层 TIFF"))
         self.layer_tiff.clicked.connect(lambda checked: self.settings_requested.emit({"layer_only_tiff": checked}))
         specs.addWidget(self.layer_tiff)
         self.layer_tiff_note = label(tr("透明层只能叠加在本次导出所用的底图上还原合成图；换图或修改底图后颜色不再一致。"),
