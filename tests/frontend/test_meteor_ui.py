@@ -290,12 +290,13 @@ class MeteorUiTests(unittest.TestCase):
                       orientation=[[1, 0, 0], [0, 1, 0], [0, 0, 1]])
         a, b = source("first"), source("second")
         for row, outline, extra in ((a, [[20, 48], [80, 48], [80, 52], [20, 52]], dict(radiant_id=1, radiant_distance_deg=.5)),
-                                    (b, [[48, 20], [52, 20], [52, 80], [48, 80]], dict(radiant_id=2))):
+                                    (b, [[48, 20], [52, 20], [52, 80], [48, 80]], dict(radiant_id=2, radiant_distance_deg=.8))):
             row["stitch_alignment"] = dict(chart=chart, camera=camera, candidates=[
                 dict(id="trail", decision="accepted", source=outline, **extra)])
         return dict(sources=[a, b], meteorcraft_ui=dict(selected_reference=dict(
             flavor="desktop_stitch", size=list(image_size)),
-            meteor_radiant=dict(base=None, found=False, reason="", radiants=[{}, dict(shower="GEM")])))
+            meteor_radiant=dict(base=None, found=True, reason="", ra_deg=10., dec_deg=5., sigma_deg=[.2, .1], inliers=1, candidates=2, p99=0., radiants=[dict(ra_deg=10., dec_deg=5., inliers=1, ticked=True),
+                                                                         dict(ra_deg=114.5, dec_deg=32.2, inliers=1, ticked=True, shower="GEM")])))
 
     def _show_composite(self, project, valid=True):
         from copy import deepcopy
@@ -318,7 +319,7 @@ class MeteorUiTests(unittest.TestCase):
         QTest.mouseMove(view.viewport(), at(30, 50))
         self.assertEqual([t[2] for t in view._hovered], ["first.tif · #1 · 辐射点成员"])
         QTest.mouseMove(view.viewport(), at(50, 50))  # the crossing lists both
-        self.assertEqual([t[2] for t in view._hovered], ["first.tif · #1 · 辐射点成员", "second.tif · #1 · GEM"])
+        self.assertEqual([t[2] for t in view._hovered], ["first.tif · #1 · 辐射点成员", "second.tif · #1 · 双子座流星雨 (GEM)"])
         self.assertEqual(len(view._hover_items), 2)
         removed = QSignalSpy(self.page.stitch_selection_requested)
         actions = view.removal_menu().actions()
