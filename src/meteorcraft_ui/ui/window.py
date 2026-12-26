@@ -375,8 +375,11 @@ class MainWindow(QMainWindow):
         self._materials.set_busy(running)
         self._meteors.set_busy(running, stopping, message, done, total)
         self._export.set_busy(running)
-        self._settings.set_project_busy(running)
-        self.settings_project_busy_changed.emit(running)
+        if running != getattr(self, "_project_busy", None):
+            # Progress ticks repeat the state; listeners re-read (deep-copy) the project, which lagged exports.
+            self._project_busy = running
+            self._settings.set_project_busy(running)
+            self.settings_project_busy_changed.emit(running)
         self.progress_overlay.stop_button.setEnabled(running and not stopping)
         default = tr("正在导入照片…") if kind == "import" else tr("正在处理…")
         if running:

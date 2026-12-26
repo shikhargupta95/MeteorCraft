@@ -71,6 +71,15 @@ class ExportUiTests(unittest.TestCase):
         self.assertFalse(self.page.choose_directory.isEnabled())
         self.assertFalse(self.page.background.isEnabled())
 
+    def test_progress_ticks_announce_project_busy_only_when_it_changes(self):
+        # Listeners re-read the whole project on this signal; one per tick lagged the GUI during exports.
+        busy = QSignalSpy(self.window.settings_project_busy_changed)
+        for done in range(5):
+            self.window.set_processing_state(True, done, 5, "正在导出")
+        self.window.set_processing_state(False)
+        self.window.set_processing_state(False)
+        self.assertEqual([list(args) for args in busy], [[True], [False]])
+
     def test_preview_and_issue_navigation_use_current_view_and_real_bounds(self):
         previews = QSignalSpy(self.window.export_preview_requested)
         navigation = QSignalSpy(self.window.export_navigation_requested)
