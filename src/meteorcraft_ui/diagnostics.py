@@ -1,6 +1,7 @@
 """Best-effort software diagnostics in MeteorCraft's managed local log directory."""
 from meteor_align.i18n import tr
 from contextlib import contextmanager
+import faulthandler
 import logging
 import os
 from pathlib import Path
@@ -38,9 +39,28 @@ def stage(source, message):
         logging.getLogger("meteorcraft_ui.stage").info("%s · %s", source, message)
 
 
+def _native_faults():
+    """Python's fault trace goes to faults.log for the whole run; a trace left by a crash is moved into the
+    software log at the next start, so native crashes show which Python code they were in."""
+    from meteor_align.storage import logs_dir
+
+    path = logs_dir() / "faults.log"
+    if path.is_file() and path.stat().st_size:
+        record(tr("原生崩溃"), path.read_text(encoding="utf-8", errors="replace")[-7000:])
+    stream = path.open("w", encoding="utf-8")
+    faulthandler.enable(stream, all_threads=True)
+    return stream
+
+
 @contextmanager
 def capture_uncaught():
     previous = sys.excepthook
+    faults = None
+    if os.environ.get("METEOR_CACHE_ROOT"):
+        try:
+            faults = _native_faults()
+        except (OSError, ValueError):
+            pass
 
     def report(kind, error, trace):
         record(tr("未处理异常"), error, trace)
@@ -52,3 +72,6 @@ def capture_uncaught():
     finally:
         if sys.excepthook is report:
             sys.excepthook = previous
+        if faults is not None:
+            faulthandler.disable()
+            faults.close()
