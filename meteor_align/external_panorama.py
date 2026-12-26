@@ -12,7 +12,7 @@ from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from .camera_lens import camera_key, fit_lens, repose
+from .camera_lens import camera_key, camera_match, fit_lens, repose, repose_by_stars
 from .project import signature
 from .stitch_meteor import chart_pixels, chart_rays, correction_basis, forward
 from .stitch_stars import camera_rays, check, engine, external_peaks, rotation, solve_photo
@@ -93,16 +93,30 @@ def _photo_base(record, catalog, hip, cancelled, lens=None):
 
     The check uses the stars the solve detected, not the brightest canvas peaks: on a light-polluted
     base those peaks are mostly not stars (external-pano.tif: 3 holdouts among peaks, 30 among stars).
-    A shared camera lens replaces the base's own when the base is from that camera and passes the check.
+    A shared camera lens replaces the base's own when the base is from that camera, by its EXIF or, where
+    EXIF cannot say, by its stars, and the resulting chart passes the check.
     """
     try:
         model, points, _ = solve_photo(record["image"], cancelled)
     except ValueError:
         return None
-    if lens and camera_key(record["image"]) == lens["camera"]:
-        sky = catalog[(hip % 4 != 0) & (engine().star_table[:, 5] < 6)]
-        shared = repose(model, points, lens["params"], sky)
+    if lens:
+        bright = engine().star_table[:, 5] < 6
+        sky = catalog[(hip % 4 != 0) & bright]
+        match = camera_match(record["image"], lens["camera"])
+        shared, reason = None, "EXIF names another camera"
+        if match:
+            shared, reason = repose(model, points, lens["params"], sky), "same camera by EXIF"
+            if shared is None:
+                reason = "same camera by EXIF, but the lens does not fit its stars"
+        elif match is None and list(record["size"]) != lens["camera"][-2:]:
+            reason = "another image size"
+        elif match is None:
+            held = catalog[(hip % 4 == 0) & bright]
+            shared, reason = repose_by_stars(model, points, lens["params"], sky, held)
         chart = shared and _checked_photo_chart(record, shared, points, catalog, hip)
+        logging.getLogger(__name__).info("base photo %s the shared lens: %s%s", "uses" if chart else "does not use",
+                                         reason, "; chart check failed" if shared and not chart else "")
         if chart:
             return chart
     return _checked_photo_chart(record, model, points, catalog, hip)

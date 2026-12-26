@@ -30,18 +30,20 @@ def rays(camera, points):
                        np.asarray(camera["params"])) @ camera["orientation"]
 
 
-def photograph(sky, orientation, rng):
-    """Star pixels of one exposure, and the poorly constrained lens a single-photo solve might report."""
-    chart = dict(kind=0, size=SIZE, scale=LENS[0], pose=orientation, distortion=LENS[3:],
-                 center=(np.asarray(SIZE) - 1) / 2 + np.multiply(LENS[1:3], SIZE))
+POOR = [3420., .0002, .0086, .05, -.15]  # what a single-photo solve might report: right only near the centre
+
+
+def photograph(sky, orientation, rng, true=LENS, reported=POOR):
+    """Star pixels of one exposure through the true lens, and the solve reporting the other one."""
+    chart = dict(kind=0, size=SIZE, scale=true[0], pose=orientation, distortion=true[3:],
+                 center=(np.asarray(SIZE) - 1) / 2 + np.multiply(true[1:3], SIZE))
     pixels = chart_pixels(sky, chart)
     inside = np.isfinite(pixels).all(1) & (pixels >= 0).all(1) & (pixels < np.subtract(SIZE, 1)).all(1)
     stars = pixels[inside] + rng.normal(0, .5, (inside.sum(), 2))
     stars = np.r_[stars, rng.uniform(0, SIZE, (60, 2))]
-    wrong = [3420., .0002, .0086, .05, -.15]
     central = np.linalg.norm(pixels[inside] - np.asarray(SIZE) / 2, axis=1) < 900
-    turn = camera_lens.rotation(rays(model(wrong, np.eye(3)), stars[:inside.sum()][central]), sky[inside][central])
-    return model(wrong, turn), stars
+    turn = camera_lens.rotation(rays(model(reported, np.eye(3)), stars[:inside.sum()][central]), sky[inside][central])
+    return model(reported, turn), stars
 
 
 class CameraLensTest(unittest.TestCase):
@@ -76,6 +78,17 @@ class CameraLensTest(unittest.TestCase):
         wrong = [LENS[0] * 1.04, 0, 0, .2, 0]
         self.assertIsNone(camera_lens.repose(*self.solves[0], wrong, self.sky))
 
+    def test_a_lens_that_places_the_stars_worse_than_the_own_solve_is_not_applied_by_stars(self):
+        lens = camera_lens.fit_lens(self.solves, self.sky)
+        solved, points = self.solves[0]
+        model_, reason = camera_lens.repose_by_stars(solved, points, lens, self.sky[::2], self.sky[1::2])
+        self.assertIsNotNone(model_, reason)
+        matched = range(20)
+        with patch.object(camera_lens, "_offsets", side_effect=[dict.fromkeys(matched, .5), dict.fromkeys(matched, 3.)]):
+            model_, reason = camera_lens.repose_by_stars(solved, points, lens, self.sky[::2], self.sky[1::2])
+        self.assertIsNone(model_)
+        self.assertIn("median 3.00 against 0.50 px", reason)
+
     def test_cancel_stops_the_fit(self):
         with self.assertRaises(InterruptedError):
             camera_lens.fit_lens(self.solves, self.sky, lambda: True)
@@ -100,6 +113,27 @@ class CameraLensTest(unittest.TestCase):
             self.assertIsNone(camera_lens.camera_key(Path(folder) / "missing.tif"))
             with patch.object(Image, "MAX_IMAGE_PIXELS", 10):
                 self.assertIsNone(camera_lens.camera_key(Path(folder) / "full.jpg"))
+
+    def test_camera_match_is_undecided_unless_exif_names_or_contradicts_the_camera(self):
+        camera = ["Maker", "Body", "123", "20mm", 20.0, 8, 6]
+        with TemporaryDirectory() as folder:
+            def match(tags, sub, size=(8, 6)):
+                path = Path(folder) / "base.jpg"
+                exif = Image.Exif()
+                exif.update(tags)
+                exif[0x8769] = sub
+                Image.new("RGB", size).save(path, exif=exif)
+                return camera_lens.camera_match(path, camera)
+
+            body, full = {271: "Maker", 272: "Body"}, {42033: "123", 42036: "20mm", 37386: 20.0}
+            self.assertIs(match(body, full), True)
+            self.assertIsNone(match({}, {}))
+            self.assertIsNone(match(body, {42036: "20mm", 37386: 20.0}))  # an editor dropped the serial
+            self.assertIsNone(match(body, full, (4, 3)))  # resized: the chart's size check decides
+            self.assertIs(match({272: "Other"}, {}), False)
+            for tag, value in ((42033, "124"), (42036, "50mm"), (37386, 50.0)):
+                self.assertIs(match(body, {**full, tag: value}), False)
+            self.assertIsNone(camera_lens.camera_match(Path(folder) / "missing.tif", camera))
 
 
 class CameraChartTest(unittest.TestCase):
@@ -129,8 +163,12 @@ class CameraChartTest(unittest.TestCase):
         self.keys = {name: KEY for name in self.turns}
         self.messages = []
         solve = lambda path, cancelled: (*self.solved[Path(path).name], np.arange(8))
+        def match(path, camera):
+            key = self.keys.get(Path(path).name)
+            return None if key is None else key == camera
+
         for name, replacement in (("solve_photo", solve), ("engine", lambda: self.catalog),
-                                  ("camera_key", lambda path: self.keys.get(Path(path).name))):
+                                  ("camera_key", lambda path: self.keys.get(Path(path).name)), ("camera_match", match)):
             patcher = patch.object(panorama, name, side_effect=replacement)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -152,11 +190,54 @@ class CameraChartTest(unittest.TestCase):
         self.assertEqual(model_["camera"]["focal"], chart["lens"]["params"][0])
         self.assertLess(quality["holdout_p95_px"], 2)
 
-    def test_a_base_from_another_camera_keeps_its_own_lens_while_frames_share_one(self):
-        self.keys["base.tif"] = None
-        chart = self.chart()
-        self.assertEqual(chart["distortion"], self.solved["base.tif"][0]["params"][6:])
+    def base_chart(self, true=LENS, reported=POOR, key=None):
+        """The chart for a base photographed through `true` and solved as `reported`, and the logged decision."""
+        self.keys["base.tif"] = key
+        photo = photograph(self.catalog.star_table[:, 2:5], self.turns["base.tif"], np.random.default_rng(7),
+                           true, reported)
+        with patch.dict(self.solved, {"base.tif": photo}), self.assertLogs(panorama.__name__, "INFO") as logs:
+            chart = self.chart()
+        return chart, next(line for line in logs.output if "base photo" in line)
+
+    def assert_own_lens(self, chart, reported):
+        self.assertEqual(chart["distortion"], reported[3:])
         self.assertNotEqual(chart["distortion"], chart["lens"]["params"][3:])
+
+    def test_a_base_without_exif_shares_the_lens_its_stars_fit(self):
+        chart, line = self.base_chart()
+        self.assertEqual(chart["distortion"], chart["lens"]["params"][3:])
+        self.assertIn("base photo uses the shared lens: held-out stars", line)
+
+    def test_a_base_whose_exif_names_another_camera_keeps_its_own_lens_even_if_the_stars_fit(self):
+        chart, line = self.base_chart(key=[*KEY[:2], "999", *KEY[3:]])
+        self.assert_own_lens(chart, POOR)
+        self.assertIn("does not use the shared lens: EXIF names another camera", line)
+
+    def test_a_base_without_exif_from_a_different_lens_keeps_its_own(self):
+        for name, lens in (("focal", [3500., *LENS[1:]]), ("distortion", [*LENS[:3], .03, -.02])):
+            with self.subTest(name):
+                chart, line = self.base_chart(true=lens, reported=lens)
+                self.assert_own_lens(chart, lens)
+                self.assertIn("explains too few", line)
+
+    def test_a_lens_wrong_only_at_the_corners_is_refused_though_it_beats_a_poor_own_solve(self):
+        chart, line = self.base_chart(true=[*LENS[:4], LENS[4] + .015])
+        self.assert_own_lens(chart, POOR)
+        self.assertRegex(line, r"does not use the shared lens: held-out stars .*corner reach 0\.1")
+
+    def test_a_base_with_the_cameras_exif_whose_stars_refute_it_keeps_its_own_lens(self):
+        lens = [3500., *LENS[1:]]
+        chart, line = self.base_chart(true=lens, reported=lens, key=KEY)
+        self.assert_own_lens(chart, lens)
+        self.assertIn("same camera by EXIF, but the lens does not fit its stars", line)
+
+    def test_a_base_of_another_size_is_not_compared_by_its_stars(self):
+        self.record["size"] = [SIZE[0], SIZE[1] + 2]
+        with patch.object(panorama, "repose_by_stars") as by_stars:
+            chart, line = self.base_chart()
+        self.assertIsNone(chart)  # its own solve is of another size too
+        self.assertIn("another image size", line)
+        by_stars.assert_not_called()
 
     def test_a_frame_from_another_camera_keeps_its_own_lens(self):
         chart = self.chart()
