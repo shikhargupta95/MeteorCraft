@@ -98,7 +98,7 @@ def cloud_key(record):
         from .external_panorama import verified_chart
         chart = verified_chart(record)
         if chart is not None:
-            chart = {k: chart[k] for k in ("kind", "center", "scale", "axes") if k in chart}
+            chart = {k: chart[k] for k in ("kind", "center", "scale", "axes", "distortion") if k in chart}
     return ["cloud_edges_v1", list(size), chart]
 
 
