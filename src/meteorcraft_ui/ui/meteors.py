@@ -2,14 +2,15 @@
 
 from meteor_align.i18n import tr
 from functools import partial
+from copy import deepcopy
 from math import isfinite
 from pathlib import PureWindowsPath
 
-from PyQt5.QtCore import QSignalBlocker, QTimer, Qt, pyqtSignal
-from PyQt5.QtGui import QImage, QBrush, QColor, QKeySequence, QPen, QPolygonF
+from PyQt5.QtCore import QEvent, QSignalBlocker, QTimer, Qt, pyqtSignal
+from PyQt5.QtGui import QContextMenuEvent, QCursor, QImage, QBrush, QColor, QKeySequence, QPen, QPixmap, QPolygonF
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QDialog, QGridLayout, QHBoxLayout, QPushButton,
-    QShortcut, QSizePolicy, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem,
+    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QGridLayout, QHBoxLayout, QMenu, QPushButton,
+    QShortcut, QSizePolicy, QSpinBox, QStackedWidget, QToolTip, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -17,6 +18,7 @@ from ..application.relative_tools import reference_for
 from ..application.session import ProjectError
 from .manual import ManualDialog, manual_outline, scene_point, source_point
 from .materials import _record, _text, detail_group
+from .meteor_hover import hits, hover_targets, shown_meteors
 from .meteor_lists import MeteorLists
 from .motion import highlight, reveal
 from .panorama import CanvasZoomBar, PreviewImageView, ResetLabel
@@ -176,6 +178,7 @@ class _StatusTreeItem(QTreeWidgetItem):
 
 class MeteorImageView(PreviewImageView):
     source_clicked = pyqtSignal(list)
+    remove_requested = pyqtSignal(str, str)
     """Draw source-coordinate selections over the real downsampled preview."""
 
     def __init__(self, *, viewport_checker=True):
@@ -184,6 +187,12 @@ class MeteorImageView(PreviewImageView):
         self._outlines = []
         self._comparing = False
         self._source_press = None
+        self._targets = []
+        self._hovered = []
+        self._hover_items = []
+        self._hover_point = None
+        self.can_remove = True
+        self.setMouseTracking(True)
         self.compare_toggled.connect(self._hide_outlines)
 
     def mousePressEvent(self, event):
@@ -199,7 +208,90 @@ class MeteorImageView(PreviewImageView):
             if point is not None:
                 self.source_clicked.emit(point)
 
-    def set_preview(self, image, source_size):
+    def set_targets(self, targets):
+        """Kept meteors that can be hovered on the composite (see meteor_hover.hover_targets)."""
+        if targets is self._targets:
+            return
+        self._targets = targets
+        self._hover(None)
+
+    def _hover(self, position):
+        """Highlight and name the meteors under `position` (viewport pixels); None clears."""
+        self._hover_point = position
+        point = source_point(self, position) if position is not None and self._targets else None
+        found = []
+        if point is not None:
+            # Six screen pixels, expressed in base pixels at the current zoom.
+            reach = 6 * self._source_size[0] / (self._pixmap.boundingRect().width() * self.transform().m11())
+            found = hits(self._targets, point, reach)
+        if found == [] and self._hovered == []:
+            return
+        if [t[:3] for t in found] != [t[:3] for t in self._hovered] or (found and not self._hover_items):
+            for item in self._hover_items:
+                self.scene().removeItem(item)
+            self._hover_items = []
+            pen = QPen(QColor(TOKENS["canvas_accent"]))
+            pen.setCosmetic(True)
+            pen.setWidth(2)
+            for target in found:
+                for outline in target[3]:
+                    item = self.scene().addPolygon(
+                        QPolygonF([scene_point(self, (float(x), float(y))) for x, y in outline]), pen)
+                    item.setZValue(5)
+                    item.setVisible(not self._comparing)
+                    self._hover_items.append(item)
+        self._hovered = found
+        text = "\n".join(target[2] for target in found)
+        if text:
+            QToolTip.showText(self.viewport().mapToGlobal(position), text, self.viewport())
+        else:
+            QToolTip.hideText()
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self._hover(None if event.buttons() else event.pos())
+
+    def leaveEvent(self, event):
+        # A context menu takes the mouse away; keep what it is about highlighted.
+        if not isinstance(QApplication.activePopupWidget(), QMenu):
+            self._hover(None)
+        super().leaveEvent(event)
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.ToolTip and self._hovered:
+            return True  # the meteor's name stays instead of the canvas help
+        return super().viewportEvent(event)
+
+    def contextMenuEvent(self, event):
+        if event.reason() == QContextMenuEvent.Keyboard:
+            position = self.viewport().mapFromGlobal(QCursor.pos())
+            position = position if self.viewport().rect().contains(position) else self._hover_point
+        else:
+            position = self.viewport().mapFromGlobal(event.globalPos())
+        self._hover(position)
+        if not self._hovered:
+            return super().contextMenuEvent(event)
+        event.accept()
+        menu = self.removal_menu()
+        menu.exec_(self.viewport().mapToGlobal(position))
+        menu.deleteLater()
+
+    def removal_menu(self):
+        menu = QMenu(self)
+        for source_id, candidate_id, text, _ in self._hovered:
+            action = menu.addAction(tr("从合成中移除：{meteor}", meteor=text))
+            action.setEnabled(self.can_remove)
+            action.triggered.connect(lambda _, key=(source_id, candidate_id): self.remove_requested.emit(*key))
+        return menu
+
+    def set_preview(self, image, source_size, keep_view=False):
+        if (keep_view and self._pixmap is not None and image is not None and not image.isNull()
+                and source_size == self._source_size and image.size() == self._pixmap.pixmap().size()):
+            pixmap = QPixmap.fromImage(image)
+            pixmap.setDevicePixelRatio(1.0)
+            self._pixmap.setPixmap(pixmap)  # zoom and scroll stay where the user put them
+            return
+        self._hovered, self._hover_items = [], []  # set_image clears the scene
         self._source_size = source_size
         self._outlines.clear()
         self.set_image(image)
@@ -251,7 +343,7 @@ class MeteorImageView(PreviewImageView):
 
     def _hide_outlines(self, hidden):
         self._comparing = hidden
-        for item in self._outlines:
+        for item in self._outlines + self._hover_items:
             item.setVisible(not hidden)
 
 class MeteorCanvas(CanvasStage):
@@ -323,11 +415,11 @@ class MeteorCanvas(CanvasStage):
         self.detail_notice.setToolTip(error)
         self.detail_notice.setAccessibleDescription(error)
 
-    def set_preview(self, image, source_size, title, message=""):
+    def set_preview(self, image, source_size, title, message="", keep_view=False):
         self.show_detail_error()
         ready = image is not None and not image.isNull()
         leaving_empty = self.empty_exit.prepare(ready)
-        self.image.set_preview(image, source_size)
+        self.image.set_preview(image, source_size, keep_view)
         self.image.setAccessibleDescription(title)
         self.placeholder.setText(message)
         self.stack.setCurrentIndex(0 if ready else 1)
@@ -722,6 +814,8 @@ class MeteorPage(QWidget):
         self._pending_kind = ""
         self._last_preview = None
         self._preview = (None, {})
+        self._shown_composite = None  # (preview key, image) last drawn, kept while a selection change renders
+        self._targets = (None, [])
         self._project_stamp = None
         self._composite_stamp = ()
         self._ha_effect_stamp = None
@@ -804,6 +898,8 @@ class MeteorPage(QWidget):
         self.dialog.finished.connect(self._closed)
         for canvas in (self.canvas, self.dialog.canvas):
             canvas.panorama_requested.connect(self.go_to_panorama)
+            canvas.image.remove_requested.connect(
+                lambda source_id, candidate_id: self.toggle_stitch_candidate(source_id, candidate_id, False))
         self.manual_dialog = ManualDialog(self, MeteorImageView())
         self.manual_dialog.apply_requested.connect(self.manual_apply_requested.emit)
         self.manual_dialog.finished.connect(lambda _: self._refresh())
@@ -1001,6 +1097,7 @@ class MeteorPage(QWidget):
         self._ha_effect_stamp = None
         self._last_preview = None
         self._preview = (None, {})
+        self._shown_composite = None
         self._task_message = ""
         self.working = False
         self._preview_timer.stop()
@@ -1067,7 +1164,9 @@ class MeteorPage(QWidget):
             self.frames = {key: _stitch_frame(src["stitch_alignment"])
                            for key, src in self.sources.items()
                            if isinstance(_record(src.get("stitch_alignment")).get("candidates"), list)}
-        self.review = review
+        # set_context supplies valid_base right after this. Dropping it in between would flip the preview
+        # key there and back, leaving the canvas on "loading" with no request for it.
+        self.review = {**({"valid_base": self.review["valid_base"]} if "valid_base" in self.review else {}), **review}
         if self.source_id not in self.sources or not self.source_id:
             self.source_id = next((key for key in self.sources if self.frames.get(key, {}).get("candidates")),
                                   next(iter(self.sources), ""))
@@ -1543,7 +1642,7 @@ class MeteorPage(QWidget):
             return
         key = self._preview_key()
         if self._last_preview != key:
-            self._preview = (None, {
+            self._preview = self._loading_preview(key, {
                 "state": "loading", "source_id": self._preview_source_id, "candidate_id": self._preview_candidate_id,
                 "view": self.view,
             })
@@ -1576,6 +1675,14 @@ class MeteorPage(QWidget):
             stamp = (self._project_stamp, self._info, self.valid_base, self._composite_stamp)
         return self._preview_source_id, self._preview_candidate_id, self.view, stamp
 
+    def _loading_preview(self, key, record):
+        """The composite stays on screen while it renders, if only the selection has changed."""
+        if self._shown_composite is not None and self.generated_target and self.view == "composite":
+            shown, image, size = self._shown_composite
+            if shown[:3] == key[:3] and all(shown[3][i] == key[3][i] for i in (0, 3, 4)):  # base, mask, Hα
+                return image, dict(record, source_size=size)
+        return None, record
+
     def retry_preview(self):
         if not self.busy and not self.working:
             self._last_preview = None
@@ -1602,6 +1709,11 @@ class MeteorPage(QWidget):
         ):
             return
         self._last_preview = self._preview_key()
+        if record.get("state") == "loading":
+            image, record = self._loading_preview(self._last_preview, record)
+        elif (record.get("state") == "completed" and record.get("view") == "composite"
+              and image is not None and not image.isNull()):
+            self._shown_composite = (deepcopy(self._last_preview), image, record.get("source_size"))
         self._preview = (image, record)
         self._show_preview()
         self._refresh_actions()
@@ -1609,6 +1721,14 @@ class MeteorPage(QWidget):
     def show_adopted_preview(self, signature, image):
         self._adopted_preview = (signature, image)
         self._show_preview()
+
+    def _hover_targets(self, image, size, record):
+        hidden = {*(record.get("in_base") or ()), *(record.get("occluded") or ())}
+        rows = shown_meteors(self.sources, self.radiant, hidden)
+        key = (image.cacheKey(), tuple(size), rows)
+        if key != self._targets[0]:
+            self._targets = (key, hover_targets(self.sources, rows, list(size)))
+        return self._targets[1]
 
     def _show_preview(self):
         image, record = self._preview
@@ -1651,11 +1771,16 @@ class MeteorPage(QWidget):
             _, image = self._adopted_preview
             title = tr("本工程生成的全景")
             size = (image.width(), image.height())
+        composite = self.generated_target and self.view == "composite" and image is not None and not image.isNull()
+        targets = self._hover_targets(image, size, record) if composite and size else []
         for canvas in (self.canvas, self.dialog.canvas):
             render_key = (image.cacheKey() if image is not None else None, size, title, message)
             if getattr(canvas, "render_key", None) != render_key:
                 canvas.render_key = render_key
-                canvas.set_preview(image, size, title, message)
+                canvas.set_preview(image, size, title, message, composite and getattr(canvas, "composite", False))
+                canvas.composite = composite
+            canvas.image.set_targets(targets)
+            canvas.image.can_remove = not (self.busy or self.working)
             canvas.image.set_outlines(candidates, self.candidate_id)
             if canvas is self.canvas and self.view == "source" and self.manual_draft:
                 canvas.image.set_draft(self.manual_draft)

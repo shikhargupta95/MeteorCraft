@@ -1,0 +1,68 @@
+"""Which kept meteor is under the cursor on the composite preview."""
+from pathlib import PureWindowsPath
+
+import cv2
+import numpy as np
+
+from meteor_align.i18n import tr
+from meteor_align.stitch_meteor_layer import projected_outlines, resized_model
+
+
+def radiant_label(candidate, found):
+    """The shower's name when the record carries one, otherwise the radiant membership."""
+    name = candidate.get("shower") or candidate.get("radiant_name")
+    if name:
+        return str(name)
+    if candidate.get("radiant_id") == 1:
+        return tr("辐射点成员")
+    if candidate.get("radiant_id") == 2:
+        return tr("第二辐射点成员")
+    if found and candidate.get("radiant_distance_deg") is not None:
+        return tr("偶现流星")
+    return ""
+
+
+def shown_meteors(sources, radiant, hidden=()):
+    """The meteors drawn on the composite: kept ones, minus `hidden` ("source · candidate", as the render reports)."""
+    found = bool(radiant and radiant.get("found"))
+    rows = []
+    for source_id, source in sources.items():
+        candidates = (source.get("stitch_alignment") or {}).get("candidates") or ()
+        for number, item in enumerate(candidates, 1):
+            if item.get("decision") != "accepted" or f"{source_id} · {item['id']}" in hidden:
+                continue
+            name = PureWindowsPath(source.get("path", "")).name or source_id
+            text = " · ".join(filter(None, (name, f"#{number}", radiant_label(item, found))))
+            rows.append((source_id, item["id"], text))
+    return rows
+
+
+def hover_targets(sources, rows, size):
+    """[(source_id, candidate_id, label, outlines)] in pixels of the `size` base, computed once per preview."""
+    targets = []
+    for source_id, candidate_id, text in rows:
+        try:
+            model = sources[source_id]["stitch_alignment"]
+            item = next(c for c in model["candidates"] if c["id"] == candidate_id)
+            if list(model["chart"]["size"]) != list(size):
+                model = resized_model(model, size)
+            outlines = [np.float32(o) for o in
+                        projected_outlines(item.get("outline", item["source"]), model, size)]
+        except (KeyError, TypeError, ValueError, StopIteration):
+            continue  # a record without usable geometry is simply not hoverable
+        targets.append((source_id, candidate_id, text, outlines))
+    return targets
+
+
+def hits(targets, point, reach):
+    """Every target with an outline within `reach` pixels of `point`: trails are only a few pixels wide."""
+    x, y = point
+    found = []
+    for target in targets:
+        for outline in target[3]:
+            low, high = outline.min(axis=0), outline.max(axis=0)
+            if (low[0] - reach <= x <= high[0] + reach and low[1] - reach <= y <= high[1] + reach
+                    and cv2.pointPolygonTest(outline, (float(x), float(y)), True) >= -reach):
+                found.append(target)
+                break
+    return found
