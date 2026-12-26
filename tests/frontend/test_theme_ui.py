@@ -10,7 +10,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QPoint, QRect, Qt
+from PyQt5.QtCore import QCoreApplication, QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QColor, QImage, QPalette
 from PyQt5.QtWidgets import QApplication, QComboBox, QFrame, QLabel, QMenu, QPushButton, QStyle, QStyleOptionButton
 
@@ -64,11 +64,22 @@ class LauncherVersionTests(unittest.TestCase):
 
 
 class ThemeUiTests(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
+        # Held on the class: a test-local QApplication can be destroyed while its windows are still alive.
         prepare_qt()
-        self.app = QApplication.instance() or QApplication([])
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
         apply_theme(self.app, "dark")
+        self.addCleanup(self.dispose_windows)  # registered first, so it runs after the windows close
         self.addCleanup(apply_theme, self.app, "dark")
+
+    def dispose_windows(self):
+        # Closed windows left alive are destroyed in arbitrary order at interpreter exit and can crash Qt.
+        for widget in self.app.topLevelWidgets():
+            widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_workspace_geometry_and_type_in_both_themes(self):
         window = MainWindow()
