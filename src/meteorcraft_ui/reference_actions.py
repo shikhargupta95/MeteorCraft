@@ -51,6 +51,7 @@ class ReferenceActions(QtCore.QObject):
         page.sky_mask_button.clicked.connect(self._import_sky_mask)
         page.stitch_review_requested.connect(lambda source_id, candidate_id: self.controller.relative_tools.review_stitch(source_id, candidate_id))
         page.alignment_requested.connect(lambda: self.controller.relative_tools.solve(None))
+        page.radiant_requested.connect(lambda changes: self.controller.relative_tools.set_radiant(changes))
         page.stitch_selection_requested.connect(
             lambda *args: self.controller.relative_tools.select_candidate(*args))
         self.window.cancel_processing_requested.connect(self.cancel)

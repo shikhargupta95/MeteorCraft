@@ -470,6 +470,12 @@ class LongitudeSeamTest(unittest.TestCase):
                 display = display_pixels(pixels, False, profile)
                 preview = meteor_layer.preview_composite(project, lambda: False, layer_only=layer_only)
                 np.testing.assert_array_equal(preview, display)
+                if not layer_only:  # the region preview across the seam is that window of the full one
+                    project["sources"][0]["stitch_alignment"]["candidates"][0].setdefault("id", "c")
+                    (pixels, (left, top, right, bottom)) = meteor_layer._render(
+                        project, lambda: False, preview=True,
+                        focus=("M", project["sources"][0]["stitch_alignment"]["candidates"][0]["id"]))
+                    np.testing.assert_array_equal(pixels, display[top:bottom, left:right])
                 viewport = MeteorViewportSource(project, native_size=size, preview_seams=seams, layer_only=layer_only)
                 renderer = viewport.renderer(*viewport.context)
                 for left, right in ((0, 7), (122, 128), (60, 68)):

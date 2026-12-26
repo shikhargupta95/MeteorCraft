@@ -333,6 +333,12 @@ class ExportPage(QWidget):
         self.include_base = _InspectorCheckBox(tr("同时导出"), tr("独立全景底图"))
         self.include_base.clicked.connect(lambda checked: self.settings_requested.emit({"include_base": checked}))
         specs.addWidget(self.include_base)
+        self.layer_tiff = _InspectorCheckBox(tr("仅导出"), tr("流星透明层 TIFF"))
+        self.layer_tiff.clicked.connect(lambda checked: self.settings_requested.emit({"layer_only_tiff": checked}))
+        specs.addWidget(self.layer_tiff)
+        self.layer_tiff_note = label(tr("透明层只能叠加在本次导出所用的底图上还原合成图；换图或修改底图后颜色不再一致。"),
+                                     "caption", wrap=True)
+        specs.addWidget(self.layer_tiff_note)
         fields.addWidget(self.group_spec)
         self.ha_choices = {}
         for key, text in {"include_meteors": tr("同时导出流星"), **HA_OUTPUTS}.items():
@@ -597,6 +603,11 @@ class ExportPage(QWidget):
         self.views["meteors"].setVisible(not ha_only)
         self.group_spec.setVisible(group)
         self.include_base.setVisible(not ha_only)
+        layer_tiff = self.context.get("layer_only_tiff", False)
+        self.layer_tiff.setVisible(not ha_only)
+        self.layer_tiff.setChecked(layer_tiff)
+        self.layer_tiff_note.setVisible(layer_tiff and not ha_only)
+        self.include_base.setEnabled(not layer_tiff)
         self.legacy_spec.setVisible(not group)
         if group:
             title = tr("导出 TIFF")
@@ -610,7 +621,8 @@ class ExportPage(QWidget):
             self.group_spec.setEnabled(not self.busy)
             size = self.context.get("size")
             self.dimensions.setText(tr("{v0} × {v1} 像素", v0=size[0], v1=size[1]) if size else tr("待检查"))
-            self.output_rows["base"].setVisible(self.include_base.isChecked())
+            self.output_rows["base"].setVisible(self.include_base.isChecked() and not layer_tiff)
+            self.output_rows["composite"].setVisible(not layer_tiff)
         if group:
             # Keep the image viewport fixed while the optional third delivery row changes.
             self.outputs.setFixedHeight(3 * max(34, self.fontMetrics().height()+16) + 12)

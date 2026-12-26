@@ -167,7 +167,7 @@ def _randomised(starts, ends, rng):
     return turn(starts), turn(ends)
 
 
-def solve(trails, *, samples=2000, randomised=200, seed=0, second=True):
+def solve(trails, *, samples=2000, randomised=200, seed=0, second=True, direction=None):
     """trails: [{id, start (3,), end (3,), sigma (rad), frame (int, optional), directed (bool, optional),
     exposure (s, optional)}] with start and end as ICRS unit rays.
 
@@ -177,6 +177,9 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True):
     residual_deg (per inlier trail), spread_deg, significance (observed, p99), direction_measured,
     antipode (the other intersection, offered when the direction was not measured), star_trails,
     merged (lists of ids voting once), and second (a further radiant among the rest, or None).
+
+    A given `direction` (ICRS unit ray) is taken as the radiant as it is: no search, refinement or
+    significance test, only the same membership test, and only radiant and inliers are returned.
     """
     if not trails:
         return dict(radiant=None, reason="no trails", code="empty", star_trails=[], merged=[], second=None)
@@ -192,6 +195,8 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True):
     groups = [usable[g] for g in merge_tracks(starts[usable], ends[usable],
                                               None if frames is None else frames[usable], sigma[usable])]
     result = _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, samples, randomised)
+    if direction is not None:  # solved first all the same: it leaves rng where the second radiant expects it
+        result = _at(direction, ids, starts, ends, sigma, directed, frames, groups)
     result.update(star_trails=[ids[i] for i in np.flatnonzero(stars)],
                   merged=[[ids[i] for i in g] for g in groups if len(g) > 1])
     result["second"] = None
@@ -201,6 +206,17 @@ def solve(trails, *, samples=2000, randomised=200, seed=0, second=True):
         other = _solve_groups(ids, starts, ends, sigma, directed, frames, rest, rng, samples, randomised)
         result["second"] = other if other["radiant"] is not None else None
     return result
+
+
+def _at(direction, ids, starts, ends, sigma, directed, frames, groups):
+    """Membership of a given radiant, by the test a solved one passes."""
+    radiant = _unit(direction)
+    inliers = []
+    if groups:
+        normal, tol, first, last, known = _votes(starts, ends, sigma, directed, frames, groups)
+        mask = (np.abs(normal @ radiant) <= np.sin(tol)) & _behind(radiant, first, last, known)
+        inliers = [ids[i] for g in np.flatnonzero(mask) for i in groups[g]]
+    return dict(radiant=radiant.tolist(), inliers=inliers)
 
 
 def _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, samples, randomised):

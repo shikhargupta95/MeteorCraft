@@ -164,8 +164,10 @@ class ExportBackend:
             plan = formal.plan_export(project, size_dir)
             deps = plan.signatures
             size = formal.stitch.export_size(plan.native_size, options)
+            layer_only = settings.get("layer_only_tiff", False)
             items = [item for item in output_items("B", size)
-                     if item["key"] != "base" or settings["include_base"]]
+                     if (item["key"] == "meteors" if layer_only
+                         else item["key"] != "base" or settings["include_base"])]
             for item in items:
                 item["bits"] = options["bits"]
             report.update(size=size, items=items, enabled_count=sum(len(row[2]) for row in plan.sources))
@@ -182,6 +184,7 @@ class ExportBackend:
         from meteor_align.export_progress import ExportProgress
         folder = formal.export_pair(plan, options, parent, None, ExportProgress(progress),
                                     cancelled, include_base=settings["include_base"], stage_only=True,
+                                    layer_only=settings.get("layer_only_tiff", False),
                                     **({"rendered_base": request["_rendered_base"]} if "_rendered_base" in request else {}))
         progress(99, 100, tr("正在核验并发布导出文件。"))
         names = export_names.localized(export_names.PAIR)

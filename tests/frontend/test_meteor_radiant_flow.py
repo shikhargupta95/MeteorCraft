@@ -5,6 +5,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 
 import numpy as np
@@ -13,6 +14,7 @@ from PIL import ImageCms
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
+from PyQt5.QtTest import QTest
 
 from meteor_align import external_panorama, stitch_meteor, stitch_meteor_layer
 from meteorcraft_ui.app import ProjectController
@@ -20,7 +22,7 @@ from meteorcraft_ui.application import reference_actions, relative_tools as acti
 from meteorcraft_ui.application.session import ProjectSession
 from meteorcraft_ui.backend.relative_tools import RelativeBackend
 from meteorcraft_ui.qt_runtime import prepare_qt
-from meteorcraft_ui.ui import meteor_lists
+from meteorcraft_ui.ui import meteor_lists, relative_tools as relative_dialogs
 from meteorcraft_ui.ui.window import MainWindow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -169,6 +171,46 @@ class SelectionFlowTests(Flow):
         self.assertEqual(rows[1][4], "没有共同星点")
 
 
+class UserRadiantFlowTests(Flow):
+    def set(self, changes):
+        captured = actions.capture(self.session)
+        project, deps = actions.set_radiant(self.session, captured, changes)
+        with self.session.edit():
+            actions.apply(self.session, captured, project, deps)
+
+    def decisions(self):
+        return [item["decision"] for _, item in sorted(self.candidates().items())]
+
+    def test_a_typed_radiant_outlives_alignment_runs_until_reset(self):
+        self.solve()
+        automatic = self.radiant()
+        self.set({"user": [20., -60.]})
+        self.assertEqual((self.radiant()["ra_deg"], self.radiant()["inliers"]), (20., 1))
+        self.assertEqual(self.decisions().count("accepted"), 1)  # one trail happens to point there
+        self.solve()
+        self.assertEqual(self.radiant()["user"], [20., -60.])
+        self.assertEqual(self.decisions().count("accepted"), 1)  # one trail happens to point there
+        self.assertTrue(self.session.history_step())  # the solve changed nothing, so this undoes the setting
+        self.assertEqual(self.radiant(), automatic)
+        self.assertEqual(self.decisions(), ["accepted"] * 8 + ["rejected"] * 2)
+        self.assertTrue(self.session.history_step(redo=True))
+        self.set({"user": None})
+        self.assertNotIn("user", self.radiant())
+        self.assertEqual(self.decisions(), ["accepted"] * 8 + ["rejected"] * 2)
+
+    def test_the_antipode_pick_is_saved(self):
+        self.solve()
+        first, other = [self.radiant()[k] for k in ("ra_deg", "dec_deg")], self.radiant()["antipode"]
+        self.set({"prefer": other})
+        self.session.save()
+        path = self.session.path
+        self.session.close()
+        self.session.open(path)
+        self.solve()
+        self.assertEqual([self.radiant()[k] for k in ("ra_deg", "dec_deg")], other)
+        self.assertEqual(self.radiant()["antipode"], first)
+
+
 class PageTests(Flow):
     """The inspector's checklists on the real window."""
 
@@ -211,6 +253,60 @@ class PageTests(Flow):
         self.assertEqual(self.candidates()["f09.tif"]["decision"], "accepted")
         self.assertIn("手动选择", self.item(self.lists.candidates, "f09").toolTip())
 
+    def test_ticking_a_new_hand_added_meteor_opens_the_review_instead(self):
+        project = deepcopy(self.session.project)
+        source = next(s for s in project["sources"] if s["path"].endswith("f09.tif"))
+        source["stitch_alignment"]["candidates"][0].update(id="manual:0", decision="pending")
+        self.page.set_project(project)
+        asked, ticked = [], []
+        self.page.stitch_review_requested.disconnect()
+        self.page.stitch_selection_requested.disconnect()
+        self.page.stitch_review_requested.connect(lambda *row: asked.append(row))
+        self.page.stitch_selection_requested.connect(lambda *row: ticked.append(row))
+        item = self.item(self.lists.candidates, "f09")
+        item.setCheckState(QtCore.Qt.Checked)
+        self.assertEqual((asked, ticked), ([(source["id"], "manual:0")], []))
+        self.assertEqual(self.item(self.lists.candidates, "f09").checkState(), QtCore.Qt.Unchecked)
+
+    def test_the_review_opened_from_the_list_renders_through_the_app(self):
+        captured = actions.capture(self.session)
+        project = deepcopy(captured[2])
+        source = next(s for s in project["sources"] if s["path"].endswith("f09.tif"))
+        source["stitch_alignment"]["candidates"][0].update(id="manual:0", decision="pending")
+        actions.apply(self.session, captured, project)
+        self.controller._refresh()
+        opened, calls = [], []
+
+        class Dialog:
+            def exec_(self):
+                return 0
+
+            def deleteLater(self):
+                pass
+
+        def warm_up(*args):
+            calls.append("warm")
+            worker = opened_preview[0]
+            cancelled = Event()
+            cancelled.set()
+            with self.assertRaises(InterruptedError):
+                worker(source["id"], [], "manual:0", cancelled.is_set)
+
+        opened_preview = []
+
+        def init(dialog, parent, backend, reference, target, load, commit, state, preview, warm):
+            opened.append(target)
+            opened_preview.append(preview)
+            warm(lambda: False)
+            preview(source["id"], [], "manual:0", lambda: False)
+
+        Dialog.__init__ = init
+        with patch.object(relative_dialogs, "StitchReviewDialog", Dialog), \
+                patch.object(stitch_meteor_layer, "warm_region_preview", warm_up), \
+                patch.object(stitch_meteor_layer, "region_preview", lambda *args: calls.append(args[3])):
+            self.item(self.lists.candidates, "f09").setCheckState(QtCore.Qt.Checked)
+        self.assertEqual((opened, calls), ([(source["id"], "manual:0")], ["warm", "manual:0"]))
+
     def test_a_refused_tick_is_taken_back(self):
         self.controller.busy = True
         self.item(self.lists.candidates, "f00").setCheckState(QtCore.Qt.Unchecked)
@@ -240,6 +336,37 @@ class PageTests(Flow):
         self.page.alignment_requested.connect(lambda: requested.append(True))
         self.lists.retry.click()
         self.assertEqual(requested, [True])
+
+
+    def test_radiant_controls_recompute_in_the_background(self):
+        self.assertTrue(self.lists.automatic.isHidden())
+        self.assertFalse(self.lists.use_antipode.isHidden())
+        self.assertAlmostEqual(self.lists.ra.value(), self.radiant()["ra_deg"], delta=.01)
+        self.lists.ra.setValue(20)
+        self.page.set_project(self.session.project)  # a refresh keeps what is being typed
+        self.assertEqual(self.lists.ra.value(), 20)
+        self.lists.dec.setValue(-60)
+        self.lists.set_position.click()
+        self.finish()
+        self.assertEqual(self.radiant()["user"], [20., -60.])
+        self.assertIn("手动设置", self.lists.summary.text())
+        self.assertFalse(self.lists.automatic.isHidden())
+        self.assertEqual(self.item(self.lists.candidates, "f00").checkState(), QtCore.Qt.Unchecked)
+        self.lists.automatic.click()
+        self.finish()
+        self.assertNotIn("user", self.radiant())
+        other = self.radiant()["antipode"]
+        self.lists.use_antipode.click()
+        self.finish()
+        self.assertEqual(self.radiant()["prefer"], other)
+        self.assertIn("按你的选择", self.lists.summary.text())
+
+    def finish(self):
+        for _ in range(3000):
+            if self.controller.relative_tools.worker is None:
+                return
+            QTest.qWait(10)
+        self.fail("radiant worker did not finish")
 
 
 if __name__ == "__main__":

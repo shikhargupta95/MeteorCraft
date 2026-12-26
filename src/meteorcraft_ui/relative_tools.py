@@ -4,7 +4,7 @@ from meteor_align.i18n import tr
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 
 from PyQt5 import QtCore, QtWidgets as W
 
@@ -143,6 +143,7 @@ class RelativeTools(QtCore.QObject):
 
     def review_stitch(self, source_id, candidate_id=""):
         from meteor_align import stitch_meteor
+        from meteor_align.stitch_meteor_layer import region_preview, warm_region_preview
         from .ui.relative_tools import StitchReviewDialog
         try:
             captured = self._capture()
@@ -173,8 +174,27 @@ class RelativeTools(QtCore.QObject):
                 captured = actions.capture(self.session)
                 self.controller._refresh()
 
+            cache = {}  # the decoded base and sky mask, for as long as the dialog is open
+
+            lock = Lock()  # a preview asked for during the warm-up waits for it instead of repeating it
+
+            def locked(cancelled, work):
+                while not lock.acquire(timeout=.1):
+                    stitch_meteor.check(cancelled)
+                try:
+                    return work()
+                finally:
+                    lock.release()
+
+            def preview(key, rows, candidate, cancelled):
+                return locked(cancelled, lambda: region_preview(
+                    captured[2], key, rows, candidate, cancelled, cache))
+
+            def warm(cancelled):
+                locked(cancelled, lambda: warm_region_preview(captured[2], cancelled, cache))
+
             dialog = StitchReviewDialog(self.window, backend, reference, (source_id, candidate_id),
-                                        load_source, commit, page.stitch_review_state)
+                                        load_source, commit, page.stitch_review_state, preview, warm)
             try:
                 if dialog.exec_() == W.QDialog.Accepted:
                     if page.dialog.isVisible():
@@ -187,6 +207,20 @@ class RelativeTools(QtCore.QObject):
             finally:
                 dialog.deleteLater()
         except (KeyError, OSError, ValueError, actions.ProjectError) as error:
+            self.window.show_error(str(error))
+
+    def set_radiant(self, changes):
+        try:
+            captured = self._capture()
+
+            def complete(result):
+                with self.session.edit():
+                    actions.apply(self.session, captured, *result)
+                self.controller._refresh()
+
+            self._launch(captured, tr("计算流星辐射点"),
+                         lambda cancelled, progress: actions.set_radiant(self.session, captured, changes), complete)
+        except Exception as error:
             self.window.show_error(str(error))
 
     def select_candidate(self, source_id, candidate_id, selected):

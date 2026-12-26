@@ -2710,5 +2710,20 @@
  "相对叠加_RGBA.tif": "relative_overlay_RGBA.tif",
  "相对叠加_mask.tif": "relative_overlay_mask.tif",
  "流星双图-": "meteor_pair-",
- "流星小样-": "meteor_sample-"
+ "流星小样-": "meteor_sample-",
+ "仅导出": "Export only",
+ "流星透明层 TIFF": "the meteor layer TIFF",
+ "透明层只能叠加在本次导出所用的底图上还原合成图；换图或修改底图后颜色不再一致。": "This layer reproduces the composite only over the exact base used for this export. Over a different or edited base the colours will not match.",
+ "手动设置的辐射点 {position}": "Radiant set by hand: {position}",
+ "成员 {inliers} 条 / 候选 {count} 条": "{inliers} members / {count} candidates",
+ "方向未测定，已按你的选择；另一个对跖点：{position}": "Direction not measured; your pick is used. The other antipode: {position}",
+ "按此辐射点选择": "Select by this radiant",
+ "改用对跖点": "Use the antipode",
+ "恢复自动辐射点": "Back to automatic radiant",
+ "该选区超出底图范围，不会出现在合成图中。": "This selection is outside the base and will not appear in the composite.",
+ "该原片就是底图，轨迹已在底图中，不会重复合成。": "This frame is the base itself. Its trail is already in the base and is not composited again.",
+ "正在生成合成预览…": "Rendering the composite preview…",
+ "该轨迹完全被前景遮挡，合成图中看不到。": "The foreground hides this trail completely; it will not show in the composite.",
+ "保留后的合成效果（与导出相同的渲染，按预览尺寸）。": "The composite with this trail kept (same rendering as export, at preview size).",
+ "手动添加的流星请先查看合成预览，再点一次应用确认。": "Check the composite preview of the hand-added meteor, then apply again to confirm."
 }

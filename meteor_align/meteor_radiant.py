@@ -124,6 +124,11 @@ def _in_sky(ray, chart, to_icrs, mask):
     return bool(mask[round(float(y)), round(float(x))] > 127)
 
 
+def _ray(ra_dec):
+    ra, dec = np.radians(ra_dec)
+    return np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+
+
 def resolve_antipode(result, chart, to_icrs, mask):
     """(radiant, other or None): the direction above the base's horizon, when the base can tell."""
     first = np.asarray(result["radiant"])
@@ -182,12 +187,13 @@ def _reason(result):
     return tr("没有可用的轨迹。")
 
 
-def select(aligned, participating, chart, mask=None, **options):
+def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, **options):
     """Solve the radiant over every candidate of `aligned` and write the automatic selection.
 
     `aligned` are sources with a current stitch_alignment (changed in place), `participating` all
-    enabled meteor sources (for capture order), `mask` the base's sky mask. Returns the record
-    stored on the project.
+    enabled meteor sources (for capture order), `mask` the base's sky mask. `user` is a radiant
+    [RA, Dec] the user set, used instead of solving; `prefer` the one they picked of an unresolved
+    antipode pair. Returns the record stored on the project, which carries both for the next run.
     """
     log = logging.getLogger(__name__)
     models = [source["stitch_alignment"] for source in aligned]
@@ -205,17 +211,28 @@ def select(aligned, participating, chart, mask=None, **options):
             if found:
                 number, exposure = frames[source_id]
                 trails.append(dict(found, id=index, frame=number, exposure=exposure, directed=False))
-    result = radiant.solve(trails, **options)
+    result = radiant.solve(trails, direction=None if user is None else _ray(user), **options)
     stars = set(result.get("star_trails", ()))
     record = dict(found=result["radiant"] is not None, candidates=len(rows), trails=len(trails),
                   merged=len(result.get("merged", ())), star_trails=len(stars))
+    record.update({key: list(value) for key, value in (("user", user), ("prefer", prefer)) if value is not None})
     main = second = None
     if record["found"]:
-        main, other = resolve_antipode(result, chart, to_icrs, mask)
-        ra, dec = _radec(main)
-        record.update(ra_deg=ra, dec_deg=dec, sigma_deg=list(result["sigma_deg"]), inliers=len(result["inliers"]),
-                      observed=result["significance"]["observed"], p99=result["significance"]["p99"],
-                      antipode=None if other is None else _radec(other))
+        if user is None:
+            main, other = resolve_antipode(result, chart, to_icrs, mask)
+            # The solver's sign is arbitrary, so a picked direction is matched by position, not order.
+            if other is not None and prefer is not None:
+                if _ray(prefer) @ other > _ray(prefer) @ main:
+                    main, other = other, main
+                record["picked"] = True
+            ra, dec = _radec(main)
+            record.update(ra_deg=ra, dec_deg=dec, sigma_deg=list(result["sigma_deg"]),
+                          observed=result["significance"]["observed"], p99=result["significance"]["p99"],
+                          antipode=None if other is None else _radec(other))
+        else:
+            main = np.asarray(result["radiant"])
+            record.update(ra_deg=float(user[0]), dec_deg=float(user[1]))
+        record["inliers"] = len(result["inliers"])
         if result["second"]:
             second = result["second"]
             ra, dec = _radec(resolve_antipode(second, chart, to_icrs, mask)[0])

@@ -2,7 +2,7 @@
 from pathlib import PureWindowsPath
 
 from PyQt5.QtCore import pyqtSignal
-from PyQt5.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QDoubleSpinBox, QGridLayout, QPushButton, QVBoxLayout, QWidget
 
 from meteor_align.i18n import tr
 from .checklist import CheckList
@@ -25,12 +25,18 @@ def _position(ra_dec):
 def radiant_summary(radiant):
     if not radiant["found"]:
         return tr("未找到辐射点，未自动选择：{reason}", reason=radiant.get("reason", ""))
-    lines = [tr("辐射点 {position} ± {sigma:.1f}°", position=_position((radiant["ra_deg"], radiant["dec_deg"])),
-                sigma=radiant["sigma_deg"][0]),
-             tr("成员 {inliers} 条 / 候选 {count} 条 · 随机轨迹第 99 百分位 {p99:.0f}",
-                inliers=radiant["inliers"], count=radiant["candidates"], p99=radiant["p99"])]
+    position = _position((radiant["ra_deg"], radiant["dec_deg"]))
+    if radiant.get("user"):
+        lines = [tr("手动设置的辐射点 {position}", position=position),
+                 tr("成员 {inliers} 条 / 候选 {count} 条", inliers=radiant["inliers"], count=radiant["candidates"])]
+    else:
+        lines = [tr("辐射点 {position} ± {sigma:.1f}°", position=position, sigma=radiant["sigma_deg"][0]),
+                 tr("成员 {inliers} 条 / 候选 {count} 条 · 随机轨迹第 99 百分位 {p99:.0f}",
+                    inliers=radiant["inliers"], count=radiant["candidates"], p99=radiant["p99"])]
     if radiant.get("antipode"):
-        lines.append(tr("方向未测定，也可能是对跖点：{position}", position=_position(radiant["antipode"])))
+        other = _position(radiant["antipode"])
+        lines.append(tr("方向未测定，已按你的选择；另一个对跖点：{position}", position=other) if radiant.get("picked")
+                     else tr("方向未测定，也可能是对跖点：{position}", position=other))
     second = radiant.get("second")
     if second:
         lines.append(tr("第二辐射点 {position}（{count} 条，未自动选中）",
@@ -95,6 +101,7 @@ class MeteorLists(QWidget):
     candidate_toggled = pyqtSignal(str, str, bool)
     frame_toggled = pyqtSignal(str, bool)
     retry_requested = pyqtSignal()
+    radiant_requested = pyqtSignal(dict)  # {"user": [RA, Dec] or None} or {"prefer": [RA, Dec]}
 
     def __init__(self):
         super().__init__()
@@ -104,6 +111,28 @@ class MeteorLists(QWidget):
         self.summary = label(role="caption", wrap=True)
         self.summary.setToolTip(tr("勾选决定哪些流星进入合成。未计入天顶引力与周日光行差（通常小于 1°）。"))
         radiant.addWidget(self.summary)
+        self._radiant = self._shown_position = None
+        entry = QGridLayout()
+        self.ra, self.dec = QDoubleSpinBox(), QDoubleSpinBox()
+        for row, (field, name, low, high) in enumerate(((self.ra, tr("赤经（°）"), 0, 360),
+                                                        (self.dec, tr("赤纬（°）"), -90, 90))):
+            field.setRange(low, high)
+            field.setDecimals(2)
+            field.setAccessibleName(name)
+            entry.addWidget(label(name, "caption"), row, 0)
+            entry.addWidget(field, row, 1)
+        entry.setColumnStretch(1, 1)
+        radiant.addLayout(entry)
+        self.set_position = QPushButton(tr("按此辐射点选择"))
+        self.use_antipode = QPushButton(tr("改用对跖点"))
+        self.automatic = QPushButton(tr("恢复自动辐射点"))
+        for button, action in (
+                (self.set_position, lambda: {"user": [self.ra.value(), self.dec.value()]}),
+                (self.use_antipode, lambda: {"prefer": self._radiant["antipode"]}),
+                (self.automatic, lambda: {"user": None})):
+            set_action_height(button)
+            button.clicked.connect(lambda _, action=action: self.radiant_requested.emit(action()))
+            radiant.addWidget(button)
         self.candidates = CheckList(tr("流星候选"))
         radiant.addWidget(self.candidates)
         outer.addWidget(self.radiant_card)
@@ -125,6 +154,15 @@ class MeteorLists(QWidget):
         self.candidates.setVisible(bool(rows))
         self.summary.setText(radiant_summary(radiant) if radiant else "")
         self.summary.setVisible(bool(radiant))
+        self._radiant = radiant
+        record = radiant or {}
+        position = ((record["ra_deg"], record["dec_deg"]) if record.get("found") else record.get("user"))
+        if position and position != self._shown_position:  # a refresh must not overwrite what is being typed
+            self.ra.setValue(position[0])
+            self.dec.setValue(position[1])
+        self._shown_position = position
+        self.use_antipode.setVisible(bool(record.get("antipode")))
+        self.automatic.setVisible(bool(record.get("user")))
         self.radiant_card.setVisible(bool(rows or radiant))
         self.frames.set_rows(frame_rows(photos))
         self.frames_card.setVisible(bool(photos))

@@ -462,7 +462,102 @@ def straight_layer(base, composite, layer):
     layer[visible,:3] = np.rint(original[visible]+brightening[visible]*(maximum/opacity[visible,None])).clip(0,maximum)
 
 
-def _render(project, cancelled, *, preview=False, occluded=None, outside=None, in_base=None, layer_only=False):
+def _focus_window(polygon, model, size):
+    """A candidate's projected box plus some surroundings, as (left, top, right, bottom)."""
+    boxes, _ = projected_regions(polygon, model, size)
+    if not boxes:
+        raise ValueError(tr("该选区超出底图范围，不会出现在合成图中。"))
+    low = np.min([box[0] for box in boxes], axis=0)
+    high = np.max([box[1] for box in boxes], axis=0)
+    margin = max(80, int((high - low).max()) // 4)
+    return (*np.maximum(low - margin, 0).tolist(), *np.minimum(high + margin, size).tolist())
+
+
+def _window_tiles(polygon, model, boxes, window):
+    """The full render's own sample tiles that can show in `window`, each as its own box.
+
+    Keeping the tile grid keeps the pixels identical: the inversion stops per tile.
+    """
+    left, top, right, bottom = window
+    edges = np.concatenate([np.linspace(a, b, max(2, int(np.linalg.norm(a-b)/4)+2))
+                            for a, b in zip(polygon, np.roll(polygon, -1, axis=0))])
+    outline = forward(edges, model)
+    near = np.zeros((bottom-top, right-left), np.uint8)
+    if np.isfinite(outline).all():
+        period = _wrap_period(model)
+        shifts = (0,)
+        if period is not None:
+            outline[:, 0] = np.unwrap(outline[:, 0], period=period)
+            shifts = (-period, 0, period)
+        for shift in shifts:
+            cv2.fillPoly(near, [np.rint(outline + [shift-left, -top]).astype(np.int32)], 1)
+        reach = 7
+    else:  # partly past a photo's lens range: the outline cannot be filled, so place the inside points
+        low = np.floor(polygon.min(axis=0)).astype(int)
+        inside = np.zeros(tuple((np.ceil(polygon.max(axis=0)).astype(int) - low + 1)[::-1]), np.uint8)
+        cv2.fillPoly(inside, [np.rint(polygon - low).astype(np.int32)], 1)
+        points = forward(np.concatenate([np.argwhere(inside[::2, ::2])[:, ::-1]*2 + low, edges]), model)
+        x, y = np.rint(points[np.isfinite(points).all(axis=1)] - [left, top]).astype(int).T
+        keep = (x >= 0) & (x < right-left) & (y >= 0) & (y < bottom-top)
+        near[y[keep], x[keep]] = 1
+        reach = 15
+    near = cv2.dilate(near, np.ones((reach, reach), np.uint8))
+    tiles = []
+    for x, y, width, height in _sample_tiles(boxes):
+        x0, y0 = max(x, left), max(y, top)
+        x1, y1 = min(x+width, right), min(y+height, bottom)
+        if x0 < x1 and y0 < y1 and near[y0-top:y1-top, x0-left:x1-left].any():
+            tiles.append((np.array([x, y]), np.array([x+width, y+height])))
+    return tiles
+
+
+def _load_base(record, preview, cancelled, cache):
+    """The decoded RGBA base with its colour data, kept in `cache` when the caller gives one."""
+    key = "base", tuple(record["image_signature"])
+    if cache is not None and key in cache:
+        return cache[key]
+    external = record.get("flavor") == "external"
+    reference = record["image"]
+    with tifffile.TiffFile(reference) as tif:
+        page = tif.pages[0]
+        base_icc, transfer = meteor_profile(page, external)
+        options = tiff_color_options(page)
+        if preview and external:
+            from .external_tiff import preview_rgba
+            base = preview_rgba(reference, page, cancelled)
+        else:
+            base = normalize(page.asarray(), associated=associated_alpha(page))
+    if base.shape[2] == 3:
+        base = np.dstack((base,np.full(base.shape[:2],65535,np.uint16)))
+    loaded = base, base_icc, transfer, options
+    if cache is not None:  # exports keep no second reference to a base that may be huge
+        cache[key] = loaded
+    return loaded
+
+
+def _load_sky(project, preview, cache):
+    meta = project["meteorcraft_ui"]
+    mask = meta.get("target_sky_mask") or {}
+    key = ("sky", tuple(meta["selected_reference"]["image_signature"]), mask.get("digest"),
+           (mask.get("clouds") or {}).get("digest"))
+    if cache is not None and key in cache:
+        return cache[key]
+    sky = target_sky.load_meteor_mask(project, formal=not preview)
+    if cache is not None:
+        cache[key] = sky
+    return sky
+
+
+def warm_region_preview(project, cancelled, cache):
+    """Fill `cache` before the first region preview: decoding the base dominates its time."""
+    _load_base(project["meteorcraft_ui"]["selected_reference"], True, cancelled, cache)
+    _load_sky(project, True, cache)
+
+
+def _render(project, cancelled, *, preview=False, occluded=None, outside=None, in_base=None, layer_only=False,
+            focus=None, cache=None):
+    """`focus` (preview only) is (source id, candidate id): render just the window around that candidate,
+    and return (pixels, window). `cache` is a dict the caller keeps to reuse the decoded base and sky mask."""
     from .stitch_meteor import check_migrated_sources
     check_migrated_sources(project)
     record = project["meteorcraft_ui"]["selected_reference"]
@@ -479,21 +574,20 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
     observed = [*deps, record["image_signature"]]
     if effect:
         observed.extend(effect_inputs(effect))
-    with tifffile.TiffFile(reference) as tif:
-        page = tif.pages[0]
-        base_icc, transfer = meteor_profile(page, external)
-        options = tiff_color_options(page)
-        if preview and external:
-            from .external_tiff import preview_rgba
-            base = preview_rgba(reference, page, cancelled)
-        else:
-            base = normalize(page.asarray(), associated=associated_alpha(page))
+    base, base_icc, transfer, options = _load_base(record, preview, cancelled, cache)
     transform = None
     if tuple(record["size"]) != base.shape[1::-1]:
         from .external_tiff import coordinates
         transform = coordinates(record["size"], base.shape[1::-1])
-    if base.shape[2] == 3:
-        base = np.dstack((base,np.full(base.shape[:2],65535,np.uint16)))
+    canvas = base.shape[1::-1]
+    window = (0, 0, *canvas)
+    if focus is not None:
+        row = next(r for r in project["sources"] if r["id"] == focus[0])
+        model = row["stitch_alignment"]
+        candidate = next(c for c in model["candidates"] if c["id"] == focus[1])
+        window = _focus_window(candidate.get("outline", candidate["source"]),
+                               model if transform is None else resized_model(model, canvas), canvas)
+        base = base[window[1]:window[3], window[0]:window[2]]
     composite = base.copy()
     layer = np.zeros_like(base)
     accepted = 0
@@ -514,22 +608,26 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
                 in_base.extend(f"{row['id']} · {c.get('id','流星')}" for c in chosen)
             continue
         if sky is None:
-            sky = target_sky.load_meteor_mask(project, formal=not preview)
+            sky = _load_sky(project, preview, cache)
         if not current_alignment(row, binding(row["path"], reference), identity):
             raise ValueError(tr("{v0} 的定位已变化，请重新检查。", v0=row['id']))
         if transform is not None:
-            model = resized_model(model, base.shape[1::-1])
+            model = resized_model(model, canvas)
         observed.append(row["binding"][1])
         check(cancelled)
         source = None
         for candidate in chosen:
             polygon = candidate.get("outline",candidate["source"])
             accepted += 1
-            boxes, clipped = projected_regions(polygon, model, base.shape[1::-1])
+            boxes, clipped = projected_regions(polygon, model, canvas)
             if not boxes:
                 if outside is not None:
                     outside.append(f"{row['id']} · {candidate.get('id','流星')}")
                 continue
+            if focus is not None:
+                boxes = _window_tiles(np.asarray(polygon, dtype=float), model, boxes, window)
+                if not boxes:
+                    continue
             if source is None:
                 with tifffile.TiffFile(row["path"]) as tif:
                     page = tif.pages[0]
@@ -538,7 +636,7 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
             visible = False
             before_mask = after_mask = False
             for area,alpha,flux in _resample(polygon,source,model,source_icc,base_icc,
-                                             transfer,base.shape[1::-1],cancelled,
+                                             transfer,canvas,cancelled,
                                              boxes=boxes):
                 if np.any(alpha > 0):
                     visible = True
@@ -547,8 +645,10 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
                     if not clipped and np.any(alpha > 0):
                         has_unclipped_sky = True
                     after_mask |= bool(np.any(flux > 0))
+                    if focus is not None:  # a tile can reach past the window
+                        area, alpha, flux = _into_window(area, alpha, flux, window)
                     blend_signal(base[area], composite[area], layer[area], alpha, flux, transfer)
-            if not visible and not clipped:
+            if focus is None and not visible and not clipped:
                 raise ValueError(tr("{v0} 的选区没有覆盖输出像素。", v0=row['id']))
             had_visible_signal |= before_mask
             if occluded is not None and before_mask and not after_mask:
@@ -564,9 +664,10 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
                 area = slice(top,top+128)
                 straight_layer(base[area],composite[area],layer[area])
         if effect and not layer_only:
-            composite = overlay(enhanced(base, effect, (0, 0, *base.shape[1::-1]), transform), layer)
+            composite = overlay(enhanced(base, effect, window, transform), layer)
         output = layer if layer_only else composite
-        return display_meteor_pixels(output, base_icc, transfer)
+        pixels = display_meteor_pixels(output, base_icc, transfer)
+        return pixels if focus is None else (pixels, window)
     if not accepted:
         raise ValueError(tr("保留的流星都来自底图本身的原片，轨迹已在底图中，没有可合成的流星。") if skipped
                          else tr("请先在流星原片上确认至少一个保留选区。"))
@@ -578,6 +679,33 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
     if effect:
         composite = overlay(enhanced(base, effect, (0, 0, *base.shape[1::-1]), transform), layer)
     return layer, composite, options, observed
+
+
+def _into_window(area, alpha, flux, window):
+    left, top, right, bottom = window
+    rows, columns = area
+    y0, y1 = max(rows.start, top), min(rows.stop, bottom)
+    x0, x1 = max(columns.start, left), min(columns.stop, right)
+    part = np.s_[y0-rows.start:y1-rows.start, x0-columns.start:x1-columns.start]
+    return np.s_[y0-top:y1-top, x0-left:x1-left], alpha[part], flux[part]
+
+
+def region_preview(project, source_id, candidates, candidate_id, cancelled, cache):
+    """The composite preview around one candidate as if it were kept, before the user confirms it (R11).
+
+    `candidates` are the source's rows as edited, not yet saved. Returns (pixels, occluded): the same
+    pixels as that window of `preview_composite`.
+    """
+    record = project["meteorcraft_ui"]["selected_reference"]
+    rows = [dict(item, decision="accepted") if item["id"] == candidate_id else item for item in candidates]
+    sources = [{**row, "stitch_alignment": {**row["stitch_alignment"], "candidates": rows}}
+               if row["id"] == source_id else row for row in project["sources"]]
+    if is_base_frame(next(row for row in sources if row["id"] == source_id), record):
+        raise ValueError(tr("该原片就是底图，轨迹已在底图中，不会重复合成。"))
+    occluded = []
+    pixels, _ = _render({**project, "sources": sources}, cancelled, preview=True, occluded=occluded,
+                        focus=(source_id, candidate_id), cache=cache)
+    return pixels, f"{source_id} · {candidate_id}" in occluded
 
 
 def preview_composite(project, cancelled, *, occluded=None, outside=None, in_base=None, layer_only=False):
