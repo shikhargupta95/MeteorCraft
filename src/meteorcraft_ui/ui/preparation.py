@@ -3,6 +3,7 @@ from meteor_align.i18n import tr
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..application.panorama import PROJECTION_LABELS
+from .checklist import CheckList
 from .materials import detail_group
 from .motion import highlight, reveal
 from .panorama import ImageView
@@ -341,6 +342,10 @@ class PanoramaPreparation(QtCore.QObject):
         self.export_button = QtWidgets.QPushButton(tr("导出全景图…"))
         self.export_button.hide()
         options.addWidget(self.export_button)
+        self.photos_card, photos_layout = detail_group(tr("参与照片"))
+        options.addWidget(self.photos_card)
+        self.photos = CheckList(tr("参与照片"))
+        photos_layout.addWidget(self.photos)
         self.materials = QtWidgets.QPushButton(tr("返回素材页"))
         set_action_height(self.materials)
         self.materials.clicked.connect(lambda: parent._navigate("materials"))
@@ -418,6 +423,8 @@ class PanoramaPreparation(QtCore.QObject):
         self.switch_canvas.setText(tr("使用素材拼接底图") if external else tr("查看已采用的外部全景"))
         self.switch_canvas.setEnabled(not busy)
         self.mode_card.setVisible(not external)
+        self.photos_card.setVisible(not external and self.photos.count() > 0)
+        self.photos.setEnabled(not busy)
         self.start.setVisible(not external and count >= 2)
         show_tools = not external and count >= 2
         self.canvas_tools_bar.setVisible(show_tools)

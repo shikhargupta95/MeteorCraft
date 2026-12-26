@@ -122,6 +122,7 @@ class StitchWorker(QtCore.QThread):
         self.preview_tiff = None
         self.chosen = ""
         self.composition = self.native_size = None
+        self.colour_outliers = None
         self.error = ""
 
     def run(self):
@@ -180,6 +181,7 @@ class StitchWorker(QtCore.QThread):
                         self.source_profile_name = result.get('source_profile_name')
                         self.preview_tiff = Path(result["tiff"]).read_bytes()
                         self.chosen = result["projection"]
+                        self.colour_outliers = result.get("colour_outliers", [])
                         self.composition = result["composition"]
                         self.native_size = result["native_size"]
                         if self.preview_seams is not None:
@@ -253,11 +255,13 @@ class StitchController(QtCore.QObject):
         self.source_profile_name = None
         self.preview_tiff = None
         self.outcome = None
+        self.colour_outliers = None  # None: no verdict; []: the preview has no outliers
         self.preview_seams = None
         self.page.mode.activated.connect(self.set_mode)
         self.page.projection.activated.connect(self.set_projection)
         self.page.start.clicked.connect(self.start)
         self.page.export_button.clicked.connect(self.choose_export)
+        self.page.photos.toggled.connect(self._toggle_photo)
         owner.window.cancel_processing_requested.connect(self.cancel)
         owner.window.settings_project_busy_changed.connect(self.busy_changed)
         from meteor_align import storage
@@ -389,7 +393,8 @@ class StitchController(QtCore.QObject):
             record = generated_image(session, (None, session.path), tiff, framed,
                                      [row[:3] for row in self.geometry_key[1]])
             record.update(mode="surround", projection="surround", rotation=angle, native_size=list(native),
-                          source_profile=self.source_profile_name, rotation_ready=True)
+                          source_profile=self.source_profile_name, rotation_ready=True,
+                          colour_outliers=self.colour_outliers)
             if original_record:
                 record["rotation_origin"] = original_record
             seams = None
@@ -522,7 +527,7 @@ class StitchController(QtCore.QObject):
             self.source_profile_name = None
             self.preview_tiff = None
             self.preview_image = None
-            self.outcome = None
+            self.outcome = self.colour_outliers = None
             self.composition = self.native_size = None
             self.view_key = view
             self._restore_preview(project, signatures, mode, projection)
@@ -533,16 +538,43 @@ class StitchController(QtCore.QObject):
             if self.preview_seams is not None and self.preview_seams.owners is not None
             else tr("生成融合预览并取得当前构图接缝后，可按住左键查看原片细节。"))
         self.controls = mode, projection, len(paths)
+        self._show_photos(project)
         self.page.update(*self.controls, self.owner.busy, self._display_outcome(),
                          can_export=self.composition is not None)
 
     def _display_outcome(self):
         from meteor_align.desktop_stitch import mercator_notice
-        notice = mercator_notice(self.composition)
-        if self.outcome and notice:
+        notices = [mercator_notice(self.composition)]
+        if self.colour_outliers:
+            names = "、".join(Path(row["path"]).stem for row in self.colour_outliers)
+            notices.append(tr("色彩异常原片：{names}", names=names))
+        notices = list(filter(None, notices))
+        if self.outcome and notices:
             title, message = self.outcome
-            return title, message + ' · ' + notice
+            return title, ' · '.join((message, *notices))
         return self.outcome
+
+    def _show_photos(self, project):
+        shares = {Path(row["path"]).resolve(): row["share"] for row in self.colour_outliers or ()}
+        rows = []
+        for source in project.get("sources", []):
+            if source.get("usage") not in ("base", "both"):
+                continue
+            path = Path(source["path"])
+            checked = bool(source.get("base_enabled", source.get("enabled", True)))
+            share = shares.get(path.resolve())
+            status = ("neutral" if self.colour_outliers is None or not checked
+                      else "ok" if share is None else "warning")
+            tip = str(path)
+            if status == "warning":
+                tip = tr("色彩与相邻原片不一致，涉及 {percent}% 的重叠区域", percent=round(share * 100)) + "\n" + tip
+            rows.append((source["id"], path.name, checked, status, tip))
+        self.page.photos.set_rows(rows)
+
+    def _toggle_photo(self, source_id, checked):
+        # Same request as the Materials table, so both views show one participation flag.
+        self.owner.window.material_enabled_requested.emit(source_id, "base", checked)
+        self._show_photos(self.owner.session.project or {})  # a refused change must not stay ticked
 
     def _restore_preview(self, project, signatures, mode, projection):
         from meteor_align.desktop_stitch import _Native, _native_size, _export_layout, _composition_parts, _panorama_fields
@@ -597,6 +629,7 @@ class StitchController(QtCore.QObject):
             self.composition, self.native_size = composition, tuple(native)
             self.source_profile_name = record.get("source_profile")
             self.frame_record = record
+            self.colour_outliers = record.get("colour_outliers")
             from meteor_align.preview_seams import PreviewSeams
             archive = None
             if record.get("preview_ownership"):
@@ -781,6 +814,7 @@ class StitchController(QtCore.QObject):
             from meteor_align.desktop_stitch import _composition_parts
             if _composition_parts(self.composition)[-1]:
                 self.worker.replay_geometry = self.composition, self.native_size, self.source_profile_name
+                self.worker.colour_outliers = self.colour_outliers  # same composition, not re-checked
         self.worker.previous_frame = self.page.view._source_image, self.page.view.frame_scale
         self.worker.rotation = angle
         self.preview_percent = 1
@@ -849,6 +883,7 @@ class StitchController(QtCore.QObject):
             self.preview_image = worker.image
             self.source_profile_name = worker.source_profile_name
             self.preview_tiff = worker.preview_tiff
+            self.colour_outliers = worker.colour_outliers
             if not worker.reused_alignment:
                 self.owner.session.store_camera_solution({
                     "solver": worker.solver, "sources": [list(item) for item in self.geometry_key[1]],
@@ -865,7 +900,7 @@ class StitchController(QtCore.QObject):
                                          worker.composition, [row[:3] for row in self.geometry_key[1]])
                 self.frame_record = dict(record, mode=self.view_key[1], projection=self.view_key[2],
                     rotation=worker.rotation, rotation_ready=True, native_size=list(worker.native_size),
-                    source_profile=worker.source_profile_name)
+                    source_profile=worker.source_profile_name, colour_outliers=worker.colour_outliers)
                 if self.preview_seams is not None and self.preview_seams.owners is not None:
                     from .application.reference_actions import save_preview_ownership
                     try:
