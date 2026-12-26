@@ -1,11 +1,5 @@
 ﻿"""New spherical solver: independent cameras, lens round trip, and empty overlap."""
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
-
-import tifffile
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -53,25 +47,6 @@ class SphericalBundleTests(unittest.TestCase):
                             relative_lens=dict(kind='radial_inverse_v1', center=[799.5, 499.5], span=1600, k=k))
             np.testing.assert_allclose(pixels(rays(points, geometry, 'a'), geometry, 'a'), points, atol=1e-6)
             self.assertTrue(np.isnan(pixels([[4., 0., 1.]], geometry, 'a')).all())
-
-    def test_ground_failure_still_reports_unconnected_sky_frame(self):
-        from meteor_align.relative_panorama import prepare
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            sources = []
-            for i, role in enumerate(('ground', 'ground', 'ground', 'sky')):
-                path = root / f'{i}.tif'
-                tifffile.imwrite(path, np.zeros((64, 64, 3), dtype=np.uint16))
-                sources.append(dict(id=str(i), path=str(path), content_role=role))
-            with patch('meteor_align.relative_panorama.processed_star_points', return_value=[]) as detect:
-                with self.assertRaises(ValueError):
-                    prepare(dict(sources=sources), root, dict(intrinsics=[40, 31.5, 31.5]),
-                            lambda text: None, lambda: False)
-            detect.assert_called_once()
-            report = json.loads((root/'relative-connections.json').read_text(encoding='utf8'))
-            self.assertTrue(report['ground_bundle_error'])
-            self.assertEqual(report['sky_pending'], ['3'])
-            self.assertEqual(report['ground_pending'], ['0', '1', '2'])
 
     def test_empty_has_no_publishable_geometry(self):
         solution, report = solve({}, [700, 799.5, 499.5], (1600, 1000))

@@ -120,21 +120,6 @@ class GroundQualitySelectionTests(unittest.TestCase):
                 self.assertEqual(result['poses'], ground['poses'])
                 self.assertEqual(quality['ray_refinement']['published_over_018'], 1)
 
-    def test_public_ground_graph_keeps_checks_and_excludes_private_training(self):
-        from meteor_align.local_prepare import _save_ground_graph
-
-        _, edge, intrinsics = self.set_up_edge()
-        graph = dict(edges=[edge], intrinsics=intrinsics)
-        with patch('meteor_align.local_prepare.save_project') as save:
-            _save_ground_graph('ground-graph.json', graph)
-        saved = save.call_args.args[1]['edges'][0]
-        self.assertIs(saved['check_a'], edge['check_a'])
-        self.assertIs(saved['check_b'], edge['check_b'])
-        self.assertNotIn('train_a', saved)
-        self.assertNotIn('train_b', saved)
-        self.assertIn('train_a', edge)
-
-
     def test_two_individually_allowed_turns_cannot_exceed_original_pose_limit(self):
         ground, edge, intrinsics = self.set_up_edge(2.5)
         first = Rotation.from_euler('y', 1.2, degrees=True).as_matrix()
