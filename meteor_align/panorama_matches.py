@@ -2,6 +2,7 @@
 from .i18n import tr
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from itertools import combinations
 from threading import Event
@@ -275,14 +276,19 @@ def _refine(groups, originals, check, progress):
             for number, pair in enumerate(sorted(groups), 1) if len(groups[pair]) >= 4]
     kept = {}
     if jobs:
-        # Each running pair holds two full planes outside the reader's cache accounting.
-        width, height = originals.source_size(jobs[0][1][0])
-        limit = max(1, originals.max_bytes // (2 * 2 * width * height))
-        results = ordered_map(lambda job: _refine_pair(job[1], job[2], originals, check), jobs, limit=limit)
-        for (number, pair, _), found in zip(jobs, results):
-            if number % 20 == 1:
-                progress(tr("原片精配 · {number}/{v1} 对", number=number, v1=len(groups)))
-            kept[pair] = found
+        message = lambda number: progress(tr("原片精配 · {number}/{v1} 对", number=number, v1=len(groups)))
+        message(jobs[0][0])
+        # A running pair holds two full planes outside the reader's cache accounting: 2 bytes of
+        # luminance plus 1 of coverage per pixel, from the largest frame, and the decode scratch on top.
+        pixels = max(w * h for w, h in (originals.source_size(i) for i in {i for _, p, _ in jobs for i in p}))
+        limit = max(1, originals.max_bytes // (6 * pixels))
+        results = ordered_map(lambda job: _refine_pair(job[1], job[2], originals, check), jobs,
+                              bytes_per_job=max(512 * 1024 ** 2, 12 * pixels), limit=limit)
+        with closing(results):  # zip stops with `jobs`, so close the generator explicitly
+            for (number, pair, _), found in zip(jobs, results):
+                if number % 20 == 1 and number != jobs[0][0]:
+                    message(number)
+                kept[pair] = found
     return [f'c n{i} N{j} x{x:.5f} y{y:.5f} X{X:.5f} Y{Y:.5f} t0'.encode()
             for (i, j), found in kept.items() if len(found) >= 5 for x, y, X, Y in found]
 

@@ -47,20 +47,22 @@ def ordered_map(fn,items,bytes_per_job=512*1024**2,limit=None):
     # OpenCV operations release the GIL. Do not multiply their internal threads.
     import cv2
     outer=cv2.getNumThreads();cv2.setNumThreads(1)
-    with ThreadPoolExecutor(max_workers=count,thread_name_prefix='meteor') as pool:
-        pending=deque()
-        for _ in range(count):
-            try:pending.append(pool.submit(fn,next(iterator)))
-            except StopIteration:break
-        try:
-            while pending:
-                value=pending.popleft().result()
-                yield value
+    try:
+        with ThreadPoolExecutor(max_workers=count,thread_name_prefix='meteor') as pool:
+            pending=deque()
+            for _ in range(count):
                 try:pending.append(pool.submit(fn,next(iterator)))
-                except StopIteration:pass
-        finally:
-            for future in pending:future.cancel()
-            cv2.setNumThreads(outer)  # the setting is process-wide; later serial stages need their threads back
+                except StopIteration:break
+            try:
+                while pending:
+                    value=pending.popleft().result()
+                    yield value
+                    try:pending.append(pool.submit(fn,next(iterator)))
+                    except StopIteration:pass
+            finally:
+                for future in pending:future.cancel()
+    finally:
+        cv2.setNumThreads(outer)  # process-wide: restore only after the pool has drained
 
 class Timings:
     def __init__(self):self.started=time.perf_counter();self.rows={};self.lock=threading.Lock()
