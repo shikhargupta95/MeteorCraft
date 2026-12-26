@@ -39,3 +39,28 @@ class ParallelRemapTests(TestCase):
         self.assertEqual([stage for stage, _ in calls], ['remap'])
         self.assertNotIn('-i', calls[0][1])
         self.assertEqual(len(layers), 5)
+
+
+class PartitionedRemapTests(TestCase):
+    def test_partitioned_remap_uses_one_process_per_photo(self):
+        from meteor_align import partitioned_panorama
+        calls = []
+        with TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+
+            def run(stage, executable, *args, **kwargs):
+                calls.append(args)
+                for i in ([args[args.index('-i') + 1]] if '-i' in args else range(3)):
+                    (parent / 'band' / f'layer-{i:04}.tif').write_bytes(b'')
+
+            with patch('meteor_align.performance.workers', return_value=3), \
+                    patch.object(partitioned_panorama, '_Native') as native_class, \
+                    patch.object(partitioned_panorama, '_export_layout', return_value=Mock(pto=parent / 'x.pto')), \
+                    patch.object(partitioned_panorama, '_validate_alignment'), \
+                    patch.object(partitioned_panorama, '_repair_stereo_axis'), \
+                    patch.object(partitioned_panorama, '_remap_geometry', return_value=[]):
+                native_class.return_value.run.side_effect = run
+                native_class.return_value.folder = parent / 'band'
+                partitioned_panorama._remap(parent, 'band', b'', (64, 64), ['a', 'b', 'c'], b'', lambda: False, True, None)
+        self.assertEqual(sorted(a[a.index('-i') + 1] for a in calls), [0, 1, 2])
+        self.assertTrue(all('DEFLATE' in a for a in calls))

@@ -12,7 +12,7 @@ import tifffile
 from . import analysis_cache
 from .hugin_geometry import tool
 from .project import signature
-from .desktop_stitch import (_Native, _check_cancelled, _export_layout, _parameters, _position,
+from .desktop_stitch import (_Native, _check_cancelled, _export_layout, _nona_layers, _parameters, _position,
                              _remap_coverage, _remap_geometry, _repair_stereo_axis, _validate_alignment, _verify_blend)
 from .panorama_encoding import needs_bigtiff
 
@@ -26,9 +26,9 @@ def _remap(parent, name, composition, size, paths, profile, cancelled, compresse
     native = _Native(folder, cancelled, budget, parent)
     layout = _export_layout(composition, folder / 'layout.pto', size)
     _validate_alignment(layout.pto, paths)
-    native.run('remap', 'nona', '-r', 'ldr', '-p', 'UINT16', '-m', 'TIFF_m',
-               *(['--bigtiff'] if needs_bigtiff(size, 16) else ()),
-               '-z', 'DEFLATE' if compressed else 'NONE', '-o', 'layer-', layout.pto)
+    _nona_layers(native, layout.pto, size, len(paths),
+                 ('-r', 'ldr', '-p', 'UINT16', '-m', 'TIFF_m', *(['--bigtiff'] if needs_bigtiff(size, 16) else ()),
+                  '-z', 'DEFLATE' if compressed else 'NONE', '-o', 'layer-'))
     layers = sorted(folder.glob('layer-*.tif'))
     if [p.name for p in layers] != [f'layer-{i:04}.tif' for i in range(len(paths))]:
         raise ValueError(tr('大图重投影图层缺失。'))
