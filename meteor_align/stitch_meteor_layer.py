@@ -301,7 +301,7 @@ def projected_box(polygon, model, size):
     return box
 
 
-TILE_JOB_BYTES = 128 * 1024**2  # a 16x supersampled 48x24 tile peaks near 100 MB
+TILE_JOB_BYTES = 128 * 1024**2  # generous for one supersampled 48x24 tile
 
 
 def _sample_tiles(boxes):
@@ -389,7 +389,6 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
 
     def render(tile):
         left, top, width, height = tile
-        check(cancelled)
         x = (np.arange(left,left+width)[:,None]+step).ravel()
         y = (np.arange(top,top+height)[:,None]+step).ravel()
         xx,yy = np.meshgrid(x,y)
@@ -418,9 +417,13 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
                cv2.resize(alpha,(width,height),interpolation=cv2.INTER_AREA),
                cv2.resize(flux,(width,height),interpolation=cv2.INTER_AREA).astype(np.float32, copy=False))
 
+    def wanted():  # ordered_map draws tiles on the caller's thread, where the cancel callback belongs
+        for tile in _outline_tiles(_sample_tiles(boxes), polygon, model, anchor, transform, period):
+            check(cancelled)
+            yield tile
+
     # numpy and OpenCV release the GIL; results come back in tile order.
-    yield from ordered_map(render, _outline_tiles(_sample_tiles(boxes), polygon, model, anchor, transform, period),
-                           TILE_JOB_BYTES, limit=4)  # 8 threads were no faster than 4
+    yield from ordered_map(render, wanted(), TILE_JOB_BYTES, limit=4)  # 8 threads were no faster than 4
 
 
 def blend_signal(background, composite, layer, alpha, flux, adobe):

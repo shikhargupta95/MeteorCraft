@@ -1,4 +1,5 @@
 """Faster meteor render paths must give the bits of the plain ones."""
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -100,11 +101,18 @@ class TileThreadTests(unittest.TestCase):
             list(second)
         self.assertEqual(cv2.getNumThreads(), 3)
 
-    def test_cancel_stops_a_threaded_render(self):
+    def test_cancel_is_polled_on_the_calling_thread_and_stops_the_render(self):
         case = OutlineTileTests("setUp")
         case.setUp()
+        callers = []
+
+        def cancelled():
+            callers.append(threading.current_thread())
+            return len(callers) > 5
+
         with patch.object(performance, "workers", return_value=4), self.assertRaises(InterruptedError):
-            list(layer._resample(case.diagonal, case.photo, model(0), None, None, False, (320, 240), lambda: True))
+            list(layer._resample(case.diagonal, case.photo, model(0), None, None, False, (320, 240), cancelled))
+        self.assertEqual(set(callers), {threading.current_thread()})
 
 
 if __name__ == "__main__":
