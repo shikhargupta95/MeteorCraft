@@ -5,6 +5,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .detail_cache import read_pixels
+from .meteor_filter import inspect
 from .project import signature
 
 VERSION = 'bright-trail-proposals-v7'
@@ -677,6 +678,7 @@ def detect(path, progress=lambda s: None):
     found = _refine_curves(found[:80], gray, allowed, noise, scale, (w, h))
     for n, candidate in enumerate(found, 1):
         candidate['id'] = f'candidate-{n}'
+        candidate.update(inspect(raw, candidate['polygon']))
     if signature(path) != before:
         raise ValueError(tr('检测期间原片改变，请重新检测'))
     return dict(version=VERSION, input_signature=before,

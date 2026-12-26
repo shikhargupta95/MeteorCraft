@@ -2756,5 +2756,10 @@
  "辐射点列表": "Radiants",
  "勾选辐射点即选中其成员；逐颗手动勾选的流星保持不变。": "Tick a radiant to select its members. Meteors you ticked yourself stay as they are.",
  "辐射点 {number} 成员 · 偏差 {distance:.1f}°": "Radiant {number} member · {distance:.1f}° off",
- "该辐射点未勾选": "This radiant is not ticked"
+ "该辐射点未勾选": "This radiant is not ticked",
+ "非流星": "Not meteors",
+ "星点拖影": "star smear",
+ "卫星": "satellite",
+ "飞机": "aircraft",
+ "判定为非流星（{reason}），未参与辐射点计算；勾选后按流星合成": "Judged not a meteor ({reason}) and left out of the radiant; tick to blend it as a meteor"
 }

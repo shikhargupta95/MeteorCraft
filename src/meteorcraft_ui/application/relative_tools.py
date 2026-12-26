@@ -379,6 +379,21 @@ def _restore_review(source, model, signature):
     return result
 
 
+def _inspect_kept(source, candidates):
+    """Candidates saved before trails were checked for smears and blinking are checked once, here."""
+    pending = [item for item in candidates if "smear" not in item and not item["id"].startswith("manual:")]
+    if not pending:
+        return
+    from meteor_align import meteor_filter
+    from meteor_align.detail_cache import read_pixels
+    try:
+        raw = read_pixels(source["path"])
+    except (ValueError, OSError):
+        return
+    for item in pending:
+        item.update(meteor_filter.inspect(raw, item.get("outline", item["source"])))
+
+
 def _detect_for_stitch(source, model, reference, cancelled, signature, fresh=None):
     from meteor_align import stitch_meteor
     from meteor_align.meteor_detect import covered_by_selection
@@ -519,6 +534,8 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                         continue
                     source.pop("error", None)
                     source["status"] = tr("人工星点已核对") if mode == "stitch_manual" else tr("星点已核对")
+                else:
+                    _inspect_kept(source, model["candidates"])
                 outcomes.append((name, tr("保留已核对的{label}球面定位", label=label)))
                 continue
             if processed_ids is not None:

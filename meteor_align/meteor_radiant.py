@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import radiant, showers
+from . import meteor_filter, radiant, showers
 from .batch_solver import frame_metadata
 from .i18n import tr
 from .stitch_meteor import chart_pixels, chart_rays, forward
@@ -225,9 +225,30 @@ def decide(rows, record, chart):
     `rows` are (model, candidate) pairs carrying the radiant_id (1-based) of `record["radiants"]`."""
     ticked = {number for number, row in enumerate(record["radiants"], 1) if row["ticked"]}
     for model, item in rows:
-        if not _user_decided(item):
+        if not _user_decided(item) and not item.get("not_meteor"):  # a non-meteor stays rejected
             member = item.get("radiant_id") in ticked
             item.update(decision="accepted" if member and _visible(item, model, chart) else "rejected", auto=True)
+
+
+def _time(source):
+    try:
+        return frame_metadata(source["path"]).get("time_seconds")
+    except (OSError, ValueError):
+        return None
+
+
+def _not_meteors(rows, trails, participating):
+    """{row index: reason code}. Hand-drawn selections are the user's word and are never judged."""
+    judged = {index for index, (_, item, _) in enumerate(rows) if not str(item.get("id", "")).startswith("manual:")}
+    reasons = {index: "star_smear" for index in judged if rows[index][1].get("smear")}
+    times = {source["id"]: _time(source) for source in participating} if len(trails) > 1 else {}
+    moving = meteor_filter.moving_objects([dict(row, time=times.get(rows[row["id"]][2])) for row in trails
+                                           if row["id"] in judged and row["id"] not in reasons])
+    for index in judged - reasons.keys():
+        blinks = rows[index][1].get("blinks")
+        if blinks or index in moving:
+            reasons[index] = "aircraft" if blinks else "satellite"
+    return reasons
 
 
 def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, ticks=None, **options):
@@ -245,7 +266,7 @@ def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, 
     rows = [(source["stitch_alignment"], item, source["id"])
             for source in aligned for item in source["stitch_alignment"].get("candidates") or ()]
     for _, item, _ in rows:
-        for key in ("radiant_id", "radiant_distance_deg", "star_trail"):
+        for key in ("radiant_id", "radiant_distance_deg", "star_trail", "not_meteor"):
             item.pop(key, None)
     to_icrs = icrs_rotation(models) if rows else None
     trails = []
@@ -256,9 +277,11 @@ def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, 
             if found:
                 number, exposure = frames[source_id]
                 trails.append(dict(found, id=index, frame=number, exposure=exposure, directed=False))
+    not_meteors = _not_meteors(rows, trails, participating)
+    trails = [row for row in trails if row["id"] not in not_meteors]
     result = radiant.solve(trails, direction=None if user is None else _ray(user), **options)
     stars = set(result.get("star_trails", ()))
-    record = dict(found=result["radiant"] is not None, candidates=len(rows), trails=len(trails),
+    record = dict(found=result["radiant"] is not None, candidates=len(rows) - len(not_meteors), trails=len(trails),
                   merged=len(result.get("merged", ())), star_trails=len(stars))
     record.update({key: list(value) for key, value in (("user", user), ("prefer", prefer), ("ticks", ticks))
                    if value is not None})
@@ -314,7 +337,11 @@ def select(aligned, participating, chart, mask=None, *, user=None, prefer=None, 
             normal = np.cross(by_index[index]["start"], by_index[index]["end"])
             off = abs(normal @ directions[(number or 1) - 1]) / np.linalg.norm(normal)
             item["radiant_distance_deg"] = float(np.degrees(np.arcsin(min(1., off))))
-        if not record["found"] and not _user_decided(item) and item.pop("auto", False):
+        if index in not_meteors:
+            item["not_meteor"] = not_meteors[index]
+            if not _user_decided(item):  # never blended unless the user ticks it
+                item.update(decision="rejected", auto=True)
+        elif not record["found"] and not _user_decided(item) and item.pop("auto", False):
             item["decision"] = "pending"
     if record["found"]:
         decide([(model, item) for model, item, _ in rows], record, chart)
