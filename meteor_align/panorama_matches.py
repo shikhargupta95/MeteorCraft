@@ -236,44 +236,53 @@ def _weak_match(images, point, matrix, sift, matcher, grid):
     return _correlate(images, point, matrix, grid, True)
 
 
-def _refine(groups, originals, check, progress):
+def _refine_pair(pair, points, originals, check):
+    """Refine one image pair. Pairs are independent, so callers may run this in threads."""
     axes = [np.arange(-radius, radius + 1, dtype=np.float32) for radius in (19, 30)]
     fine_grid, weak_grid = (np.meshgrid(axis, axis) for axis in axes)
     sift = cv2.SIFT_create(contrastThreshold=.012)
     matcher = cv2.BFMatcher()
-    kept = {}
-    # Group by the first frame and perform both passes while its partner is resident.
-    for number, pair in enumerate(sorted(groups), 1):
-        points = np.asarray(groups[pair])
-        if len(points) < 4:
-            continue
+    check()
+    images = [originals.get_full_raw(i) for i in pair]
+    found = []
+    for weak in (False, True):
         check()
-        if number % 20 == 1:
-            progress(tr("原片精配 · {number}/{v1} 对", number=number, v1=len(groups)))
-        images = [originals.get_full_raw(i) for i in pair]
-        found = []
-        for weak in (False, True):
-            check()
-            if weak and len(found) >= max(10, len(points) * .65):
-                break
-            for idx, point in enumerate(points):
-                if weak and any(np.linalg.norm(q[:2] - point[:2]) < 12 for q in found):
-                    continue
-                matrix = _affine(points, idx)
-                if matrix is None:
-                    continue
-                det = abs(np.linalg.det(matrix))
-                if weak and .25 < det < 4:
-                    match = _weak_match(images, point, matrix, sift, matcher, weak_grid)
-                elif not weak and .35 < det < 3:
-                    match = _correlate(images, point, matrix, fine_grid, False)
-                else:
-                    continue
-                if match is not None:
-                    found.append(match)
-            if not weak and len(found) < 5:
-                found.clear()
-        kept[pair] = found
+        if weak and len(found) >= max(10, len(points) * .65):
+            break
+        for idx, point in enumerate(points):
+            if weak and any(np.linalg.norm(q[:2] - point[:2]) < 12 for q in found):
+                continue
+            matrix = _affine(points, idx)
+            if matrix is None:
+                continue
+            det = abs(np.linalg.det(matrix))
+            if weak and .25 < det < 4:
+                match = _weak_match(images, point, matrix, sift, matcher, weak_grid)
+            elif not weak and .35 < det < 3:
+                match = _correlate(images, point, matrix, fine_grid, False)
+            else:
+                continue
+            if match is not None:
+                found.append(match)
+        if not weak and len(found) < 5:
+            found.clear()
+    return found
+
+
+def _refine(groups, originals, check, progress):
+    from .performance import ordered_map
+    jobs = [(number, pair, np.asarray(groups[pair]))
+            for number, pair in enumerate(sorted(groups), 1) if len(groups[pair]) >= 4]
+    kept = {}
+    if jobs:
+        # Each running pair holds two full planes outside the reader's cache accounting.
+        width, height = originals.source_size(jobs[0][1][0])
+        limit = max(1, originals.max_bytes // (2 * 2 * width * height))
+        results = ordered_map(lambda job: _refine_pair(job[1], job[2], originals, check), jobs, limit=limit)
+        for (number, pair, _), found in zip(jobs, results):
+            if number % 20 == 1:
+                progress(tr("原片精配 · {number}/{v1} 对", number=number, v1=len(groups)))
+            kept[pair] = found
     return [f'c n{i} N{j} x{x:.5f} y{y:.5f} X{X:.5f} Y{Y:.5f} t0'.encode()
             for (i, j), found in kept.items() if len(found) >= 5 for x, y, X, Y in found]
 
