@@ -118,7 +118,7 @@ def main():
 
     # 5. Process-count resolution on three machines.
     from meteor_align import performance as p
-    for cores, free, want_ceiling in ((4, 8, 4), (32, 64, 32), (32, 4, 4), (32, 3, 2)):
+    for cores, free, want_ceiling in ((4, 8, 4), (32, 64, 32), (32, 4, 4), (32, 3, 2), (96, 256, 61)):
         with patch.object(p, 'available_memory', return_value=free * 1024 ** 3), patch.object(p.os, 'cpu_count', return_value=cores):
             choices = p.star_choices()
             assert choices[-1] == want_ceiling and choices == sorted(set(choices)), (cores, free, choices)
