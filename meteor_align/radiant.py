@@ -26,6 +26,20 @@ def tolerance(sigma):
     return np.maximum(np.deg2rad(1), np.minimum(3 * np.asarray(sigma, dtype=float), np.deg2rad(3)))
 
 
+SPREAD = np.deg2rad(3)  # a shower's radiant is not a point: its members scatter by a few degrees on the sky
+
+
+def membership(sigma):
+    """Radiant membership half-width: the trail's own error (3 sigma, at most 3 deg) and the shower's spread.
+    The radiant's position is still fitted from trails within `tolerance`; this only decides who belongs."""
+    return np.hypot(np.minimum(3 * np.asarray(sigma, dtype=float), np.deg2rad(3)), SPREAD)
+
+
+def _members(radiant, normal, first, last, known, sigma, groups):
+    wide = np.array([membership(sigma[g]).min() for g in groups])
+    return (np.abs(normal @ radiant) <= np.sin(wide)) & _behind(radiant, first, last, known)
+
+
 def star_trail(start, end, exposure, direction=np.deg2rad(3), share=.2):
     """True when a trail moves along right ascension at the sidereal rate (a star, not a meteor)."""
     start, end = _unit(start), _unit(end)
@@ -214,7 +228,7 @@ def _at(direction, ids, starts, ends, sigma, directed, frames, groups):
     inliers = []
     if groups:
         normal, tol, first, last, known = _votes(starts, ends, sigma, directed, frames, groups)
-        mask = (np.abs(normal @ radiant) <= np.sin(tol)) & _behind(radiant, first, last, known)
+        mask = _members(radiant, normal, first, last, known, sigma, groups)
         inliers = [ids[i] for g in np.flatnonzero(mask) for i in groups[g]]
     return dict(radiant=radiant.tolist(), inliers=inliers)
 
@@ -256,6 +270,7 @@ def _solve_groups(ids, starts, ends, sigma, directed, frames, groups, rng, sampl
         # tens of degrees of their radiant, so it is the end on the trails' side, not the far one.
         radiant = -radiant
     a, b = _uncertainty(radiant, normal[mask], weight[mask])
+    members = np.concatenate([groups[i] for i in np.flatnonzero(mask | _members(radiant, normal, first, last, known, sigma, groups))])
     residual = {ids[i]: float(np.degrees(abs(np.arcsin(np.clip(_unit(np.cross(starts[i], ends[i])) @ radiant, -1, 1)))))
                 for i in members}
     return dict(radiant=radiant.tolist(), ra_deg=float(np.degrees(np.arctan2(radiant[1], radiant[0])) % 360),
