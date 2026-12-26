@@ -133,7 +133,11 @@ def render_windows_icon(svg, ico):
         raise ValueError(f"Empty Windows icon: {ico}")
 
 
-def freeze(destination, rc=None):
+def freeze(destination, rc=None, beta=None):
+    if rc and beta:
+        raise ValueError("A build is either a beta or a release candidate, not both")
+    prerelease = {"rc": rc} if rc else {"beta": beta} if beta else {}
+    label = "".join(f"{VERSION}-{kind}{number}" for kind, number in prerelease.items())
     destination.mkdir(parents=True, exist_ok=False)
     app = destination / "payload"
     def copy(source, target):
@@ -152,7 +156,7 @@ def freeze(destination, rc=None):
         copy(REPO / name, destination / "recipe" / name)
     for name in ("freeze.py", "make_msi.py", "make_setup.py", "Launcher.cs", "Setup.cs", "README.md"):
         copy(RECIPE / name, destination / "recipe" / name)
-    assembly_info = write_launcher_assembly_info(destination / "recipe", VERSION, f"{VERSION}-rc{rc}" if rc else "")
+    assembly_info = write_launcher_assembly_info(destination / "recipe", VERSION, label)
     for pkg in ("meteor_align", "src/meteorcraft_ui"):
         for source in (REPO / pkg).rglob("*"):
             if source.is_file() and (source.suffix in {".py", ".svg"}
@@ -234,7 +238,7 @@ def freeze(destination, rc=None):
                     "assert codecs.cms_profile('srgb')\n"
                     "assert codecs.lzw_decode(codecs.lzw_encode(b'MeteorCraft')) == b'MeteorCraft'"],
                    cwd=app, check=True)
-    manifest = {"version": VERSION, **({"rc": rc} if rc else {}), "base_commit": subprocess.check_output(["git","rev-parse","HEAD"], cwd=REPO,text=True).strip(),
+    manifest = {"version": VERSION, **prerelease, "base_commit": subprocess.check_output(["git","rev-parse","HEAD"], cwd=REPO,text=True).strip(),
                 "wheels": {name: dist.version for name,dist in sorted(deps.items())}, "hugin_msi_sha256": HUGIN_SHA,
                 "files": {p.relative_to(destination).as_posix(): digest(p) for p in sorted(destination.rglob("*")) if p.is_file()}}
     manifest_file = destination / "manifest.json"
@@ -246,7 +250,10 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--rc", type=int, choices=range(1, 1000), metavar="N",
-                        help="Release candidate number: the build is named <version>-rcN with its own product ID")
+    prerelease = parser.add_mutually_exclusive_group()
+    prerelease.add_argument("--rc", type=int, choices=range(1, 1000), metavar="N",
+                            help="Release candidate number: the build is named <version>-rcN with its own product ID")
+    prerelease.add_argument("--beta", type=int, choices=range(1, 1000), metavar="N",
+                            help="Beta number: the build is named <version>-betaN with its own product ID")
     args = parser.parse_args()
-    freeze(args.destination.resolve(), args.rc)
+    freeze(args.destination.resolve(), args.rc, args.beta)
