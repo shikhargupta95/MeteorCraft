@@ -134,6 +134,32 @@ class RadiantTests(unittest.TestCase):
         trails.append(dict(id="near", start=start, end=end, sigma=np.deg2rad(.3), frame=900))
         self.assertIn("near", radiant.solve(trails, randomised=30)["inliers"])
 
+    def test_every_shower_is_found_and_the_search_stops_at_chance(self):
+        rng = np.random.default_rng(21)
+        showers = {"a": (ray(152, 22), 16), "b": (ray(100, 40), 10), "c": (ray(200, -5), 8)}
+        trails = []
+        for name, (source, count) in showers.items():
+            for k in range(count):
+                start, end = shower_trail(rng, source, rng.uniform(15, 40), rng.uniform(3, 9))
+                trails.append(dict(id=f"{name}{k}", start=start, end=end, sigma=np.deg2rad(.1),
+                                   frame=3 * len(trails), directed=True))
+        for k in range(4):
+            start = ray(rng.uniform(80, 220), rng.uniform(-20, 60))
+            end = Rotation.from_rotvec(np.cross(start, rng.normal(size=3)) / 2 * np.deg2rad(12)).apply(start)
+            trails.append(dict(id=f"s{k}", start=start, end=end, sigma=np.deg2rad(.1), frame=500 + 3 * k, directed=True))
+        result = radiant.solve(trails, randomised=60)
+        found = [result, *result["others"]]
+        self.assertEqual(len(found), 3)
+        for row, (name, (source, count)) in zip(found, showers.items()):  # strongest first
+            self.assertLessEqual(np.degrees(np.arccos(np.clip(np.dot(row["radiant"], source), -1, 1))), 1)
+            self.assertEqual({i for i in row["inliers"] if i[0] != "s"}, {f"{name}{k}" for k in range(count)})
+            self.assertGreater(row["significance"]["observed"], row["significance"]["p99"])
+        members = [i for row in found for i in row["inliers"]]
+        self.assertEqual(len(members), len(set(members)))  # one radiant each
+        typed = radiant.solve(trails, randomised=60, direction=showers["b"][0])  # the rest is still searched
+        self.assertEqual(len(typed["others"]), 2)
+        self.assertNotIn("b0", [i for row in typed["others"] for i in row["inliers"]])
+
     def test_too_few_trails(self):
         self.assertIsNone(radiant.solve([])["radiant"])
         _, trails = self.shower(count=3, sporadic=0)

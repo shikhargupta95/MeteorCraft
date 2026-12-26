@@ -1,5 +1,6 @@
 """Candidates to radiant trails and auto-selection, on synthetic rectilinear cameras."""
 import unittest
+from datetime import date, datetime
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,6 +81,16 @@ def sources(count=12, sporadic=3, seed=4):
             ends = [start, end]
         result.append(dict(id=f"f{index:02}", path=f"f{index:02}.tif", stitch_alignment=model([candidate(1, ends)])))
     return result
+
+
+def two_showers():
+    """14 meteors of the main radiant and 7 of a second one at ray(120, 45)."""
+    rng = np.random.default_rng(9)
+    rows = sources(14, 0)
+    for index in range(7):
+        ends = shower(rng, rng.uniform(8, 20), rng.uniform(4, 8), ray(120, 45))
+        rows.append(dict(id=f"g{index}", path=f"g{index}.tif", stitch_alignment=model([candidate(1, ends)])))
+    return rows
 
 
 def select(rows, chart=CHART, **kwargs):
@@ -231,18 +242,57 @@ class SelectionTests(unittest.TestCase):
                        dict(code="chance", significance=dict(observed=6, p99=8))):
             self.assertTrue(module._reason(result))
 
-    def test_a_second_radiant_is_marked_but_not_selected(self):
-        rng = np.random.default_rng(9)
-        rows = sources(14, 0)
-        for index in range(7):
-            ends = shower(rng, rng.uniform(8, 20), rng.uniform(4, 8), ray(120, 45))
-            rows.append(dict(id=f"g{index}", path=f"g{index}.tif",
-                             stitch_alignment=model([candidate(1, ends)])))
+    def test_every_radiant_is_listed_and_only_the_main_one_is_selected(self):
+        rows = two_showers()
         record = select(rows)
-        self.assertIn("second", record)
-        second = [item for item in items(rows) if item.get("radiant_id") == 2]
-        self.assertGreaterEqual(len(second), 5)
-        self.assertEqual({item["decision"] for item in second}, {"rejected"})
+        main, second = record["radiants"]
+        self.assertEqual((main["ra_deg"], main["dec_deg"], main["ticked"]), (record["ra_deg"], record["dec_deg"], True))
+        self.assertFalse(second["ticked"])
+        members = [item for item in items(rows) if item.get("radiant_id") == 2]
+        self.assertEqual(len(members), second["inliers"])
+        self.assertGreaterEqual(len(members), 5)
+        self.assertEqual({item["decision"] for item in members}, {"rejected"})
+        self.assertLess(max(item["radiant_distance_deg"] for item in members), 5)  # to their own radiant
+        self.assertNotIn("ticks", record)  # defaults are not remembered
+
+    def test_ticks_select_by_position_and_keep_the_users_own_choices(self):
+        rows = two_showers()
+        record = select(rows)
+        main, second = [(row["ra_deg"], row["dec_deg"]) for row in record["radiants"]]
+        items(rows)[0].update(decision="accepted", manual=True)
+        ticks = module.set_tick(module.set_tick(None, second, True), main, False)
+        record = select(rows, ticks=ticks)
+        self.assertEqual([row["ticked"] for row in record["radiants"]], [False, True])
+        for row, item in zip(rows[1:], items(rows)[1:]):  # a member off the base is never selected
+            wanted = item.get("radiant_id") == 2 and module._visible(item, row["stitch_alignment"], CHART)
+            self.assertEqual(item["decision"], "accepted" if wanted else "rejected", row["id"])
+        self.assertIn("accepted", [item["decision"] for item in items(rows)[1:]])
+        self.assertEqual(items(rows)[0]["decision"], "accepted")
+        self.assertEqual(record["ticks"], ticks)
+        self.assertEqual(module.set_tick(ticks, second, None), [t for t in ticks if not t[2]])
+
+    def test_a_tick_leaves_a_neighbouring_radiant_alone(self):
+        record = dict(radiants=[dict(ra_deg=100., dec_deg=0.), dict(ra_deg=104., dec_deg=0.)],
+                      ticks=module.set_tick(None, (104, 0), True))
+        record["ticks"] = module.set_tick(record["ticks"], (100, 0), False)
+        module.apply_ticks(record)
+        self.assertEqual([row["ticked"] for row in record["radiants"]], [False, True])
+
+    def test_a_radiant_is_named_from_the_capture_date(self):
+        with patch.object(module, "_night", lambda found: date(2026, 11, 17)):  # the synthetic radiant: Leonids
+            self.assertEqual(select(sources())["radiants"][0]["shower"], "LEO")
+        with patch.object(module, "_night", lambda found: date(2026, 5, 1)):
+            self.assertNotIn("shower", select(sources())["radiants"][0])
+        self.assertNotIn("shower", select(sources())["radiants"][0])  # unreadable frames: no date, no name
+
+    def test_the_night_is_the_first_known_capture_time(self):
+        stamps = {"b": None, "c": datetime(2026, 12, 14, 23).timestamp()}
+        def metadata(path):
+            if path not in stamps:
+                raise OSError(path)
+            return {"time_seconds": stamps[path]}
+        with patch.object(module, "frame_metadata", metadata):
+            self.assertEqual(module._night([{"path": p} for p in "abc"]), date(2026, 12, 14))
 
 
 class UserRadiantTests(unittest.TestCase):
@@ -257,14 +307,10 @@ class UserRadiantTests(unittest.TestCase):
         self.assertNotIn("sigma_deg", record)
 
     def test_the_second_radiant_is_the_same_as_the_automatic_runs(self):
-        rng = np.random.default_rng(9)
-        rows = sources(14, 0)
-        for index in range(7):
-            ends = shower(rng, rng.uniform(8, 20), rng.uniform(4, 8), ray(120, 45))
-            rows.append(dict(id=f"g{index}", path=f"g{index}.tif", stitch_alignment=model([candidate(1, ends)])))
+        rows = two_showers()
         automatic = select(rows)
         record = select(rows, user=[automatic["ra_deg"], automatic["dec_deg"]])
-        self.assertEqual(record["second"], automatic["second"])
+        self.assertEqual(record["radiants"][1], automatic["radiants"][1])
 
     def test_a_moved_radiant_reselects_but_never_the_users_own_choices(self):
         rows = sources()

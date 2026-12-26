@@ -210,6 +210,13 @@ class RelativeTools(QtCore.QObject):
             self.window.show_error(str(error))
 
     def set_radiant(self, changes):
+        if "tick" in changes:  # no solving, so no worker
+            try:
+                actions.set_radiant_tick(self.session, self._capture(), *changes["tick"])
+            except Exception as error:
+                self.window.show_error(str(error))
+            self.controller._refresh()  # a refused change must not stay ticked
+            return
         try:
             captured = self._capture()
 

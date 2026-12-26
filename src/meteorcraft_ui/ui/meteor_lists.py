@@ -8,6 +8,7 @@ from meteor_align.i18n import tr
 from meteor_align.radiant import MIN_INLIERS
 from .checklist import CheckList
 from .materials import detail_group
+from .radiant_list import RadiantList
 from .widgets import label, set_action_height
 
 
@@ -41,28 +42,33 @@ def radiant_summary(radiant):
         other = _position(radiant["antipode"])
         lines.append(tr("方向未测定，已按你的选择；另一个对跖点：{position}", position=other) if radiant.get("picked")
                      else tr("方向未测定，也可能是对跖点：{position}", position=other))
-    second = radiant.get("second")
-    if second:
-        lines.append(tr("第二辐射点 {position}（{count} 条，未自动选中）",
-                        position=_position((second["ra_deg"], second["dec_deg"])), count=second["inliers"]))
     return "\n".join(lines)
 
 
-def _reason(candidate, found):
+def _ticked(radiant):
+    """The radiant_id numbers whose members are selected."""
+    rows = (radiant or {}).get("radiants")
+    if rows is None:  # saved before radiants were listed: only the main one was selected
+        return {1}
+    return {number for number, row in enumerate(rows, 1) if row["ticked"]}
+
+
+def _reason(candidate, found, ticked=frozenset((1,))):
     distance = candidate.get("radiant_distance_deg")
+    number = candidate.get("radiant_id")
     if candidate.get("star_trail"):
         text = tr("疑似恒星拖线，未参与辐射点计算")
-    elif candidate.get("radiant_id") == 1:
+    elif number == 1:
         text = tr("辐射点成员 · 偏差 {distance:.1f}°", distance=distance)
-    elif candidate.get("radiant_id") == 2:
-        text = tr("第二辐射点成员 · 未自动选中")
+    elif number:
+        text = tr("辐射点 {number} 成员 · 偏差 {distance:.1f}°", number=number, distance=distance)
     elif found and distance is not None:
         text = tr("偶现流星（非主辐射点） · 偏差 {distance:.1f}°", distance=distance)
     else:
         text = tr("尚无辐射点依据，请人工选择")
     lines = [text]
-    if candidate.get("radiant_id") == 1 and candidate.get("auto") and candidate.get("decision") != "accepted":
-        lines.append(tr("落在底图之外，未自动选中"))
+    if number and candidate.get("auto") and candidate.get("decision") != "accepted":
+        lines.append(tr("落在底图之外，未自动选中") if number in ticked else tr("该辐射点未勾选"))
     if candidate.get("manual"):
         lines.append(tr("手动选择"))
     if not candidate.get("target"):
@@ -72,13 +78,14 @@ def _reason(candidate, found):
 
 def candidate_rows(sources, radiant):
     found = bool(radiant and radiant["found"])
+    ticked = _ticked(radiant)
     rows = []
     for source_id, source in sources.items():
         alignment = source.get("stitch_alignment") or {}
         for number, item in enumerate(alignment.get("candidates") or (), 1):
             rows.append((f"{source_id}\n{item['id']}", f"{_name(source_id, source)} · #{number}",
-                         item.get("decision") == "accepted", "ok" if item.get("radiant_id") == 1 else "neutral",
-                         _reason(item, found)))
+                         item.get("decision") == "accepted", "ok" if item.get("radiant_id") in ticked else "neutral",
+                         _reason(item, found, ticked)))
     return rows
 
 
@@ -105,12 +112,15 @@ class MeteorLists(QWidget):
     candidate_toggled = pyqtSignal(str, str, bool)
     frame_toggled = pyqtSignal(str, bool)
     retry_requested = pyqtSignal()
-    radiant_requested = pyqtSignal(dict)  # {"user": [RA, Dec] or None} or {"prefer": [RA, Dec]}
+    radiant_requested = pyqtSignal(dict)  # {"user": [RA, Dec] or None}, {"prefer": [RA, Dec]} or {"tick": [n, bool]}
 
     def __init__(self):
         super().__init__()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        self.radiants = RadiantList()
+        self.radiants.toggled.connect(lambda index, on: self.radiant_requested.emit({"tick": [index, on]}))
+        outer.addWidget(self.radiants)
         self.radiant_card, radiant = detail_group(tr("流星辐射点"))
         self.summary = label(role="caption", wrap=True)
         self.summary.setToolTip(tr("勾选决定哪些流星进入合成。未计入天顶引力与周日光行差（通常小于 1°）。"))
@@ -153,6 +163,7 @@ class MeteorLists(QWidget):
 
     def refresh(self, selected, photos, radiant):
         """`selected` are the participating sources, `photos` every meteor source."""
+        self.radiants.refresh(radiant)
         rows = candidate_rows(selected, radiant)
         self.candidates.set_rows(rows)
         self.candidates.setVisible(bool(rows))
