@@ -15,7 +15,7 @@ def relinked_review(source, signature):
     old = binding[1] if len(binding) == 3 else saved.get("signature")
     rows = []
     for item in candidates:
-        row = {k: item[k] for k in ("id", "source", "outline", "decision") if k in item}
+        row = {k: item[k] for k in ("id", "source", "outline", "decision", "manual", "auto") if k in item}
         if (not old or old[1:] != signature[1:]) and row.get("decision") == "accepted":
             row["decision"] = "pending"
         rows.append(row)

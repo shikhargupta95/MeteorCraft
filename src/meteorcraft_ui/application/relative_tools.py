@@ -51,6 +51,10 @@ def apply(session, captured, project, signatures=None):
 
     chart = external_chart(project)
     chart_changed = chart is not None and chart != external_chart(captured[2])
+    def radiant(document):
+        return document.get("meteorcraft_ui", {}).get("meteor_radiant")
+
+    radiant_changed = radiant(project) != radiant(captured[2])
     groups_changed = project.get("groups") != captured[2].get("groups")
     changed_groups = set()
     for row in project["sources"]:
@@ -68,7 +72,7 @@ def apply(session, captured, project, signatures=None):
     with session._mutex:
         active = _check_current(session, captured)
         check_dependencies(session._backend, signatures or {})
-        if not (changes or groups_changed or chart_changed):
+        if not (changes or groups_changed or chart_changed or radiant_changed):
             return False
 
         def update(document):
@@ -82,6 +86,8 @@ def apply(session, captured, project, signatures=None):
                 metadata = document["meteorcraft_ui"]
                 result["meteorcraft_ui"] = {**metadata, "selected_reference": {
                     **metadata["selected_reference"], "external_chart": deepcopy(chart)}}
+            if radiant_changed:
+                result["meteorcraft_ui"] = {**result["meteorcraft_ui"], "meteor_radiant": deepcopy(radiant(project))}
             if groups_changed:
                 result["groups"] = deepcopy(project["groups"])
             journal = document.get("auto_attempts_v2")
@@ -99,6 +105,46 @@ def apply(session, captured, project, signatures=None):
             active.export_inspection = active.export_delivery = None
         active.changed()
         return True
+
+
+def set_candidate_selected(session, captured, source_id, candidate_id, selected):
+    """The user's own choice; later radiant runs leave it alone."""
+    project = deepcopy(captured[2])
+    source = source_for(project, source_id)
+    candidates = (source.get("stitch_alignment") or {}).get("candidates") or ()
+    candidate = next((item for item in candidates if item["id"] == candidate_id), None)
+    if candidate is None:
+        raise ProjectError(tr("轨迹已变化，请重新打开检查窗口。"))
+    candidate.update(decision="accepted" if selected else "rejected", manual=True)
+    candidate.pop("auto", None)
+    with session.edit():
+        apply(session, captured, project, {row[0]: row for row in source.get("binding", [])[1:]})
+
+
+def _select_by_radiant(session, project, record, chart, identity, deps):
+    """Auto-select over every frame aligned to this base, not only the group just solved."""
+    from meteor_align import meteor_radiant, stitch_meteor, target_sky
+    backend = RelativeBackend(session._backend)
+    participating = [source for source in project["sources"] if session._backend.enabled(source, "meteor")]
+    aligned = []
+    for source in participating:
+        if not identity or not source.get("stitch_alignment") or source.get("status") == "待处理":
+            continue
+        try:
+            binding = backend.project.binding(source["path"], record["image"])
+        except (ValueError, OSError):
+            continue
+        if stitch_meteor.current_alignment(source, binding, identity):
+            aligned.append(source)
+            for signed in binding[1:]:
+                deps.setdefault(signed[0], signed)
+    try:
+        mask = target_sky.load_mask(project)
+    except (ValueError, KeyError, TypeError, OSError):
+        mask = None  # not generated yet: an unmeasured direction then shows both radiant and antipode
+    result = meteor_radiant.select(aligned, participating, chart, mask)
+    result["base"] = record["image_signature"]
+    project["meteorcraft_ui"]["meteor_radiant"] = result
 
 
 def group_edit(session, captured, group_id, values):
@@ -405,6 +451,7 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                                                cancelled, report)
             report(tr("与外部全景核对星场 · {name}", name=name) if external else tr("按拼接几何定位 · {name}", name=name))
             try:
+                previous, previous_binding = source.get("stitch_alignment"), source.get("binding")
                 backend.groups.invalidate(source)
                 fresh = None
                 if external and name in (aligned or {}):
@@ -421,6 +468,8 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 report(tr("核对轨迹候选 · {name}", name=name), 1)
                 model["candidates"] = _detect_for_stitch(source, model, record["image"], cancelled,
                                                         backend.project.signature, fresh)
+                from meteor_align.meteor_radiant import carry_decisions
+                carry_decisions(previous, previous_binding, model["candidates"], binding)
                 model.update(geometry_signature=geometry_deps[0], base_identity=identity)
                 source.update(stitch_alignment=model, metrics=metrics, binding=binding,
                               calibration=dict(mode="stitch_spherical"), status=tr("星点已核对"))
@@ -432,6 +481,8 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 source.update(status="待处理", error=str(error))
                 outcomes.append((name, tr("待处理 · ") + str(error)))
         stitch_meteor.check(cancelled)
+        report(tr("计算流星辐射点"))
+        _select_by_radiant(session, project, record, chart, identity, deps)
         report(tr("照片检查完成"))
         import logging
         log = logging.getLogger(__name__)
