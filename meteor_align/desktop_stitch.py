@@ -17,6 +17,7 @@ import re
 import shutil
 import signal
 import subprocess
+import warnings
 from tempfile import TemporaryDirectory, TemporaryFile
 from time import monotonic, sleep
 
@@ -1076,13 +1077,57 @@ def _remap_layers(native, layout, count, compression, progress=None):
     return layers
 
 
-def _blend(native, layout, count, profile, progress, *, compression='LZW', preview_seams=None):
+def _odd_colour_layers(layers, cancelled, block=8, deviation=.30, share=.10):
+    """Return (index, share) for layers whose colour disagrees with the median of the layers overlapping them.
+
+    Compares red/green and blue/green per 8 px cell against the other layers at the same cell and
+    reports a layer when more than `share` of its overlap deviates by `deviation` (log ratio).
+    shortcut: thresholds were tuned on one 22-frame set, retune on more data; a mild offender can slip under.
+    """
+    if len(layers) < 4:
+        return []
+    cells = []
+    for layer in layers:
+        _check_cancelled(cancelled)
+        with tifffile.TiffFile(layer) as tiff:
+            page = tiff.pages[0]
+            x, y, pixels = _position(page, 'X'), _position(page, 'Y'), page.asarray()
+        h, w = pixels.shape[0] // block * block, pixels.shape[1] // block * block
+        mean = pixels[:h, :w].astype(np.float32).reshape(h // block, block, w // block, block, -1).mean((1, 3))
+        ratio = np.stack([mean[..., 0], mean[..., 2]], -1) / np.maximum(mean[..., 1:2], 1)
+        ratio[(mean[..., 3] < 65000) | (mean[..., 1] < 3000)] = np.nan
+        cells.append((y // block, x // block, ratio))
+    top, left = min(c[0] for c in cells), min(c[1] for c in cells)
+    bottom = max(c[0] + c[2].shape[0] for c in cells)
+    right = max(c[1] + c[2].shape[1] for c in cells)
+    stack = np.full((len(cells), bottom - top, right - left, 2), np.nan, np.float32)
+    for i, (y, x, ratio) in enumerate(cells):
+        stack[i, y-top:y-top+ratio.shape[0], x-left:x-left+ratio.shape[1]] = ratio
+    odd = []
+    with np.errstate(all='ignore'), warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        for i in range(len(cells)):
+            others = np.delete(stack, i, 0)
+            median = np.nanmedian(others, 0)
+            judged = ~np.isnan(stack[i, ..., 0]) & (np.isfinite(others[..., 0]).sum(0) >= 3)
+            if judged.any():
+                fraction = float((np.abs(np.log(stack[i] / median)).max(-1)[judged] > deviation).mean())
+                if fraction > share:
+                    odd.append((i, fraction))
+    return odd
+
+
+def _blend(native, layout, count, profile, progress, *, compression='LZW', preview_seams=None, paths=()):
     left, right, top, bottom = layout.crop
     width, height = right - left, bottom - top
     large = needs_bigtiff((width, height), 16)
     from .export_progress import stage
     stage(progress, 3, tr("重投影原片 · {count} 张", count=count))
     layers = _remap_layers(native, layout, count, compression, progress)
+    odd = _odd_colour_layers(layers, native.cancelled)
+    if odd:
+        names = '、'.join(Path(paths[i]).stem if i < len(paths) else str(i + 1) for i, _ in odd)
+        progress(tr('色彩异常原片：{names}。其地面或天空色调与相邻原片不一致，融合后可能出现色块或接缝，预览与导出的缝位可能不同。不会自动剔除：直接去掉可能留下覆盖缺口或暴露邻片的偏色，请检查成片后再决定是否取消勾选。', names=names))
     output = native.folder / 'panorama.tif'
     stage(progress, 33, tr('核对原片重投影覆盖'))
     with _remap_coverage(native, layers, layout, profile) as (origin, position, union, bounds, sizes):
@@ -1134,7 +1179,7 @@ def rebuild_preview_seams(paths, composition, workdir, progress, cancelled, seam
     layout = _Layout(pto, crop, *bounds, wrap)
     native = _Native(workdir, cancelled)
     tiff, measured, sizes = _blend(native, layout, len(paths), profile,
-                                   progress, preview_seams=seams)
+                                   progress, preview_seams=seams, paths=paths)
     if seams.owners is None:
         raise ValueError(seams.report.get('error') or tr('当前预览接缝未能保存。'))
     if _saved_composition(layout, measured, sizes, native.straight_input_bytes) != composition:
@@ -1319,7 +1364,7 @@ def render_export(paths, composition, native_size, options, workdir, destination
         else:
             layout = _export_layout(raw, native.folder / 'render.pto', dims)
             _validate_alignment(layout.pto, paths)
-            tiff, _, _ = _blend(native, layout, len(paths), profile, progress, compression='DEFLATE')
+            tiff, _, _ = _blend(native, layout, len(paths), profile, progress, compression='DEFLATE', paths=paths)
         if spec:
             tiff = framing.write_framed_tiff(tiff,native.folder/'framed.tif',spec,size,dims,wrap,native)
         _check_cancelled(cancelled)
@@ -1403,7 +1448,7 @@ def render_preview(paths, mode, projection, workdir, progress, cancelled, *, ali
         layout, selected = _preview_layout(native, solved, sizes, paths, mode, projection, rotation, progress)
         native_size = _native_size(native, layout)
         tiff, bounds, layer_sizes = _blend(native, layout, len(paths), profile, progress,
-                                           **({'preview_seams': preview_seams} if preview_seams is not None else {}))
+                                           paths=paths, **({'preview_seams': preview_seams} if preview_seams is not None else {}))
         composition = _saved_composition(layout, bounds, layer_sizes, native.straight_input_bytes)
         progress(tr('生成色彩管理预览并核对覆盖'))
         image = native.folder / 'preview.png'

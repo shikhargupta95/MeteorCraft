@@ -1547,6 +1547,7 @@
  "构图参数无效：{name}": "Invalid composition parameter: {name}",
  "构图参数超出支持范围": "Composition parameters are outside the supported range",
  "构图参数超出范围：{name}": "Composition parameter out of range: {name}",
+ "色彩异常原片：{names}。其地面或天空色调与相邻原片不一致，融合后可能出现色块或接缝，预览与导出的缝位可能不同。不会自动剔除：直接去掉可能留下覆盖缺口或暴露邻片的偏色，请检查成片后再决定是否取消勾选。": "Photos with odd colour: {names}. Their ground or sky colour disagrees with the neighbouring photos, so the blend may show a colour patch or seam, and seams may differ between the preview and the export. They are not removed automatically: dropping one can leave a coverage gap or expose a neighbour's colour cast, so check the result before you untick any.",
  "构图快览不可用，继续生成融合预览": "The composition quick view is unavailable; continuing to generate the blend preview",
  "构图旋转": "Composition rotation",
  "构图旋转期间原片已变化。": "The source image changed during composition rotation.",
