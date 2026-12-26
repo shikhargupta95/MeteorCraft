@@ -1066,10 +1066,20 @@ def _layer_progress(progress, pattern, title, count, start, end):
 def _remap_layers(native, layout, count, compression, progress=None):
     left, right, top, bottom = layout.crop
     large = needs_bigtiff((right-left, bottom-top), 16)
-    native.run('remap', 'nona', '-v', '-r', 'ldr', '-p', 'UINT16', '-m', 'TIFF_m',
-               *(['--bigtiff'] if large else ()),
-               '-z', compression, '-o', 'layer-', layout.pto,
-               progress=_layer_progress(progress, rb'saving layer-(\d+)\.tif', tr('重投影原片'), count, 3, 32))
+    args = ('-v', '-r', 'ldr', '-p', 'UINT16', '-m', 'TIFF_m', *(['--bigtiff'] if large else ()),
+            '-z', compression, '-o', 'layer-')
+    report = _layer_progress(progress, rb'saving layer-(\d+)\.tif', tr('重投影原片'), count, 3, 32)
+    from .performance import workers
+    # One nona process keeps about 5 of 32 cores busy; one process per photo took 22 native layers from 159 s to 35 s.
+    # shortcut: 16 bytes per canvas pixel plus 512 MiB is an estimate of one process's memory, not a measured peak.
+    jobs = workers((right-left)*(bottom-top)*16 + 512*1024**2, count)
+    if jobs == 1:
+        native.run('remap', 'nona', *args, layout.pto, progress=report)
+    else:
+        def remap(index):
+            native.run(f'remap-{index:04d}', 'nona', *args, '-i', index, layout.pto, progress=report)
+        with ThreadPoolExecutor(jobs) as pool:
+            list(pool.map(remap, range(count)))
     layers = sorted(native.folder.glob('layer-*.tif'))
     if len(layers) != count:
         raise ValueError(tr('重投影图层数量与所选原片数量不符。'))
