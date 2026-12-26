@@ -8,23 +8,29 @@ from meteor_align.i18n import tr
 from meteor_align.stitch_meteor_layer import projected_outlines, resized_model
 
 
-def radiant_label(candidate, found):
-    """The shower's name when the record carries one, otherwise the radiant membership."""
-    name = candidate.get("shower") or candidate.get("radiant_name")
-    if name:
-        return str(name)
-    if candidate.get("radiant_id") == 1:
+def radiant_label(candidate, radiant):
+    """The member's shower when its radiant has a name, otherwise the radiant membership."""
+    radiant = radiant or {}
+    number = candidate.get("radiant_id")  # 1-based into radiant["radiants"], where the solver lists several
+    rows = radiant.get("radiants") or ()
+    code = rows[number - 1].get("shower") if number and number <= len(rows) else None
+    if code:
+        try:
+            from meteor_align.showers import label
+        except ImportError:
+            return code
+        return label(code)
+    if number == 1:
         return tr("辐射点成员")
-    if candidate.get("radiant_id") == 2:
-        return tr("第二辐射点成员")
-    if found and candidate.get("radiant_distance_deg") is not None:
+    if number:
+        return tr("辐射点 {number} 成员", number=number)
+    if radiant.get("found") and candidate.get("radiant_distance_deg") is not None:
         return tr("偶现流星")
     return ""
 
 
 def shown_meteors(sources, radiant, hidden=()):
     """The meteors drawn on the composite: kept ones, minus `hidden` ("source · candidate", as the render reports)."""
-    found = bool(radiant and radiant.get("found"))
     rows = []
     for source_id, source in sources.items():
         candidates = (source.get("stitch_alignment") or {}).get("candidates") or ()
@@ -32,7 +38,7 @@ def shown_meteors(sources, radiant, hidden=()):
             if item.get("decision") != "accepted" or f"{source_id} · {item['id']}" in hidden:
                 continue
             name = PureWindowsPath(source.get("path", "")).name or source_id
-            text = " · ".join(filter(None, (name, f"#{number}", radiant_label(item, found))))
+            text = " · ".join(filter(None, (name, f"#{number}", radiant_label(item, radiant))))
             rows.append((source_id, item["id"], text))
     return rows
 

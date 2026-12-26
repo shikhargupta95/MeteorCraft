@@ -2681,7 +2681,7 @@
  "疑似恒星拖线，未参与辐射点计算": "Looks like a star trail; left out of the radiant",
  "从合成中移除：{meteor}": "Remove from composite: {meteor}",
  "辐射点成员": "Radiant member",
- "第二辐射点成员": "Second radiant member",
+ "辐射点 {number} 成员": "Radiant {number} member",
  "偶现流星": "Sporadic",
  "辐射点成员 · 偏差 {distance:.1f}°": "Radiant member · {distance:.1f}° off",
  "第二辐射点成员 · 未自动选中": "Second radiant member · not selected automatically",
