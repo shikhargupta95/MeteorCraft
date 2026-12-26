@@ -11,6 +11,7 @@ import numpy as np
 import tifffile
 
 from . import desktop_stitch as stitch
+from . import export_names
 from . import target_sky
 from .display_color import tiff_color_options
 from .export_progress import portion, stage as report_stage
@@ -273,21 +274,23 @@ def write_pair(base_path, plan, options, work, stage, progress, cancelled, inclu
         tile = (page.tilelength,page.tilewidth) if page.is_tiled else None
         block = tile or (page.rowsperstrip,size[0])
         signals = _signals(plan, size, storage, profile, transfer, block, portion(progress, 0, 20), cancelled)
-        files = ["流星透明层.tif", "流星合成图.tif"]
+        names = export_names.localized(export_names.PAIR)
+        roles = ["meteors", "composite"]
         if include_base:
-            files.append("全景底图.tif")
+            roles.append("base")
         transform = None
         if plan.ha_effect:
             from .external_tiff import coordinates
             transform = (coordinates(plan.native_size, size) if plan.external_image
                          else target_sky.coordinates(plan.composition, size))
         bits = options.get("bits", 16)
-        for index, filename in enumerate(files):
-            start = 20 + 78 * index / len(files)
-            span = 78 / len(files)
+        for index, role in enumerate(roles):
+            filename = names[role]
+            start = 20 + 78 * index / len(roles)
+            span = 78 / len(roles)
             writing = portion(progress, start, start + span*.75)
-            layer = filename == "流星透明层.tif"
-            iterator = _segments(tif, signals, storage, layer, block, transfer, writing, cancelled, bits, filename == "全景底图.tif", plan.ha_effect, transform, recipe_pixels)
+            layer = role == "meteors"
+            iterator = _segments(tif, signals, storage, layer, block, transfer, writing, cancelled, bits, role == "base", plan.ha_effect, transform, recipe_pixels)
             tifffile.imwrite(stage/filename,iterator,shape=page.shape,dtype=np.uint16 if bits == 16 else np.uint8,tile=tile,
                              rowsperstrip=block[0],photometric="rgb",extrasamples="unassalpha",compression="lzw",
                              bigtiff=True,resolution=(page.tags["XResolution"].value,
@@ -317,7 +320,7 @@ def export_pair(plan, options, directory, work_parent, progress, cancelled, *, i
     if options["format"] != "tiff" or options["bits"] not in (8, 16) or options["color"] != "source":
         raise ValueError(tr("正式流星双图需要原片色彩空间和 8/16 位 TIFF。"))
     directory = Path(directory)
-    destination = directory / ((".meteorcraft-ready-" if stage_only else "流星双图-") + uuid4().hex[:12])
+    destination = directory / ((".meteorcraft-ready-" if stage_only else tr(export_names.FOLDERS["pair"])) + uuid4().hex[:12])
     work_bytes, output_bytes = requirements(plan, options, include_base)
     def verify_inputs():
         check(cancelled)

@@ -18,7 +18,7 @@ from .meteor_background import linear_to_srgb, srgb_to_linear
 from .performance import ordered_map
 from .panorama_encoding import _convert_rgb, _profile
 from .project import binding, signature
-from . import target_sky
+from . import export_names, target_sky
 from .stitch_meteor import base_identity, check, current_alignment, forward, geometry, is_base_frame
 from .stitch_stars import camera_rays
 
@@ -591,7 +591,8 @@ def export(project, parent, cancelled=lambda: False):
     # Publish both files together while inheriting the user's output-directory permissions.
     stage = parent / (".meteor-" + uuid4().hex)
     stage.mkdir()
-    names = ("流星透明层.tif", "流星合成图.tif")
+    pair = export_names.localized(export_names.PAIR)
+    names = (pair["meteors"], pair["composite"])
     try:
         for filename,pixels in zip(names, (layer, composite)):
             check(cancelled)
@@ -600,7 +601,7 @@ def export(project, parent, cancelled=lambda: False):
         check(cancelled)
         if any(signature(item[0])!=item for item in observed):
             raise ValueError(tr("输入在导出期间发生变化，请重新核对。"))
-        destination = parent/("流星小样-"+uuid4().hex[:8])
+        destination = parent/(tr(export_names.FOLDERS["sample"])+uuid4().hex[:8])
         stage.rename(destination)
     finally:
         if stage.exists():

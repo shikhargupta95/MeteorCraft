@@ -1,4 +1,5 @@
 """Hα image operations shared by interactive review and final delivery."""
+from meteor_align import export_names
 from meteor_align.i18n import tr
 from pathlib import Path
 
@@ -57,7 +58,7 @@ def export_layers(base_path, layers, directory, cancelled, report, *, monochrome
         report(tr("正在输出 {v0}（{index}/{v2}）", v0=source.name, index=index, v2=len(layers)))
         try:
             check_source(layer)
-            destination = _next_output(directory, source.stem + ("_Ha_单通道" if monochrome else "_Ha_对齐"))
+            destination = _next_output(directory, source.stem + tr(export_names.HA["mono_suffix" if monochrome else "aligned_suffix"]))
             path = ha_image.export_aligned(base_path, source, _sampling_model(layer), destination,
                                            inverse_map=ha_registration.inverse_map, cancelled=cancelled, monochrome=monochrome,
                                            canvas_size=canvas_size, delivery_bits=delivery_bits)
@@ -105,4 +106,4 @@ def compose(base_path, layers, settings, cancelled, directory=None, *, record=No
         image = ha_image.preview_composite(base_path, pairs, max_size=1600, view=view, **options)
         return image, ha_image.base_size(base_path)
     title = Path(record["_project_path"]).stem if record else base_path.stem
-    return ha_image.export_composite(base_path, pairs, _next_output(directory, title + "_Ha_合成"), **options)
+    return ha_image.export_composite(base_path, pairs, _next_output(directory, title + tr(export_names.HA["composite_suffix"])), **options)

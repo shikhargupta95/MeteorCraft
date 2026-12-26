@@ -1,5 +1,6 @@
 """Verified access to relative alignments and their advanced TIFF outputs."""
 
+from meteor_align import export_names
 from meteor_align.i18n import tr
 from pathlib import Path
 import shutil
@@ -223,6 +224,7 @@ class RelativeBackend:
         staging = destination / f".{name}.partial"
         target = destination / name
         staging.mkdir()
+        names = export_names.localized(export_names.RELATIVE)
         report = {"alignment": "relative projective", "size": list(size), "mode": mode, "layers": []}
         try:
             if individual:
@@ -230,7 +232,7 @@ class RelativeBackend:
                     _cancel(cancelled)
                     if progress:
                         progress(tr("正在输出 {index}/{v1} · {v2}", index=index, v1=len(rows), v2=item['id']))
-                    rgba, mask = f"素材-{index:04d}_RGBA.tif", f"素材-{index:04d}_mask.tif"
+                    rgba, mask = (names[key].format(index=index) for key in ("rgba", "mask"))
                     result = self.core.export_region(
                         item["path"], np.asarray(item["matrix"]), size, item["polygons"],
                         item["feather_px"], staging / rgba, staging / mask, item["expansion_px"],
@@ -239,7 +241,7 @@ class RelativeBackend:
                     self._check_coverage((result,), allow_clip)
                     report["layers"].append({"source_id": item["id"], "rgba": rgba, "mask": mask, **result})
             if merged:
-                rgba, mask = "相对叠加_RGBA.tif", "相对叠加_mask.tif"
+                rgba, mask = names["merged_rgba"], names["merged_mask"]
                 result = self.core.export_merged([item for item, _, _ in rows], size, staging / rgba,
                                                  staging / mask, progress, cancelled)
                 self._check_coverage(result["sources"], allow_clip)

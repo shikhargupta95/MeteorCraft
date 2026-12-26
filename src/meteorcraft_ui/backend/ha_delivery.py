@@ -1,4 +1,5 @@
 """Stage the selected Hα products together with any requested meteor products."""
+from meteor_align import export_names
 from meteor_align.i18n import tr
 import shutil
 from contextlib import ExitStack
@@ -201,7 +202,8 @@ def run(backend, request, progress, cancelled):
                     files = _legacy_meteors(backend, request, meteor_project, report, rendered,
                                             meteor_progress, cancelled)
                     for item in files:
-                        (rendered / tr("成品") / item["filename"]).rename(stage / item["filename"])
+                        # final_export's folder name is not translated.
+                        (rendered / "成品" / item["filename"]).rename(stage / item["filename"])
             else:
                 part = backend._stitch_group({**request, "export_settings": {
                     **settings, "output_directory": str(root)}},
@@ -229,17 +231,17 @@ def run(backend, request, progress, cancelled):
                             raise ValueError(row["export_error"])
                     paths = [Path(row["output"]) for row in rows]
                 elif key == "base_tif":
-                    path = stage / "全景底图.tif"
+                    path = stage / tr(export_names.PAIR["base"])
                     shutil.copyfile(base_path, path)
                     paths = [path]
                 elif key == "ha_rgb":
-                    destination = (stage / "Hα_合成.tif" if ref else
-                                   ha_output._next_output(stage, source_path.stem + "_Ha_合成"))
+                    destination = (stage / tr(export_names.HA["composite"]) if ref else
+                                   ha_output._next_output(stage, source_path.stem + tr(export_names.HA["composite_suffix"])))
                     paths = [ha_recipe.write_rgb(base_path, destination, recipe, size, transform,
                                                  root, bits, cancelled)]
                 else:
                     pairs = [(row["path"], ha_output._sampling_model(row)) for row in layers if row.get("include", True)]
-                    path = stage / "合并_Ha_单通道.tif"
+                    path = stage / tr(export_names.HA["merged"])
                     ha_image.export_merged(base_path, pairs, path, overlap=state["settings"]["overlap"],
                                            cancelled=cancelled, canvas_size=size, delivery_bits=bits)
                     paths = [path]
