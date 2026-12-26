@@ -13,6 +13,7 @@ from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication
 
 from meteorcraft_ui.qt_runtime import prepare_qt
+from meteorcraft_ui.ui.manual import scene_point
 from meteorcraft_ui.ui.theme import apply_theme
 from meteorcraft_ui.ui.window import MainWindow
 
@@ -282,6 +283,87 @@ class MeteorUiTests(unittest.TestCase):
             self.window.set_materials(json.loads(json.dumps(project)))
             self.assertEqual(self.page.view, "composite")
             self.assertNotEqual(self.page._preview_key(), key)
+
+    def _composite_project(self, image_size=(100, 100)):
+        chart = dict(size=list(image_size), center=[49.5, 49.5], scale=60, kind=0)
+        camera = dict(size=[100, 100], focal=60, params=[0]*8, kind="rectilinear",
+                      orientation=[[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        a, b = source("first"), source("second")
+        for row, outline, extra in ((a, [[20, 48], [80, 48], [80, 52], [20, 52]], dict(radiant_id=1, radiant_distance_deg=.5)),
+                                    (b, [[48, 20], [52, 20], [52, 80], [48, 80]], dict(radiant_id=2))):
+            row["stitch_alignment"] = dict(chart=chart, camera=camera, candidates=[
+                dict(id="trail", decision="accepted", source=outline, **extra)])
+        return dict(sources=[a, b], meteorcraft_ui=dict(selected_reference=dict(
+            flavor="desktop_stitch", size=list(image_size)),
+            meteor_radiant=dict(base=None, found=False, reason="", radiants=[{}, dict(shower="GEM")])))
+
+    def _show_composite(self, project, valid=True):
+        from copy import deepcopy
+        self.window.set_materials(deepcopy(project))
+        self.window.set_meteor_context(dict(valid_base=valid))
+        self.page.show_composite()
+        image = QImage(100, 100, QImage.Format_RGB32)
+        image.fill(Qt.gray)
+        record = dict(source_id="first", candidate_id="", view="composite", state="completed", source_size=[100, 100])
+        self.page.set_preview(image, record)
+        self.app.processEvents()
+        return record
+
+    def test_hovering_the_composite_names_overlapping_meteors_and_removes_one(self):
+        from unittest.mock import patch
+        with patch("meteorcraft_ui.ui.meteors.reference_for", return_value="base.tif"):
+            self._show_composite(self._composite_project())
+        view = self.page.canvas.image
+        at = lambda x, y: view.mapFromScene(scene_point(view, [x, y]))
+        QTest.mouseMove(view.viewport(), at(30, 50))
+        self.assertEqual([t[2] for t in view._hovered], ["first.tif · #1 · 辐射点成员"])
+        QTest.mouseMove(view.viewport(), at(50, 50))  # the crossing lists both
+        self.assertEqual([t[2] for t in view._hovered], ["first.tif · #1 · 辐射点成员", "second.tif · #1 · GEM"])
+        self.assertEqual(len(view._hover_items), 2)
+        removed = QSignalSpy(self.page.stitch_selection_requested)
+        actions = view.removal_menu().actions()
+        self.assertEqual(len(actions), 2)
+        actions[1].trigger()
+        self.assertEqual(list(removed[0]), ["second", "trail", False])
+        QTest.mouseMove(view.viewport(), at(10, 90))
+        self.assertEqual((view._hovered, view._hover_items), ([], []))
+
+    def test_selection_change_keeps_the_composite_on_screen_at_the_same_zoom(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        project = self._composite_project()
+        with patch("meteorcraft_ui.ui.meteors.reference_for", return_value="base.tif"):
+            record = self._show_composite(project)
+            view = self.page.canvas.image
+            view.zoom(1.1)
+            self.assertFalse(view._fit)
+            zoom = view.transform().m11()
+            project["sources"][1]["stitch_alignment"]["candidates"][0]["decision"] = "rejected"
+            self.window.set_materials(deepcopy(project))
+            self.window.set_meteor_context(dict(valid_base=True))
+            self.assertEqual(self.page._preview[1]["state"], "loading")
+            self.window.set_meteor_preview(QImage(), dict(record, state="loading"))
+            self.assertEqual(self.page.canvas.stack.currentIndex(), 0)
+            self.assertEqual(view.transform().m11(), zoom)
+            self.assertEqual([t[0] for t in view._targets], ["first"])
+            image = QImage(100, 100, QImage.Format_RGB32)
+            image.fill(Qt.darkGray)
+            self.page.set_preview(image, record)
+            self.assertEqual(view.transform().m11(), zoom)
+            self.assertEqual(view._pixmap.pixmap().toImage().pixelColor(0, 0), image.pixelColor(0, 0))
+
+    def test_refresh_that_changes_no_selection_does_not_strand_the_preview_on_loading(self):
+        # set_project then set_context, as after "use the antipode": only valid_base comes from the latter.
+        from copy import deepcopy
+        from unittest.mock import patch
+        project = self._composite_project()
+        with patch("meteorcraft_ui.ui.meteors.reference_for", return_value="base.tif"):
+            self._show_composite(project)
+            self.window.set_materials(deepcopy(project))
+            self.window.set_meteor_context(dict(valid_base=True))
+            self.app.processEvents()
+            self.assertEqual(self.page._preview[1]["state"], "completed")
+
 
     def test_generated_group_guidance_requires_latest_successful_preview(self):
         from copy import deepcopy

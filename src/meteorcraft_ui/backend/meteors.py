@@ -18,6 +18,7 @@ from .preparation import (
 
 _CANDIDATE_ID = re.compile(r"candidate-[1-9][0-9]?")
 _EDGE = 1600
+_KEPT_BASE_BYTES = 256 * 1024**2  # a full-resolution desktop panorama is decoded anew each time
 
 
 def _points(value):
@@ -53,6 +54,7 @@ class MeteorBackend:
         self.input = modules["image_input"]
         self.region = preparation.region
         self.preparation = preparation
+        self.preview_cache = {}
 
     def run(self, request, progress, cancelled):
         kind = request["kind"]
@@ -310,7 +312,15 @@ class MeteorBackend:
                 raise ValueError(tr("当前底图尚无有效天空遮罩。请生成或导入天空遮罩后重试。"))
             progress(0, 1, tr("正在合成整组已保留的流星。"))
             occluded, outside, in_base = [], [], []
-            pixels = preview_composite(snapshot, cancelled, occluded=occluded, outside=outside, in_base=in_base)
+            cache = self.preview_cache
+            base = snapshot["meteorcraft_ui"]["selected_reference"].get("image_signature")
+            if cache.get("for") != base:
+                cache.clear()
+                cache["for"] = base
+            pixels = preview_composite(snapshot, cancelled, occluded=occluded, outside=outside, in_base=in_base,
+                                       cache=cache)
+            for key in [k for k, v in cache.items() if k != "for" and k[0] == "base" and v[0].nbytes > _KEPT_BASE_BYTES]:
+                del cache[key]
             progress(1, 1, tr("整组合成预览已生成。"))
             return pixels, {**options, "source_size": list(snapshot["meteorcraft_ui"]["selected_reference"]["size"]),
                             "occluded": occluded, "outside": outside, "in_base": in_base}
