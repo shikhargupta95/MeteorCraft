@@ -224,6 +224,10 @@ class RelativeToolsTest(unittest.TestCase):
                     self.assertEqual(menu_entries(point), [page.remove_materials_action.text()])
                     page.table.selectAll()
                     self.assertEqual(menu_entries(point), [page.remove_materials_action.text()])
+                # The row selections above decode one.tif on a preview thread; Windows cannot delete an open file.
+                while controller._preview_thread is not None:
+                    controller._preview_thread.wait()
+                    app.processEvents()
                 (root / "one.tif").unlink()
                 page.table.selectRow(0)
                 self.assertEqual(menu_entries(point),
