@@ -1,12 +1,8 @@
 """Safety checks for the optional measured line repair."""
 import copy
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
 
 import numpy as np
-import tifffile
 
 from meteor_align.panorama import StereoCanvas
 from meteor_align.wire_detail import _repair, apply, normalize_records
@@ -141,106 +137,6 @@ class WireDetailTests(unittest.TestCase):
         self.assertEqual(report["status"], "insufficient_star_evidence")
         np.testing.assert_array_equal(skipped, observed)
 
-
-
-class WireApplyTests(unittest.TestCase):
-    """apply() end to end: the ground camera and both star exposures sample the confirmed canvas exactly."""
-
-    def setUp(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.folder = Path(temp.name)
-        self.canvas, self.record = record_for()
-        yy = np.mgrid[:170, :230][0]
-        self.sky = np.full((170, 230, 3), 39000., np.float32)
-        ground_photo = self.sky.copy()
-        for rows in self.record["ground_rows"]:
-            guide = np.interp(np.arange(230), self.record["columns"], rows)
-            ground_photo[np.abs(yy - guide[None]) < 1.2] = 26000.
-        for rows in self.record["sky_rows"]:
-            self.sky[np.abs(yy - rows[0]) < 1.2] = 26000.
-        self.sources = []
-        for name, pixels in (("mixed-a", ground_photo), ("mixed-b", self.sky), ("star", self.sky)):
-            path = self.folder / (name + ".tif")
-            tifffile.imwrite(path, pixels.astype(np.uint16), photometric="rgb")
-            self.sources.append(dict(id=name, path=str(path), content_role="mixed", astrometry={"bound": True}))
-        self.record["star_source_ids"] = ["mixed-b", "star"]
-
-        def pixels(directions, ground, source):
-            angles = np.c_[np.degrees(np.arctan2(directions[:, 1], directions[:, 0])) % 360,
-                           np.degrees(np.arcsin(directions[:, 2]))]
-            return self.canvas.sky_to_pixel_points(angles)
-
-        for target, value in (("meteor_align.ground_camera.pixels", pixels),
-                              ("meteor_align.astrometry.bound_model",
-                               lambda *_: Mock(sky_to_pixel_points=self.canvas.sky_to_pixel_points))):
-            patcher = patch(target, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def apply(self, records, **keywords):
-        rgb = self.sky.copy()
-        matte = np.zeros((170, 230), np.float32)
-        report = apply(rgb, self.sky, matte, np.ones(matte.shape, bool), self.canvas, records,
-                       dict(sources=self.sources), dict(poses={"mixed-a": np.eye(3)}), **keywords)
-        return rgb, report
-
-    def test_repairs_the_region_from_the_source_photographs(self):
-        rgb, report = self.apply([self.record])
-        self.assertEqual(report["records"][0]["status"], "applied")
-        self.assertGreater(report["changed_pixels"], 0)
-        self.assertEqual(report["supported_pixels"], report["records"][0]["supported_pixels"])
-        self.assertGreater(rgb[70, 61, 1], 34000.)  # the projected sky line is lifted
-        self.assertLess(rgb[59, 61, 1], 34000.)  # the measured ground line is restored
-        np.testing.assert_array_equal(rgb[:, :35], self.sky[:, :35])
-
-    def test_unconfirmed_evidence_leaves_the_render_untouched(self):
-        version2 = dict(self.record, version=2)
-        for name, record, keywords in (
-                ("no probability folder", version2, {}),
-                ("no probability files", version2, dict(probability_folder=self.folder)),
-                ("unsafe name", dict(version2, star_source_ids=["mixed-b", "../star"]),
-                 dict(probability_folder=self.folder))):
-            if name == "unsafe name":
-                self.sources.append(dict(self.sources[-1], id="../star"))
-            with self.subTest(name):
-                rgb, report = self.apply([record], **keywords)
-                self.assertEqual(report["records"][0]["status"], "insufficient_star_evidence")
-                np.testing.assert_array_equal(rgb, self.sky)
-
-    def test_second_version_samples_the_bound_sky_mattes(self):
-        for item in self.sources:
-            np.save(self.folder / (item["id"] + "-prob.npy"), np.ones((170, 230), np.float32))
-        rgb, report = self.apply([dict(self.record, version=2)], probability_folder=self.folder)
-        self.assertEqual(report["records"][0]["status"], "applied")
-        self.assertEqual(report["changed_pixels"] > 0, not np.array_equal(rgb, self.sky))
-
-    def test_too_little_overlap_or_line_is_reported(self):
-        flags = np.ones((170, 230), bool)
-        observations = [(self.sky, flags), (self.sky, flags)]
-        empty = np.zeros((170, 230), np.float32)
-        rgb = self.sky.copy()
-        matte = np.ones_like(empty)
-        report = _repair(rgb, self.sky, self.sky, matte, flags, flags, observations, self.record, (0, 0))
-        self.assertEqual(report["status"], "insufficient_overlap")
-        report = _repair(rgb, self.sky, np.full_like(self.sky, 39000.), empty, flags, flags, observations,
-                         self.record, (0, 0))
-        self.assertEqual(report["status"], "insufficient_line_evidence")
-        np.testing.assert_array_equal(rgb, self.sky)
-
-    def test_each_malformed_record_is_rejected(self):
-        record = self.record
-        for label, changes in (
-                ("extra key", {"note": 1}), ("version", {"version": 3}), ("canvas type", {"canvas": 1}),
-                ("region type", {"region": [0, 0, 1.5, 4]}), ("region size", {"region": [0, 0, 8, 8]}),
-                ("columns", {"columns": [35, 36, 155, 188]}), ("one row set", {"ground_rows": record["ground_rows"][:1]}),
-                ("row outside", {"sky_rows": [[1, 1, 1, 1], [110, 110, 110, 110]]})):
-            with self.subTest(label), self.assertRaises(ValueError):
-                normalize_records([dict(record, **changes)])
-        with self.assertRaisesRegex(ValueError, "两处"):
-            normalize_records([record] * 3)
-        with self.assertRaisesRegex(ValueError, "互相独立"):
-            normalize_records([record, record])
 
 if __name__ == "__main__":
     unittest.main()

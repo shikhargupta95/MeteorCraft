@@ -30,14 +30,18 @@ class OpticsTests(unittest.TestCase):
             exif = {42036: 'FE 14', 37386: 14, 41989: 14, 33437: 1.8}
             first = self.identity(path, top, exif, {})
             self.assertEqual(b'icc', first[2])
-            other = self.identity(path, top, dict(exif, **{}), dict(source_bits=14))
+            other = self.identity(path, top, exif, dict(source_bits=14))
             self.assertNotEqual(first[1], other[1])
             for missing_top, missing_exif in (({271: 'Sony'}, exif), (top, {}), ({272: 'A7'}, exif)):
                 with self.subTest(top=missing_top), self.assertRaises(ValueError):
                     self.identity(path, missing_top, missing_exif, {})
 
     def test_profiles_must_match_in_optics_processing_and_colour(self):
-        self.assertFalse(wide_profile.compatible_optics(('a', (), None), ('b', (), None)))
+        base = ('a', ('p',), b'icc')
+        self.assertTrue(wide_profile.compatible_optics(base, ('a', ('p',), b'icc')))
+        for other in (('b', ('p',), b'icc'), ('a', ('q',), b'icc'), ('a', ('p',), b'other')):
+            with self.subTest(other=other):
+                self.assertFalse(wide_profile.compatible_optics(base, other))
 
 
 class FootprintTests(unittest.TestCase):

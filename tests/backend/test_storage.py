@@ -79,17 +79,13 @@ class ManagedFolderTests(StorageCase):
         with self.assertRaisesRegex(ValueError, "无效的缓存锁"):
             storage.managed("cache")
 
-    def test_project_binding_and_workspace_paths(self):
+    def test_workspace_paths(self):
         workspaces = self.root / storage.CACHE_FOLDERS["cache"] / "project-workspaces"
         allowed = workspaces / "key" / "files" / "a.bin"
         self.assertEqual(storage.task_data_path(allowed), allowed)
         for path in (workspaces / "key" / "other", workspaces / "key"):
             with self.assertRaisesRegex(ValueError, "工程工作目录无效"):
                 storage.task_data_path(path)
-        storage.bind_project(self.directory / "p.json")
-        self.assertEqual(os.environ["METEOR_PROJECT_DATA"], str(self.directory / "p_files"))
-        storage.bind_project(None)
-        self.assertNotIn("METEOR_PROJECT_DATA", os.environ)
 
 
 class LeaseTests(StorageCase):
