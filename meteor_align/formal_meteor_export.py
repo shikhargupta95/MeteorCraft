@@ -73,7 +73,7 @@ def reviewed_plan(project, *, preview=False, base_only=False):
             if not current_alignment(row, pair, identity):
                 raise ValueError(tr("{v0} 的定位已变化，请重新对齐。", v0=row['id']))
             observed.append(pair[1])
-            plan.sources.append((row["path"], model, [blend_outline(row["path"], item) for item in chosen]))
+            plan.sources.append((row["path"], model, chosen))
     if not plan.sources and not (preview and plan.in_base):
         raise ValueError(tr("保留的流星都来自底图本身的原片，轨迹已在底图中，没有可合成的流星。") if plan.in_base
                          else tr("请先在流星原片上确认至少一个保留选区。"))
@@ -100,6 +100,15 @@ def plan_export(project, directory):
 
 
 def scaled_sources(plan, size):
+    """(path, model at `size`, source polygons to blend) for each reviewed frame.
+
+    The polygons are measured on the originals here, not in reviewed_plan, which also runs on the UI thread.
+    """
+    for path, model, chosen in _scaled_models(plan, size):
+        yield path, model, [blend_outline(path, item) for item in chosen]
+
+
+def _scaled_models(plan, size):
     if plan.external_image or "raw_chart" in plan.chart:
         for path, original, polygons in plan.sources:
             yield path, resized_model(original, size), polygons
