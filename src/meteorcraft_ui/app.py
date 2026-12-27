@@ -546,6 +546,8 @@ class ProjectController(QtCore.QObject):
     def photo_action(self, name: str, purpose: str, source_id: str) -> None:
         if name == "add":
             self.choose_materials(purpose)
+        elif name == "usage":
+            self.set_material_usage(source_id, "meteor" if purpose == "base" else "base")
         elif name == "remove":
             self.remove_photos([source_id], purpose)
         elif name == "relink":

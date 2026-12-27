@@ -239,6 +239,25 @@ class StepFlowTests(unittest.TestCase):
         drop(self.files[1:3])
         self.assertEqual([s["usage"] for s in self.session.project["sources"]], ["base", "base"])
 
+    def test_a_step_list_switches_a_photo_between_base_and_meteor_use(self):
+        self.controller.import_materials(self.files[:3], "meteor")
+        self.wait()
+
+        def usage():
+            return {s["id"]: s["usage"] for s in self.session.project["sources"]}
+
+        def choose(tools, source_id, text):
+            action = next(a for a in tools.menu_for(source_id).actions() if a.text() == text)
+            action.trigger()
+
+        source_id = next(iter(usage()))
+        choose(self.window._meteors.inspector.lists.frame_tools, source_id, "改作底图照片")
+        self.assertEqual(usage()[source_id], "base")
+        self.assertEqual(self.window._panorama.photos.count(), 1)
+        choose(self.window._panorama.photo_tools, source_id, "改作流星照片")
+        self.assertEqual(usage()[source_id], "meteor")
+        self.assertEqual(self.window._panorama.photos.count(), 0)
+
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()
         mime.setUrls([QtCore.QUrl.fromLocalFile(str(Path(self.files[0]).parent))])

@@ -43,7 +43,7 @@ class PhotoToolsTests(unittest.TestCase):
         self.assertEqual(self.seen, [("remove", "meteor", "a"), ("add", "meteor", "")])
         self.tools.set_busy(True)
         enabled = [action.isEnabled() for action in self.tools.menu_for("a").actions()]
-        self.assertEqual(enabled, [False, False, False, True])  # only the report stays readable
+        self.assertEqual(enabled, [False, False, False, False, True])  # only the report stays readable
         self.assertEqual(len(self.tools.menu_for("").actions()), 2)
 
 
