@@ -188,6 +188,17 @@ class StepFlowTests(unittest.TestCase):
         self.window._nav_buttons["meteors"].click()
         self.assertIsNone(self.window.findChild(QDialog, "addMeteorFrames"))
 
+    def test_the_folder_pickers_read_the_chosen_folder(self):
+        folder = str(Path(self.files[0]).parent)
+        with mock.patch.object(QFileDialog, "getExistingDirectory", return_value=folder):
+            self.window._start.sequence.click()
+        self.wait()
+        self.assertEqual(len(self.session.project["sources"]), 5)
+        with mock.patch.object(QFileDialog, "getExistingDirectory", return_value=folder), \
+                mock.patch.object(self.controller, "import_materials") as imported:
+            self.controller.choose_meteor_folder()
+        self.assertEqual(len(imported.call_args.args[0]), 5)
+
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()
         mime.setUrls([QtCore.QUrl.fromLocalFile(str(Path(self.files[0]).parent))])

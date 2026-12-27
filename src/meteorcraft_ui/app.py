@@ -248,7 +248,7 @@ class ProjectController(QtCore.QObject):
         folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择序列文件夹"), str(self.session.path.parent))
         if not folder:
             return
-        files = _collect_dropped_tiffs([folder])
+        files = _collect_dropped_tiffs([Path(folder)])
         if files:
             self.start_sequence(files)
         else:
@@ -733,7 +733,7 @@ class ProjectController(QtCore.QObject):
         if self.busy or self.session.path is None:
             return
         folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择流星照片文件夹"), str(self.session.path.parent))
-        files = _collect_dropped_tiffs([folder]) if folder else []
+        files = _collect_dropped_tiffs([Path(folder)]) if folder else []
         if files:
             self.import_materials(files, "meteor")
 
