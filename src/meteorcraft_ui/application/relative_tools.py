@@ -497,8 +497,9 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 identity = stitch_meteor.base_identity(record, chart, geometry_deps)
         if external and chart:
             # only frames still to be solved need a lens; apply() saves the chart alone, so these are not stored
-            record["camera_lenses"] = external_panorama.other_lenses(chart, [
-                row["path"] for row in project["sources"] if row["id"] in ids and not (
+            rows = [row for row in project["sources"] if row["id"] in ids]
+            record["camera_lenses"] = external_panorama.other_lenses(chart, [row["path"] for row in rows], [
+                row["path"] for row in rows if not (
                     isinstance((row.get("stitch_alignment") or {}).get("candidates"), list)
                     and row["stitch_alignment"].get("base_identity") == identity)], cancelled, report)
         for position, source in enumerate(project["sources"]):

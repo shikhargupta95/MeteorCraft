@@ -208,7 +208,7 @@ def _shared_lens_chart(record, paths, cancelled, progress):
     return chart
 
 
-def other_lenses(chart, paths, cancelled, progress):
+def other_lenses(chart, paths, pending, cancelled, progress):
     """Lenses for the cameras the chart's own lens does not cover, so mixed sets fit each camera once.
 
     Kept out of the chart: a change to the chart would invalidate every alignment made on it.
@@ -219,8 +219,10 @@ def other_lenses(chart, paths, cancelled, progress):
     hip = engine().star_catalog_IDs.reshape(-1)
     own = (chart.get("lens") or {}).get("camera")
     lenses = []
-    for frames in _cameras(paths):
-        if camera_key(frames[0]) == own:
+    wanted = {tuple(key) for key in map(camera_key, pending) if key}
+    for frames in _cameras(paths):  # every frame of the camera can feed its fit, not only the pending ones
+        key = camera_key(frames[0])
+        if key == own or tuple(key) not in wanted:
             continue
         try:
             lens = _fit_camera(frames, catalog, hip, cancelled, progress)
