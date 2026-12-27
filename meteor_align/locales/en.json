@@ -2792,5 +2792,6 @@
  "稍后": "Later",
  "选择流星照片文件夹": "Choose Meteor Frame Folder",
  "添加流星照片": "Add Meteor Frames",
- "序列模式默认用中间帧作底图。需要时可换一帧，或另行上传底图；定好后进入下一步。": "Sequence mode uses the middle frame as the base. Pick another frame or upload a different base if needed, then go to the next step."
+ "序列模式默认用中间帧作底图。需要时可换一帧，或另行上传底图；定好后进入下一步。": "Sequence mode uses the middle frame as the base. Pick another frame or upload a different base if needed, then go to the next step.",
+ "即底图本身 · 无需对齐": "This is the base frame · no alignment needed"
 }

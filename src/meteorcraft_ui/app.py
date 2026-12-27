@@ -759,6 +759,7 @@ class ProjectController(QtCore.QObject):
             self.meteors.dialog_detail.stop()
         self.stitching.detail.stop()
         self.window._ha.detail.stop()
+        self.reference_actions.sky_masks.stop()  # a running QThread aborts the process if destroyed
         self._thumbnail_timer.stop()
         self._close_import_report()
         self.session.close()

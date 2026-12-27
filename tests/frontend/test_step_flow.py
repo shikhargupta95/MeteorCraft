@@ -52,9 +52,7 @@ class StepFlowTests(unittest.TestCase):
 
     def _close(self):
         self.wait()
-        self.session.close()
-        self.window.allow_close = True
-        self.window.close()
+        self.controller._close_window()  # as the app closes: stops the detail workers first
         self.window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
@@ -198,6 +196,20 @@ class StepFlowTests(unittest.TestCase):
                 mock.patch.object(self.controller, "import_materials") as imported:
             self.controller.choose_meteor_folder()
         self.assertEqual(len(imported.call_args.args[0]), 5)
+
+    def test_the_base_frame_is_not_listed_as_waiting_or_failed(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        page = self.window._meteors
+        base = next(k for k, v in page.sources.items() if v["path"].endswith("DSC_3.tif"))
+        page.frames = {}
+        for error in (None, "no common stars"):
+            if error:
+                page.sources = {k: {**v, "status": "待处理", "error": error} for k, v in page.sources.items()}
+            _, missing, failed, _, _ = page.stitch_review_state()
+            listed = failed if error else missing
+            self.assertEqual(len(listed), 4 if not error else 5 - 1)
+            self.assertNotIn(base, missing + failed)
 
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()
