@@ -12,6 +12,7 @@ from scipy.ndimage import binary_opening, maximum_filter1d, median_filter, unifo
 import tifffile
 
 from .detail_cache import read_window
+from .meteor_detect import covered_by_selection
 from .project import signature
 
 _ACROSS = 160  # px either side of the trail that is looked at
@@ -22,8 +23,8 @@ _HALO_CORE = .4 * 65535  # only a near-saturating trail blooms; below this a wid
 
 
 class Outline(list):
-    """An extended outline; `halo` says how wide the glow is along it."""
-    halo = None
+    """An extended outline; `trail` says where the trail runs in it and how wide its glow is."""
+    trail = None
 
 
 def blend_outline(path, candidate):
@@ -33,10 +34,27 @@ def blend_outline(path, candidate):
     found = _measure(tuple(signature(path)), tuple(map(tuple, candidate["source"])))
     if found is None:
         return candidate["source"]
-    polygon, halo = found
+    polygon, shape = found
     outline = Outline(polygon)
-    outline.halo = halo
+    outline.trail = shape
     return outline
+
+
+def blend_outlines(path, candidates):
+    """One frame's outlines to blend, in order; None for one that a longer outline already takes in.
+
+    Detection sometimes reports one trail twice. Extended, both cover all of it and its light would add twice.
+    """
+    outlines = [blend_outline(path, item) for item in candidates]
+    automatic = [i for i, item in enumerate(candidates)
+                 if "outline" not in item and not str(item.get("id", "")).startswith("manual:")]
+    kept = []
+    for i in sorted(automatic, key=lambda i: -cv2.contourArea(np.asarray(outlines[i], np.float32))):
+        if any(covered_by_selection(outlines[i], outlines[j]) for j in kept):
+            outlines[i] = None
+        else:
+            kept.append(i)
+    return outlines
 
 
 def _cross_sections(polygon, start, axis, normal, along):
@@ -194,31 +212,42 @@ def _measure(stamp, polygon):
     offset = halves[:, None] * normal
     band = np.concatenate((points - offset, (points + offset)[::-1]))
     band = np.clip(band, 0, [width - 1, height - 1])
-    halo = None
-    if widths.any():
-        halo = dict(start=start.tolist(), axis=axis.tolist(), half=half, knots=knots.tolist(),
-                    across=((points - start) @ normal).tolist(), widths=widths.tolist())
-    return band.tolist(), halo
+    shape = dict(start=start.tolist(), axis=axis.tolist(), half=half, length=length, knots=knots.tolist(),
+                 across=((points - start) @ normal).tolist(), widths=widths.tolist())
+    return band.tolist(), shape
 
 
-def shape_halo(signal, excess, noise, halo, origin):
-    """Outside the trail's own band keep only smooth light (the glow, no stars or grain), fading to nothing.
+def shape_trail(signal, excess, noise, shape, origin):
+    """Keep the thinning ends, and outside the trail's own band only its glow, fading to nothing.
 
     signal: the trail signal of a source crop at `origin`; excess: the same before the noise floor.
     """
     height, width = signal.shape[:2]
+    axis = np.asarray(shape["axis"], dtype=np.float32)
+    x = np.arange(width, dtype=np.float32) + np.float32(origin[0] - shape["start"][0])
+    y = (np.arange(height, dtype=np.float32) + np.float32(origin[1] - shape["start"][1]))[:, None]
+    along = x * axis[0] + y * axis[1]
+    across = -x * axis[1] + y * axis[0]
+    across = np.abs(across - np.interp(along, shape["knots"], shape["across"]).astype(np.float32))
+
+    # A tip near the noise is lost pixel by pixel under the noise floor. It is a line, so a median along
+    # it (which also drops stars) still sees it; only the ends and only the line itself are lifted.
+    tip = (across <= 4) & ((along < 60) | (along > shape["length"] - 60))
+    if tip.any():
+        line = np.median([cv2.warpAffine(excess, np.float32([[1, 0, -k * axis[0]], [0, 1, -k * axis[1]]]),
+                                         (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                         borderMode=cv2.BORDER_REPLICATE) for k in range(-12, 13, 3)], axis=0)
+        signal = np.where(tip[..., None], np.maximum(signal, line - .4 * noise), signal)
+
+    if not any(shape["widths"]):
+        return signal.astype(np.float32)
     small = cv2.resize(excess, (max(1, width // 4), max(1, height // 4)), interpolation=cv2.INTER_AREA)
     for _ in range(2):
         small = cv2.medianBlur(small, 5)
     glow = np.maximum(cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR) - .2 * noise, 0)
-    axis = np.asarray(halo["axis"], dtype=np.float32)
-    x = np.arange(width, dtype=np.float32) + np.float32(origin[0] - halo["start"][0])
-    y = (np.arange(height, dtype=np.float32) + np.float32(origin[1] - halo["start"][1]))[:, None]
-    along = x * axis[0] + y * axis[1]
-    across = -x * axis[1] + y * axis[0]
-    across = np.abs(across - np.interp(along, halo["knots"], halo["across"]).astype(np.float32))
-    widths = np.interp(along, halo["knots"], halo["widths"]).astype(np.float32)
+    widths = np.interp(along, shape["knots"], shape["widths"]).astype(np.float32)
     fade = np.clip((widths + _FEATHER - across) / (_FEATHER + .3 * widths + 1e-6), 0, 1)
-    glow *= (fade * fade * (3 - 2 * fade) * (widths > 0))[..., None]
-    outer = np.clip((across - halo["half"]) / 6, 0, 1)[..., None]
+    ends = np.clip(np.minimum(along - shape["knots"][0], shape["knots"][-1] - along) / 80, 0, 1)
+    glow *= (fade * fade * (3 - 2 * fade) * ends * ends * (3 - 2 * ends) * (widths > 0))[..., None]
+    outer = np.clip((across - shape["half"]) / 6, 0, 1)[..., None]
     return (signal * (1 - outer) + glow * outer).astype(np.float32)

@@ -17,7 +17,7 @@ from .display_color import tiff_color_options
 from .export_progress import portion, stage as report_stage
 from .formal_workspace import workspace
 from .imagecodecs_runtime import require_codec, tiff_codec_errors
-from .meteor_extent import blend_outline
+from .meteor_extent import blend_outlines
 from .panorama_encoding import _profile, lzw_tiff_bytes
 from .project import binding, signature
 from .stitch_meteor import base_identity, check, current_alignment, geometry, is_base_frame
@@ -105,7 +105,7 @@ def scaled_sources(plan, size):
     The polygons are measured on the originals here, not in reviewed_plan, which also runs on the UI thread.
     """
     for path, model, chosen in _scaled_models(plan, size):
-        yield path, model, [blend_outline(path, item) for item in chosen]
+        yield path, model, [outline for outline in blend_outlines(path, chosen) if outline is not None]
 
 
 def _scaled_models(plan, size):
@@ -138,9 +138,10 @@ def requirements(plan, options, include_base=False, layer_only=False):
     else:
         work, base = stitch.export_requirements(plan.composition, plan.native_size, {**options, "bits": 16})
     signals = 0
-    for _, model, polygons in scaled_sources(plan, size):
-        for polygon in polygons:
-            for low, high in projected_regions(polygon, model, size)[0]:
+    # The export dialog calls this on the UI thread: a disk estimate does not read the originals.
+    for _, model, chosen in _scaled_models(plan, size):
+        for item in chosen:
+            for low, high in projected_regions(item.get("outline", item["source"]), model, size)[0]:
                 signals += 16 * int(high[0]-low[0]) * int(high[1]-low[1])
     return base + max(work, signals), (1 if layer_only else 2 + int(include_base)) * lzw_tiff_bytes(size, options["bits"])
 

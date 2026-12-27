@@ -48,25 +48,51 @@ class MeteorExtentTests(unittest.TestCase):
     def test_glow_widens_a_bright_trail_only(self):
         bright = self.outline(trail(glow=9000, brightness=40000))
         self.assertGreater(np.ptp(np.asarray(bright)[:, 1]), 140)
-        self.assertGreater(max(bright.halo["widths"]), 50)
+        self.assertGreater(max(bright.trail["widths"]), 50)
         faint = self.outline(trail(brightness=1500))
-        self.assertIsNone(getattr(faint, "halo", None))
+        self.assertFalse(any(getattr(faint, "trail", None) and faint.trail["widths"] or ()))
         self.assertLess(np.ptp(np.asarray(faint)[:, 1]), 24)
 
     def test_a_wide_excess_beside_an_unsaturated_trail_is_not_a_glow(self):
         outline = self.outline(trail(glow=5000, brightness=12000))  # sky gradient, land edge or haze
-        self.assertIsNone(getattr(outline, "halo", None))
+        self.assertFalse(any(getattr(outline, "trail", None) and outline.trail["widths"] or ()))
 
     def test_glow_fades_to_nothing_before_the_edge_without_stars(self):
         pixels = trail(glow=9000, brightness=40000, star=(450, 340))
         outline = self.outline(pixels)
-        signal, mask = _sky_signal(pixels, np.asarray(outline), False, outline.halo)
+        signal, mask = _sky_signal(pixels, np.asarray(outline), False, outline.trail)
         light = signal[..., 0]
         rows = np.flatnonzero(mask[:, 450])
         self.assertGreater(light[325, 450], 10 * light[rows[[0, -1]] , 450].max() + .002)
         self.assertLess(light[rows[:4], 450].max(), .001)
         self.assertLess(light[rows[-4:], 450].max(), .001)
         self.assertLess(light[340, 450], 1.5 * light[260, 450] + .002)  # the star is not taken as glow
+        end = int(np.asarray(outline)[:, 0].max())
+        self.assertLess(light[260:276, end - 6].max(), .2 * light[260:276, 450].max() + .001)  # no flat cap
+
+    def test_a_tip_under_the_noise_floor_still_reaches_the_blend(self):
+        pixels = trail(taper=120, brightness=1500)
+        outline = self.outline(pixels)
+        shape = getattr(outline, "trail", None)
+        self.assertIsNotNone(shape)
+        polygon = np.asarray(outline)
+        lifted = _sky_signal(pixels, polygon, False, shape)[0]
+        plain = _sky_signal(pixels, polygon, False)[0]
+        tip = np.s_[298:303, 620:660, 0]
+        self.assertGreater(lifted[tip].mean(), 1.2 * plain[tip].mean())
+        np.testing.assert_array_equal(lifted[330:], plain[330:])
+
+    def test_one_trail_reported_twice_is_blended_once(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "frame.tif"
+        tifffile.imwrite(path, trail(taper=120), photometric="rgb")
+        part = [[450, 291], [590, 291], [590, 309], [450, 309]]
+        rows = [{"id": "candidate-2", "source": part}, {"id": "candidate-1", "source": BAND}]
+        first, second = meteor_extent.blend_outlines(str(path), rows)
+        self.assertEqual((first is None) + (second is None), 1)
+        rows[0]["id"] = "manual:1"
+        self.assertNotIn(None, meteor_extent.blend_outlines(str(path), rows))
 
     def test_hand_drawn_and_edited_outlines_are_used_as_they_are(self):
         pixels = trail(taper=120, glow=9000, brightness=40000)
