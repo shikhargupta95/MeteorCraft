@@ -321,8 +321,8 @@ class SameMeteorRowTests(unittest.TestCase):
         outline = [[100, 100], [500, 300], [496, 308], [96, 108]]
         frames = {number: {"path": f"D:/frames/DSC_{number}.tif", "stitch_alignment": {
             "chart": {"size": [6048, 4024]},
-            "candidates": [{"id": "c", "source": outline, "target": outline, "decision": "accepted"}]}}
-            for number in ("2194", "7001")}
+            "candidates": [{"id": "c", "source": outline, "target": outline, "decision": decision}]}}
+            for number, decision in (("2194", "accepted"), ("7001", "rejected"))}
         before = repr(frames)
         rule = partial(meteor_lists.same_meteors, camera_of={"D:/frames/DSC_2194.tif": 1,
                        "D:/frames/DSC_7001.tif": 2}.get, time_of=lambda path: None)
@@ -332,10 +332,10 @@ class SameMeteorRowTests(unittest.TestCase):
             lists.refresh(frames, frames, None)
         rows = shown.call_args[0][0]
         self.assertEqual([row[1] for row in rows], [
-            "DSC_2194.tif · #1 · " + tr("与 {name} 为同一流星", name="DSC_7001"),
-            "DSC_7001.tif · #1 · " + tr("与 {name} 为同一流星", name="DSC_2194")])
-        self.assertEqual([row[2] for row in rows], [True, True])
-        self.assertIn(tr("另一台相机也拍到了这条流星。两条都会保留勾选，合成图中可能出现轻微重影。"), rows[0][4])
+            "DSC_2194.tif · #1\n" + tr("与 {name} 为同一流星", name="DSC_7001"),
+            "DSC_7001.tif · #1\n" + tr("与 {name} 为同一流星", name="DSC_2194")])
+        self.assertEqual([row[2] for row in rows], [True, False])
+        self.assertIn(tr("另一台相机也拍到了这条流星。此标记不会改变勾选；若两条都勾选，合成图中可能出现轻微重影。"), rows[0][4])
         self.assertEqual(repr(frames), before)
 
 

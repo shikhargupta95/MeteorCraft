@@ -113,8 +113,8 @@ def candidate_rows(sources, radiant, *, not_meteors=False, same=None):
                 tip = tr("判定为非流星（{reason}），未参与辐射点计算；勾选后按流星合成", reason=_not_meteor_reason(code))
             key = f"{source_id}\n{item['id']}"
             if same and key in same:
-                name = f"{name} · {tr('与 {name} 为同一流星', name=same[key])}"
-                tip += "\n" + tr("另一台相机也拍到了这条流星。两条都会保留勾选，合成图中可能出现轻微重影。")
+                name = f"{name}\n{tr('与 {name} 为同一流星', name=same[key])}"
+                tip += "\n" + tr("另一台相机也拍到了这条流星。此标记不会改变勾选；若两条都勾选，合成图中可能出现轻微重影。")
             rows.append((key, name, item.get("decision") == "accepted",
                          "ok" if item.get("radiant_id") in ticked else "neutral", tip))
     return rows

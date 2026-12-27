@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from meteor_align.duplicate_meteors import same_meteors
+from meteor_align.duplicate_meteors import _time, same_meteors
 
 WIDTH = 6048
 
@@ -61,6 +61,9 @@ class SameMeteorTests(unittest.TestCase):
         self.assertPair(same_meteors([("one", "a.tif", first), ("two", "b.tif", second)], WIDTH,
                                      self.cameras.get, lambda path: None))
         self.assertEqual(repr((first, second)), before)
+
+    def test_a_frame_that_is_no_tiff_has_no_time(self):
+        self.assertIsNone(_time(__file__))
 
 
 if __name__ == "__main__":

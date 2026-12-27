@@ -2803,5 +2803,5 @@
  "右键可改用途、移出工程或重关联原照片。": "Right-click to change use, remove from the project or relink the original.",
  "只写出底图；流星请在检查与导出步骤导出。": "Writes the base only; export meteors from Review & Export.",
  "与 {name} 为同一流星": "Same Meteor as {name}",
- "另一台相机也拍到了这条流星。两条都会保留勾选，合成图中可能出现轻微重影。": "The other camera caught this meteor too. Both stay ticked, so the blend may show it slightly doubled."
+ "另一台相机也拍到了这条流星。此标记不会改变勾选；若两条都勾选，合成图中可能出现轻微重影。": "The other camera caught this meteor too. This note does not change your ticks; if both are ticked, the blend may show it slightly doubled."
 }

@@ -3,6 +3,7 @@ from functools import lru_cache
 
 import cv2
 import numpy as np
+import tifffile
 
 from .batch_solver import frame_metadata
 from .camera_lens import camera_key
@@ -21,7 +22,7 @@ def _camera(path):
 def _time(path):
     try:
         return frame_metadata(path).get("time_seconds")
-    except (OSError, ValueError, SyntaxError):
+    except (OSError, ValueError, SyntaxError, tifffile.TiffFileError):
         return None
 
 
