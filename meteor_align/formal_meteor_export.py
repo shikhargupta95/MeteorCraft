@@ -17,7 +17,7 @@ from .display_color import tiff_color_options
 from .export_progress import portion, stage as report_stage
 from .formal_workspace import workspace
 from .imagecodecs_runtime import require_codec, tiff_codec_errors
-from .panorama_encoding import _profile, lzw_tiff_bytes
+from .panorama_encoding import _profile, lzw_tiff_bytes, needs_bigtiff
 from .project import binding, signature
 from .stitch_meteor import base_identity, check, current_alignment, geometry, is_base_frame
 from .stitch_meteor_layer import (
@@ -273,6 +273,9 @@ def write_pair(base_path, plan, options, work, stage, progress, cancelled, inclu
         profile, transfer = meteor_profile(page, bool(plan.external_image))
         tile = (page.tilelength,page.tilewidth) if page.is_tiled else None
         block = tile or (page.rowsperstrip,size[0])
+        # Windows viewers cannot open BigTIFF, so use it only past the classic limit.
+        stored = [(n+step-1)//step*step for n,step in zip(size,tile[::-1])] if tile else size
+        large = needs_bigtiff(stored, options.get("bits", 16))
         signals = _signals(plan, size, storage, profile, transfer, block, portion(progress, 0, 20), cancelled)
         names = export_names.localized(export_names.PAIR)
         roles = ["meteors"]
@@ -295,7 +298,7 @@ def write_pair(base_path, plan, options, work, stage, progress, cancelled, inclu
             iterator = _segments(tif, signals, storage, layer, block, transfer, writing, cancelled, bits, role == "base", plan.ha_effect, transform, recipe_pixels)
             tifffile.imwrite(stage/filename,iterator,shape=page.shape,dtype=np.uint16 if bits == 16 else np.uint8,tile=tile,
                              rowsperstrip=block[0],photometric="rgb",extrasamples="unassalpha",compression="lzw",
-                             bigtiff=True,resolution=(page.tags["XResolution"].value,
+                             bigtiff=large,resolution=(page.tags["XResolution"].value,
                              page.tags["YResolution"].value),resolutionunit=page.resolutionunit,**tiff_color_options(page))
             # Some writers consume exactly the expected segment count without
             # advancing once more to run the generator's final validation.
