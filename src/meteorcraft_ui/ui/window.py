@@ -74,6 +74,7 @@ class MainWindow(QMainWindow):
     export_navigation_requested = pyqtSignal(str)
     photo_action_requested = pyqtSignal(str, str, str)  # name, purpose, source id
     sequence_requested = pyqtSignal()
+    base_file_dropped = pyqtSignal(str)
     sequence_files_requested = pyqtSignal(list)
     base_mode_requested = pyqtSignal()
     tasks_requested = pyqtSignal()
@@ -474,6 +475,12 @@ class MainWindow(QMainWindow):
         self._drop_overlay.confirm_drop()
         if self._current_page == "materials":  # the Start step: a dropped folder is a sequence
             self.sequence_files_requested.emit(files)
+            return
+        if self._current_page == "panorama":  # one finished photo is the base; several are stitched
+            if len(files) == 1 and not self._panorama.photos.count():
+                self.base_file_dropped.emit(files[0])
+            else:
+                self.import_material_files_requested.emit(files, "base")
             return
         default_purpose = {"ha": "ha", "meteors": "meteor"}.get(self._current_page, "base")
         project_path = self._project_path

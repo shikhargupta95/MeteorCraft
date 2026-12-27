@@ -72,6 +72,11 @@ class StepFlowTests(unittest.TestCase):
                 return
         self.fail("timed out: " + self.window._banner_text.text())
 
+    def delivered(self):
+        """Exported TIFF names, Hα files reduced to their suffix (the prefix is the source photo's name)."""
+        names = (p.name for p in Path(self.window._export.delivery_directory).glob("*.tif"))
+        return sorted(n[n.index("Ha_"):] if "Ha_" in n else n for n in names)
+
     def metadata(self):
         return self.session.project["meteorcraft_ui"]
 
@@ -110,7 +115,9 @@ class StepFlowTests(unittest.TestCase):
         self.assertEqual(card.frames.currentText(), "DSC_3.tif")
         self.assertFalse(card.use.isEnabled())
         self.assertIn("拍摄时间", card.coverage.text())
+        self.assertIsNone(card.candidate)
         card.frames.setCurrentIndex(0)
+        self.wait_until(lambda: card.thumbnail.pixmap() is not None and not card.thumbnail.pixmap().isNull())
         card.use.click()
         self.wait()
         self.assertTrue(self.session.project["reference"].endswith("DSC_1.tif"))
@@ -126,7 +133,7 @@ class StepFlowTests(unittest.TestCase):
         self.wait_until(lambda: export.action.isEnabled() and not self.controller.busy)
         export.action.click()
         self.wait_until(lambda: bool(export.delivery_directory))
-        self.assertTrue(list(Path(export.delivery_directory).glob("*.tif")))
+        self.assertEqual(self.delivered(), ["全景底图.tif"])
 
     def test_ha_step_exports_base_with_ha_over_an_uploaded_base(self):
         self.controller.start_sequence(self.files)
@@ -154,7 +161,7 @@ class StepFlowTests(unittest.TestCase):
         export.action.click()
         self.wait_until(lambda: bool(export.delivery_directory))
         first = export.delivery_directory
-        self.assertTrue(list(Path(first).glob("*.tif")))
+        self.assertEqual(self.delivered(), ["Ha_合成.tif"])  # base and Hα composited into one
 
         self.window._navigate("ha")
         self.wait_until(lambda: page.export_aligned.isEnabled())
@@ -164,7 +171,7 @@ class StepFlowTests(unittest.TestCase):
         self.assertFalse(export.ha_choices["ha_rgb"].isChecked())
         export.action.click()
         self.wait_until(lambda: export.delivery_directory and export.delivery_directory != first)
-        self.assertTrue(list(Path(export.delivery_directory).glob("*.tif")))
+        self.assertEqual(self.delivered(), ["Ha_对齐.tif"])
 
     def test_meteors_step_asks_for_frames_until_there_are_some(self):
         self.window.show()
@@ -210,6 +217,27 @@ class StepFlowTests(unittest.TestCase):
             listed = failed if error else missing
             self.assertEqual(len(listed), 4 if not error else 5 - 1)
             self.assertNotIn(base, missing + failed)
+
+    def test_a_drop_on_base_uploads_one_photo_and_stitches_several(self):
+        self.window.show()
+        self.window._start.base.click()
+        self.wait()
+
+        def drop(paths):
+            mime = QtCore.QMimeData()
+            mime.setUrls([QtCore.QUrl.fromLocalFile(str(p)) for p in paths])
+            position = self.window.rect().center()
+            for event_type in (QtGui.QDragEnterEvent, QtGui.QDropEvent):
+                event = event_type(position, QtCore.Qt.CopyAction, mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+                self.app.sendEvent(self.window.windowHandle(), event)
+            self.assertIsNone(self.app.activeModalWidget())
+            self.wait()
+
+        drop(self.files[:1])
+        self.assertEqual(Path(self.session.project["reference"]).name, "DSC_5.tif")
+        self.assertEqual(self.session.project.get("sources", []), [])
+        drop(self.files[1:3])
+        self.assertEqual([s["usage"] for s in self.session.project["sources"]], ["base", "base"])
 
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()

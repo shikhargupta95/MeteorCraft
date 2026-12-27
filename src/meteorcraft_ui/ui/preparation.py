@@ -349,6 +349,8 @@ class PanoramaPreparation(QtCore.QObject):
         options.addWidget(self.export_button)
         self.sequence = SequenceCard()
         options.insertWidget(0, self.sequence)
+        self._frame_job = None
+        self.sequence.frames.currentIndexChanged.connect(lambda _: self._preview_frame())
         self.photos_card, photos_layout = detail_group(tr("拼接全景"))
         options.addWidget(self.photos_card)
         self.photos = CheckList(tr("参与照片"))
@@ -371,6 +373,32 @@ class PanoramaPreparation(QtCore.QObject):
         options.addStretch()
         context_layout.addWidget(scroll_area(content), 1)
         self.update("", "auto", 0, False, None)
+
+    def _preview_frame(self):
+        import tifffile
+        from meteor_align.project import signature
+        if self._frame_job:
+            self._frame_job.cancel.set()
+            self._frame_job = None
+        self.sequence.show_frame(None)
+        path = self.sequence.candidate
+        if not path:
+            return
+        try:
+            with tifffile.TiffFile(path) as photo:
+                height, width = photo.pages[0].shape[:2]
+            record = dict(image=path, image_signature=signature(path), flavor="external", size=[width, height])
+        except (OSError, ValueError):
+            return
+        job = self._frame_job = _ExternalPreview(record)
+        job.signals.loaded.connect(self._frame_loaded)
+        QtCore.QThreadPool.globalInstance().start(job)
+
+    @QtCore.pyqtSlot(object, object, str)
+    def _frame_loaded(self, job, image, error):
+        if self._frame_job is job:
+            self._frame_job = None
+            self.sequence.show_frame(image)
 
     @property
     def showing_external(self):

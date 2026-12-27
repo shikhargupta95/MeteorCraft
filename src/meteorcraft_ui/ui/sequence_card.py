@@ -2,7 +2,8 @@
 import os
 from pathlib import Path
 
-from PyQt5.QtCore import pyqtSignal
+from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import QComboBox, QPushButton, QVBoxLayout, QWidget
 
 from meteor_align.i18n import tr
@@ -29,6 +30,10 @@ class SequenceCard(QWidget):
         layout.addWidget(self.frames)
         layout.addWidget(label(tr("序列模式默认用中间帧作底图。需要时可换一帧，或另行上传底图；定好后进入下一步。"),
                                role="caption", wrap=True))
+        self.thumbnail = label()  # the selected frame, shown before it is made the base
+        self.thumbnail.setAlignment(Qt.AlignCenter)
+        self.thumbnail.hide()
+        layout.addWidget(self.thumbnail)
         self.coverage = label(role="caption", wrap=True)
         layout.addWidget(self.coverage)
         self.use = QPushButton(tr("用所选帧作底图"))
@@ -59,6 +64,21 @@ class SequenceCard(QWidget):
             self.frames.blockSignals(False)
             self._describe()
         self.setVisible(bool(paths))
+
+    def show_frame(self, image):
+        """Thumbnail of the selected frame; None hides it (nothing selected, or it is the base already)."""
+        if image is None or image.isNull():
+            self.thumbnail.clear()
+            self.thumbnail.hide()
+            return
+        self.thumbnail.setPixmap(QPixmap.fromImage(image.scaled(240, 160, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+        self.thumbnail.show()
+
+    @property
+    def candidate(self):
+        """The selected frame when it is not the base, else None."""
+        path = self.frames.currentData()
+        return path if path and os.path.normcase(path) != self._base else None
 
     def set_busy(self, busy):
         self._busy = busy

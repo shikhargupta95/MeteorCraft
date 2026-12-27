@@ -142,7 +142,7 @@ class MaterialsUiTests(unittest.TestCase):
 
     def send_drag(self, event_type, target, mime):
         # Deliver through the window so Qt finds the actual drop target under the cursor.
-        self.window._current_page = "panorama"  # on the Start step a drop means a sequence
+        self.window._current_page = "export"  # Start and Base handle drops without asking
         position = target.mapTo(self.window, target.rect().center())
         event = event_type(position, Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
         self.app.sendEvent(self.window.windowHandle(), event)
