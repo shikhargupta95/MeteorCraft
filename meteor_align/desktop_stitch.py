@@ -143,6 +143,16 @@ class _WindowsJob:
         self.api.CloseHandle(self.handle)
 
 
+def _threads_that_fit():
+    """OpenMP thread limit for a tool that holds one frame per thread; None leaves the tool its default.
+
+    linefind on 22 frames of 45 MP: 6 GB with 32 threads, 2.3 GB with 4, so 512 MiB a thread is ample.
+    """
+    from .performance import machine_limits
+    cores, fits = machine_limits(512*1024**2)
+    return fits if fits < cores else None
+
+
 def _stop(task, job):
     if job is not None:
         job.stop(task)
@@ -199,6 +209,8 @@ class _Native:
         windows = os.name == 'nt'
         tree = _WindowsJob() if windows else nullcontext()
         env = {**os.environ, 'TMP': str(self.folder), 'TEMP': str(self.folder), 'TMPDIR': str(self.folder)}
+        if omp_threads is None and executable == 'linefind':
+            omp_threads = _threads_that_fit()
         if omp_threads is not None:
             env['OMP_NUM_THREADS'] = str(omp_threads)
         with tree as job, log.open('wb') as stream, log.open('rb') as monitor:
@@ -235,6 +247,8 @@ class _Native:
         if task.returncode:
             with log.open(encoding='utf8', errors='replace') as stream:
                 tail = ' '.join(deque((line.strip() for line in stream if line.strip()), maxlen=3))
+            if 'bad allocation' in tail:
+                raise ValueError(tr("内存不足，{executable} 无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。", executable=executable))
             raise ValueError(tr("{executable} 运行失败（{v1}）。{tail}", executable=executable, v1=task.returncode, tail=tail))
         self.check_space()
         return output

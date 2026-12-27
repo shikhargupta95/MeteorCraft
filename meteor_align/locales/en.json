@@ -722,6 +722,7 @@
  "天球边界或中心含无效坐标": "The celestial boundary or center contains invalid coordinates",
  "天空": "Sky",
  "天空分割（DirectML）": "Sky segmentation (DirectML)",
+"内存不足，{executable} 无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。": "Not enough memory for {executable} to finish. Close other programs that use a lot of memory, or use fewer photos, then try again.",
 "详细运行记录": "Detailed Activity Log",
 "诊断": "Diagnostics",
 "关闭时只记录警告、错误和崩溃信息。排查问题时再开启。": "When off, only warnings, errors and crash details are recorded. Turn on to investigate a problem.",
