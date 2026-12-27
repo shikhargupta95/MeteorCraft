@@ -22,9 +22,10 @@ MIB = 1024 ** 2
 CACHE_FOLDERS = {"cache": "backend", "logs": "backend-logs"}
 DEFAULT_CACHE_MB = (PROJECT_CACHE_LIMIT + MIB - 1) // MIB
 REPARSE_POINT = 0x400
-EDITABLE_SETTINGS = frozenset(("performance_mode", "max_workers", "star_processes", "gpu_sky", "wheel_detail", "press_loupe", "cache_mb", "logs_mb"))
+EDITABLE_SETTINGS = frozenset(("performance_mode", "max_workers", "star_processes", "gpu_sky", "wheel_detail", "press_loupe", "diagnostic_logging", "cache_mb", "logs_mb"))
 _DEFAULT_SETTINGS = dict(cache_mb=DEFAULT_CACHE_MB, logs_mb=200, performance_mode="auto", max_workers=4, star_processes="auto",
-                         gpu_sky=True, wheel_detail=True, press_loupe=True)
+                         gpu_sky=True, wheel_detail=True, press_loupe=True,
+                         diagnostic_logging=False)
 
 
 class CacheSpaceError(ValueError):
@@ -78,6 +79,8 @@ def _validate_config(value, *, legacy=False):
         raise ValueError(tr("滚轮高清预览设置必须为布尔值。"))
     if type(value["gpu_sky"]) is not bool:
         raise ValueError(tr("GPU 天空分割设置必须为布尔值。"))
+    if type(value["diagnostic_logging"]) is not bool:
+        raise ValueError(tr("详细运行记录设置必须为布尔值。"))
     if value["performance_mode"] not in ("auto", "eco", "custom"):
         raise ValueError(tr("未知性能模式。"))
     if type(value["max_workers"]) is not int or value["max_workers"] < 1:
@@ -128,7 +131,8 @@ def save_config(value):
         if updated != current:
             from .project import save_project
             save_project(_config_path(), updated)
-        return updated
+    install_logging()  # outside the guard: a changed log level applies at once
+    return updated
 
 
 @contextmanager
@@ -725,10 +729,21 @@ def recent_software_log():
     return "".join(reversed(chunks))
 
 
+def _make_log_room(required):
+    """Keep the logs inside their own budget. Only the log folder is read: walking the whole cache
+    for every line cost 200 ms per line with a few thousand cached files."""
+    excess = sum(entry[1] for entry in _files("logs")) + required - _budget("logs", config())
+    if excess > 0:
+        if not _is_busy():
+            excess -= _remove_candidates(_cleanup_candidates("logs", _managed("logs")), excess)[1]
+        if excess > 0:
+            raise CacheSpaceError(tr("{label}超过设置上限，可安全轮换的文件不足。", label=tr("软件日志")))
+
+
 def log_event(message):
     payload = (time.strftime("%H:%M:%S ") + message + "\n").encode("utf-8")
     with _cache_guard():
-        _enforce_limits(len(payload), write_kind="logs")
+        _make_log_room(len(payload))
         path = cache_file(_managed("logs") / time.strftime("software-%Y%m%d.log"))
         with path.open("ab") as stream:
             stream.write(payload)
@@ -754,12 +769,16 @@ class _SoftwareLog(logging.Handler):
 def install_logging():
     """Route the app's own loggers (meteor_align.*, meteorcraft_ui.*) into the software log.
 
-    INFO by default, so decisions and stages are on record for diagnosis; METEOR_LOG_LEVEL
-    (DEBUG, INFO, WARNING, ...) overrides it. Third-party loggers are left alone.
+    Warnings and errors only, unless the diagnostic_logging setting asks for the decisions and stages
+    too; METEOR_LOG_LEVEL (DEBUG, INFO, WARNING, ...) overrides both. Third-party loggers are left alone.
     """
     if not os.environ.get("METEOR_CACHE_ROOT"):
         return
-    level = getattr(logging, os.environ.get("METEOR_LOG_LEVEL", "INFO").upper(), logging.INFO)
+    try:
+        default = "INFO" if config()["diagnostic_logging"] else "WARNING"
+    except ValueError:  # an unreadable settings file is reported by the settings page
+        default = "WARNING"
+    level = getattr(logging, os.environ.get("METEOR_LOG_LEVEL", default).upper(), logging.WARNING)
     for name in ("meteor_align", "meteorcraft_ui"):
         logger = logging.getLogger(name)
         if not any(isinstance(h, _SoftwareLog) for h in logger.handlers):

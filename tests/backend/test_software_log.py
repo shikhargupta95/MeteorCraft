@@ -18,9 +18,25 @@ class SoftwareLogTests(unittest.TestCase):
                 logger.removeHandler(handler)
             logger.setLevel(logging.NOTSET)
 
-    def test_app_records_stages_and_errors_reach_the_log(self):
-        with TemporaryDirectory() as root, patch.dict(os.environ, {"METEOR_CACHE_ROOT": root}):
+    def test_only_warnings_are_recorded_until_the_setting_asks_for_more(self):
+        with TemporaryDirectory() as root, patch.dict(os.environ, {
+                "METEOR_CACHE_ROOT": str(Path(root).resolve()),
+                "METEOR_CONFIG_HOME": str(Path(root).resolve() / "settings")}):
             os.environ.pop("METEOR_LOG_LEVEL", None)
+            storage.install_logging()
+            log = logging.getLogger("meteor_align.x")
+            log.info("quiet by default")
+            log.warning("always kept")
+            storage.save_config({"diagnostic_logging": True})  # takes effect without a restart
+            log.info("now recorded")
+            text = "".join(path.read_text("utf-8") for path in Path(root).rglob("software-*.log"))
+        self.assertNotIn("quiet by default", text)
+        self.assertIn("always kept", text)
+        self.assertIn("now recorded", text)
+
+    def test_app_records_stages_and_errors_reach_the_log(self):
+        with TemporaryDirectory() as root, patch.dict(os.environ, {"METEOR_CACHE_ROOT": root,
+                                                                   "METEOR_LOG_LEVEL": "INFO"}):
             storage.install_logging()
             storage.install_logging()  # installing twice must not duplicate lines
             logging.getLogger("meteor_align.sky_segment").info("gpu session")
