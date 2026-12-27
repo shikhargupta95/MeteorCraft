@@ -17,6 +17,7 @@ from .display_color import tiff_color_options
 from .export_progress import portion, stage as report_stage
 from .formal_workspace import workspace
 from .imagecodecs_runtime import require_codec, tiff_codec_errors
+from .meteor_extent import blend_outline
 from .panorama_encoding import _profile, lzw_tiff_bytes
 from .project import binding, signature
 from .stitch_meteor import base_identity, check, current_alignment, geometry, is_base_frame
@@ -64,16 +65,15 @@ def reviewed_plan(project, *, preview=False, base_only=False):
         if row.get("usage") not in ("meteor", "both") or not row.get("meteor_enabled", row.get("enabled", True)):
             continue
         model = row.get("stitch_alignment", {})
-        polygons = [item.get("outline", item["source"]) for item in model.get("candidates", [])
-                    if item.get("decision") == "accepted"]
-        if polygons and is_base_frame(row, record):
-            plan.in_base += len(polygons)
-        elif polygons:
+        chosen = [item for item in model.get("candidates", []) if item.get("decision") == "accepted"]
+        if chosen and is_base_frame(row, record):
+            plan.in_base += len(chosen)
+        elif chosen:
             pair = binding(row["path"], record["image"])
             if not current_alignment(row, pair, identity):
                 raise ValueError(tr("{v0} 的定位已变化，请重新对齐。", v0=row['id']))
             observed.append(pair[1])
-            plan.sources.append((row["path"], model, polygons))
+            plan.sources.append((row["path"], model, [blend_outline(row["path"], item) for item in chosen]))
     if not plan.sources and not (preview and plan.in_base):
         raise ValueError(tr("保留的流星都来自底图本身的原片，轨迹已在底图中，没有可合成的流星。") if plan.in_base
                          else tr("请先在流星原片上确认至少一个保留选区。"))
