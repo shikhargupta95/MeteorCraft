@@ -1,5 +1,6 @@
 """The step flow through the real window and controller: sequence and base + meteors modes."""
 import os, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -9,7 +10,7 @@ import tifffile
 from PyQt5 import QtCore, QtGui, QtTest
 from PyQt5.QtCore import QCoreApplication, QEvent
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QFileDialog
 
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application.session import ProjectSession
@@ -66,6 +67,13 @@ class StepFlowTests(unittest.TestCase):
                     return
         self.fail("the controller stayed busy")
 
+    def wait_until(self, condition):
+        for _ in range(600):
+            QTest.qWait(50)
+            if condition():
+                return
+        self.fail("timed out: " + self.window._banner_text.text())
+
     def metadata(self):
         return self.session.project["meteorcraft_ui"]
 
@@ -95,6 +103,32 @@ class StepFlowTests(unittest.TestCase):
         self.wait()
         self.assertNotIn("workflow", self.metadata())
         self.assertIn("2", self.window._start.status.text())
+
+    def test_base_step_changes_the_base_and_exports_it(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        card = self.window._panorama.sequence
+        self.assertEqual(card.frames.count(), 5)
+        self.assertEqual(card.frames.currentText(), "DSC_3.tif")
+        self.assertFalse(card.use.isEnabled())
+        self.assertIn("拍摄时间", card.coverage.text())
+        card.frames.setCurrentIndex(0)
+        card.use.click()
+        self.wait()
+        self.assertTrue(self.session.project["reference"].endswith("DSC_1.tif"))
+        self.assertEqual(card.frames.currentText(), "DSC_1.tif")
+
+        self.window._navigate("panorama")
+        self.window._panorama.export_base.click()
+        self.wait()
+        self.assertEqual(self.window.current_page, "export")
+        export = self.window._export
+        with mock.patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.folder)):
+            export.choose_directory.click()
+        self.wait_until(lambda: export.action.isEnabled() and not self.controller.busy)
+        export.action.click()
+        self.wait_until(lambda: bool(export.delivery_directory))
+        self.assertTrue(list(Path(export.delivery_directory).glob("*.tif")))
 
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()

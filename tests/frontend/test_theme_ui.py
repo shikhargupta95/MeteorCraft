@@ -92,7 +92,7 @@ class ThemeUiTests(unittest.TestCase):
         materials, pano, ha, meteors, export = (
             window._materials, window._panorama, window._ha, window._meteors, window._export)
         pages = {
-            "panorama": (pano.toolbar, pano.view.empty_state, pano.hint, pano.materials),
+            "panorama": (pano.toolbar, pano.view.empty_state, pano.hint, pano.empty_upload),
             "ha": (ha.toolbar, ha.empty_canvas, ha.guidance_hint, ha.panorama_button),
             "meteors": (meteors.toolbar.parentWidget(), meteors.canvas.stack.widget(1),
                         meteors.inspector.action_hint, meteors.inspector.action),
@@ -106,6 +106,7 @@ class ThemeUiTests(unittest.TestCase):
             apply_theme(self.app, mode)
             for width, height in ((720, 550), (1280, 800)):
                 window.resize(width, height)
+                self.app.processEvents()
                 frames, overlays, imports, titles = [], [], [], []
                 for key in pages:
                     with self.subTest(mode=mode, width=width, page=key):
@@ -155,9 +156,10 @@ class ThemeUiTests(unittest.TestCase):
                             self.assertTrue(hint.wordWrap())
                             self.assertEqual(hint.font().pixelSize(), TOKENS["font_sm"])
                             self.assertEqual(bounds(hint).top() - bounds(title).bottom() - 1, 8)
-                            self.assertEqual(bounds(action).top() - bounds(hint).bottom() - 1, 8)
-                            self.assertTrue(bounds(inspector).contains(bounds(action)))
-                            self.assertGreaterEqual(action.width(), action.sizeHint().width())
+                            if key != "panorama":  # Base offers its two choices in cards
+                                self.assertEqual(bounds(action).top() - bounds(hint).bottom() - 1, 8)
+                                self.assertTrue(bounds(inspector).contains(bounds(action)))
+                                self.assertGreaterEqual(action.width(), action.sizeHint().width())
                         if key == "meteors":
                             self.assertFalse(meteors.inspector.badge.isVisible())
                             visible = [b for b in inspector.findChildren(QPushButton) if b.isVisible()]
@@ -171,7 +173,7 @@ class ThemeUiTests(unittest.TestCase):
                 self.assertEqual(imports[0].height(), imports[1].height())
                 self.assertEqual(ha.skip_button.property("role"), "subtle")
                 for button in (materials.inspector.next_action, materials.inspector.apply_usage,
-                               materials.empty_import_button, pano.materials, pano.start, pano.adopt_button,
+                               materials.empty_import_button, pano.external_import, pano.start, pano.adopt_button,
                                ha.panorama_button, ha.prepare_button, ha.adopt_button, ha.skip_button, meteors.inspector.action,
                                meteors.compact_action, export.action):
                     button.ensurePolished()
@@ -352,11 +354,10 @@ class ThemeUiTests(unittest.TestCase):
         window.show()
         page = window._panorama
         page._external_key = ("example.mcproj", ("adopted.tiff",))
-        page.has_ha = True
         page._toggle_external()
-        buttons = (page.adopt_button, page.skip_ha, page.export_adopt, page.switch_canvas)
+        buttons = (page.adopt_button, page.skip_ha, page.export_adopt, page.export_base, page.switch_canvas)
         self.assertEqual([button.text() for button in buttons],
-                         ["前往 Hα 对齐与叠加", "直接前往流星处理", "采用底图并前往导出", "使用素材拼接底图"])
+                         ["下一步：Hα（可选）", "跳过 Hα，前往流星", "采用底图并前往导出", "导出底图…", "使用素材拼接底图"])
         self.assertEqual(page.step.text(), "已采用外部全景")
         self.assertEqual(page.hint.text(), "adopted.tiff")
 

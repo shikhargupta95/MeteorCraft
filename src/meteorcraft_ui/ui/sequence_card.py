@@ -1,0 +1,103 @@
+"""Base step, sequence mode: pick which frame of the sequence is the base."""
+import os
+from pathlib import Path
+
+from PyQt5.QtCore import pyqtSignal
+from PyQt5.QtWidgets import QComboBox, QPushButton, QVBoxLayout, QWidget
+
+from meteor_align.i18n import tr
+from .materials import detail_group
+from .widgets import label, set_action_height
+
+SKY_DEGREES_PER_HOUR = 15.04
+
+
+class SequenceCard(QWidget):
+    use_frame = pyqtSignal(str)
+    add_requested = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card, layout = detail_group(tr("序列帧"))
+        outer.addWidget(card)
+        self.frames = QComboBox()
+        self.frames.setAccessibleName(tr("序列帧"))
+        self.frames.setMinimumContentsLength(1)
+        self.frames.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # no 800-row width scan
+        layout.addWidget(self.frames)
+        self.coverage = label(role="caption", wrap=True)
+        layout.addWidget(self.coverage)
+        self.use = QPushButton(tr("用所选帧作底图"))
+        self.add = QPushButton(tr("添加序列帧…"))
+        for button in (self.use, self.add):
+            set_action_height(button)
+            layout.addWidget(button)
+        self.frames.currentIndexChanged.connect(self._describe)
+        self.use.clicked.connect(lambda: self.use_frame.emit(self.frames.currentData()))
+        self.add.clicked.connect(self.add_requested.emit)
+        self._paths, self._base, self._busy, self._times = [], "", False, {}
+        self.hide()
+
+    def set_project(self, project):
+        metadata = project.get("meteorcraft_ui")
+        sequence = isinstance(metadata, dict) and metadata.get("workflow") == "sequence"
+        paths = sorted((s["path"] for s in project.get("sources", ())
+                        if s.get("usage") in ("meteor", "both")), key=lambda p: Path(p).name.lower()) if sequence else []
+        base = os.path.normcase(str(project.get("reference") or ""))
+        if paths != self._paths or base != self._base:
+            self._paths, self._base = paths, base
+            self.frames.blockSignals(True)
+            self.frames.clear()
+            for path in paths:
+                self.frames.addItem(Path(path).name, path)
+            current = next((i for i, p in enumerate(paths) if os.path.normcase(p) == base), len(paths) // 2)
+            self.frames.setCurrentIndex(current if paths else -1)
+            self.frames.blockSignals(False)
+            self._describe()
+        self.setVisible(bool(paths))
+
+    def set_busy(self, busy):
+        self._busy = busy
+        self._enable()
+
+    def _enable(self):
+        path = self.frames.currentData()
+        self.use.setEnabled(not self._busy and bool(path) and os.path.normcase(path) != self._base)
+        self.add.setEnabled(not self._busy)
+        self.frames.setEnabled(not self._busy)
+
+    def _time(self, path):
+        if path not in self._times:
+            from meteor_align.panorama_control_geometry import _capture_time
+            try:
+                self._times[path] = _capture_time(path)
+            except (OSError, ValueError):
+                return None
+        return self._times[path]
+
+    def _rotation(self, index):
+        """Largest sky rotation between one frame and either end of the sequence, in degrees."""
+        times = [self._time(self._paths[i]) for i in (0, index, -1)]
+        if None in times:
+            return None
+        return max(abs(times[1] - times[0]), abs(times[2] - times[1])) / 3600 * SKY_DEGREES_PER_HOUR
+
+    def _describe(self):
+        self._enable()
+        index = self.frames.currentIndex()
+        if index < 0:
+            self.coverage.setText("")
+            return
+        degrees = self._rotation(index)
+        if degrees is None:
+            text = tr("照片缺少拍摄时间，无法估计覆盖范围。中间帧通常覆盖最好。")
+        else:
+            text = tr("所选帧与序列首尾最多相差 {degrees}° 天空旋转，相差越小，覆盖的流星越多。", degrees=round(degrees))
+            middle = self._rotation(len(self._paths) // 2)
+            if middle is not None and degrees > middle + 1:
+                text += " " + tr("注意：中间帧只相差 {degrees}°。", degrees=round(middle))
+        if not any(os.path.normcase(p) == self._base for p in self._paths) and self._base:
+            text += " " + tr("当前底图不在序列中。")
+        self.coverage.setText(text)

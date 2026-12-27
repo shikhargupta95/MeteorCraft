@@ -324,6 +324,7 @@ class MainWindow(QMainWindow):
         mode = mode or ("base_meteors" if project.get("sources") else "")
         self._start.set_project(mode, len(project.get("sources", [])))
         self._meteors.set_project(project)
+        self._panorama.sequence.set_project(project)
         self._materials.inspector.set_meteor_base_valid(self._meteors.valid_base)
 
     def set_meteor_context(self, status):

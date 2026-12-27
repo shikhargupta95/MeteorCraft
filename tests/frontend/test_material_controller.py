@@ -229,9 +229,9 @@ class MaterialControllerTests(unittest.TestCase):
             self.controller._refresh()
             self.window._navigate("panorama")
             page.update("local", "auto", 2, False, None, can_export=True)
-            self.assertTrue(page.skip_ha.isHidden())
+            self.assertFalse(page.skip_ha.isHidden())  # Hα is offered with or without layers
             page.adopt_button.click()
-            self.assertEqual(self.window.current_page, "meteors")
+            self.assertEqual(self.window.current_page, "ha")
 
     def test_panorama_adopts_stitched_preview_for_ha_and_meteors(self):
         photos = [self.photo(name, 16) for name in ("A.tif", "B.tif")]
@@ -250,13 +250,13 @@ class MaterialControllerTests(unittest.TestCase):
         self.assertTrue(page.showing_external)
         self.assertEqual(page.switch_canvas.text(), "使用素材拼接底图")
         self.assertTrue(page.switch_canvas.isVisible())
-        self.assertEqual(page.adopt_button.text(), "前往流星处理")
-        self.assertTrue(page.skip_ha.isHidden())
+        self.assertEqual(page.adopt_button.text(), "下一步：Hα（可选）")
+        self.assertFalse(page.skip_ha.isHidden())
         self.assertIs(page.switch_canvas.parentWidget(), page.adopt_button.parentWidget())
         body = page.external_import.parentWidget()
         self.assertIs(body, page.calibrate_reference.parentWidget())
         source_toggle, = (button for button in page.context.findChildren(QtWidgets.QToolButton)
-                          if button.accessibleName() == "底图来源")
+                          if button.accessibleName() == "上传底图")
         source_toggle.setChecked(False)
         self.assertFalse(page.external_import.isVisible())
         self.assertTrue(page.switch_canvas.isVisible())
@@ -288,7 +288,7 @@ class MaterialControllerTests(unittest.TestCase):
         self.controller._refresh()
         self.assertTrue(page.adopt_button.isEnabled())
         with patch.object(self.controller.reference_actions.sky_masks, "refresh"):
-            page.adopt_button.click()
+            page.skip_ha.click()
             self.wait_until(lambda: self.controller.reference_actions.worker is None)
 
         project = self.session.project
@@ -340,7 +340,6 @@ class MaterialControllerTests(unittest.TestCase):
             page.prepare_button.click()
         self.wait_until(lambda: self.controller._import_thread is None)
         self.assertEqual(self.session.project["sources"][0]["usage"], "ha")
-        self.assertTrue(self.window._panorama.has_ha)
         page.identity_button.click()
         page.prepare_button.click()
         self.wait_until(lambda: not page.busy)
@@ -404,7 +403,6 @@ class MaterialControllerTests(unittest.TestCase):
         self.assertIsNone(active_effect(self.session.project))
         page.include_photo.setChecked(False)
         self.assertFalse(self.session.project["sources"][0]["ha_enabled"])
-        self.assertFalse(self.window._panorama.has_ha)
         page.skip_button.click()
         self.assertEqual(self.window.current_page, "meteors")
 

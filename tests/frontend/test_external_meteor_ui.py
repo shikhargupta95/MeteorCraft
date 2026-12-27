@@ -149,7 +149,7 @@ class ExternalMeteorUiTests(unittest.TestCase):
                 self.assertEqual(self.session.project["sources"], [])
                 self.assertNotIn("reference_astrometry", self.session.project)
                 self.assertEqual(self.session.project["meteorcraft_ui"]["selected_reference"]["image"], str(self.path))
-                window._panorama.adopt_button.click()
+                window._panorama.skip_ha.click()
                 self.assertEqual(window.current_page, "meteors")
                 self.assertEqual(page.target_name, self.path.name)
                 self.assertFalse(page.canvas.go_panorama.isVisible())
