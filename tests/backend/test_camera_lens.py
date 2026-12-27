@@ -245,6 +245,23 @@ class CameraChartTest(unittest.TestCase):
         model_, _, _ = self.solve("frame-0.tif", chart)
         self.assertEqual(model_["camera"]["focal"], self.solved["frame-0.tif"][0]["focal"])
 
+    def test_a_second_camera_gets_its_own_shared_lens_without_changing_the_chart(self):
+        chart = self.chart()
+        other = [*KEY[:2], "999", *KEY[3:]]
+        for name in self.frames:
+            self.keys[name] = other
+        lenses = panorama.other_lenses(chart, self.frames, lambda: False, self.messages.append)
+        self.assertEqual([lens["camera"] for lens in lenses], [other])
+        self.assertNotIn("camera_lenses", chart)
+        self.record["camera_lenses"] = lenses
+        model_, _, _ = self.solve("frame-0.tif", chart)
+        self.assertEqual(model_["camera"]["focal"], lenses[0]["params"][0])
+
+    def test_no_extra_lens_for_the_charts_camera_or_a_group_under_five(self):
+        chart = self.chart()
+        self.keys["frame-0.tif"] = self.keys["frame-1.tif"] = [*KEY[:2], "999", *KEY[3:]]
+        self.assertEqual(panorama.other_lenses(chart, self.frames, lambda: False, self.messages.append), [])
+
     def test_no_chart_without_five_frames_of_one_identified_camera(self):
         self.keys = {name: None for name in self.turns}
         self.assertIsNone(self.chart())

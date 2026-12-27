@@ -157,15 +157,18 @@ def camera_chart(record, paths, cancelled, progress):
         return None
 
 
-def _shared_lens_chart(record, paths, cancelled, progress):
-    if signature(record["image"]) != record["image_signature"]:
-        return None
+def _cameras(paths):
+    """The frames of each camera EXIF can name, the largest group first."""
     cameras = {}
     for path in paths:
         key = camera_key(path)
         if key:
             cameras.setdefault(tuple(key), []).append(path)
-    frames = max(cameras.values(), key=len, default=[])
+    return sorted(cameras.values(), key=len, reverse=True)
+
+
+def _fit_camera(frames, catalog, hip, cancelled, progress):
+    """One lens fitted on a sample of one camera's frames; None when too few of them solve."""
     if len(frames) < 5:
         return None
     key = camera_key(frames[0])
@@ -183,18 +186,52 @@ def _shared_lens_chart(record, paths, cancelled, progress):
             solves.append((photo, points))
     if len(solves) < 5:
         return None
-    catalog = engine().star_table[:, 2:5].astype(float)
-    hip = engine().star_catalog_IDs.reshape(-1)
     params = fit_lens(solves, catalog[(hip % 4 != 0) & (engine().star_table[:, 5] < 6)], cancelled)
     if params is None:
         return None
-    lens = dict(camera=key, params=params)
+    logging.getLogger(__name__).info("shared camera lens from %d frames: %s", len(solves), np.round(params, 5).tolist())
+    return dict(camera=key, params=params)
+
+
+def _shared_lens_chart(record, paths, cancelled, progress):
+    if signature(record["image"]) != record["image_signature"]:
+        return None
+    catalog = engine().star_table[:, 2:5].astype(float)
+    hip = engine().star_catalog_IDs.reshape(-1)
+    lens = _fit_camera(next(iter(_cameras(paths)), []), catalog, hip, cancelled, progress)
+    if lens is None:
+        return None
     chart = _photo_base(record, catalog, hip, cancelled, lens)
     if chart is None or signature(record["image"]) != record["image_signature"]:
         return None
     chart.update(lens=lens, image_signature=record["image_signature"])
-    logging.getLogger(__name__).info("shared camera lens from %d frames: %s", len(solves), np.round(params, 5).tolist())
     return chart
+
+
+def other_lenses(chart, paths, cancelled, progress):
+    """Lenses for the cameras the chart's own lens does not cover, so mixed sets fit each camera once.
+
+    Kept out of the chart: a change to the chart would invalidate every alignment made on it.
+    """
+    if not chart or "distortion" not in chart:
+        return []
+    catalog = engine().star_table[:, 2:5].astype(float)
+    hip = engine().star_catalog_IDs.reshape(-1)
+    own = (chart.get("lens") or {}).get("camera")
+    lenses = []
+    for frames in _cameras(paths):
+        if camera_key(frames[0]) == own:
+            continue
+        try:
+            lens = _fit_camera(frames, catalog, hip, cancelled, progress)
+        except InterruptedError:
+            raise
+        except (ValueError, OSError) as error:
+            logging.getLogger(__name__).warning("shared camera lens not used: %s", error)
+            continue
+        if lens:
+            lenses.append(lens)
+    return lenses
 
 
 def verify_photo_frame(photo, points, chart):
@@ -655,8 +692,10 @@ def solve(path, record, cancelled, progress):
         chart = _photo_base(record, catalog, hip, cancelled)
     if chart is not None and "distortion" in chart:
         # A single-photo base carries its own stars; its canvas peaks (~2 s per frame) are not needed.
-        lens = chart.get("lens")
-        if lens and camera_key(path) == lens["camera"]:
+        key = camera_key(path)
+        lens = next((item for item in (chart.get("lens"), *record.get("camera_lenses", ()))
+                     if item and item["camera"] == key), None)
+        if lens:
             sky = catalog[(hip % 4 != 0) & (table[:, 5] < 6)]
             photo = repose(photo, points, lens["params"], sky) or photo
         model, metrics = verify_photo_frame(photo, points, chart)
