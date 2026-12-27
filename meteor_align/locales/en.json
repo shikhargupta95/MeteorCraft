@@ -2785,5 +2785,11 @@
  "添加底图": "Add A Base",
  "导出底图＋Hα…": "Export Base + Hα…",
  "导出对齐 Hα…": "Export Aligned Hα…",
- "Hα 是可选步骤。照片配准后可在这里单独导出；要叠加到流星画面，请先采用。": "Hα is optional. Once the frames are registered you can export them here; to blend them under the meteors, apply them first."
+ "Hα 是可选步骤。照片配准后可在这里单独导出；要叠加到流星画面，请先采用。": "Hα is optional. Once the frames are registered you can export them here; to blend them under the meteors, apply them first.",
+ "底图已就绪。请添加带流星的照片，之后自动进入流星处理。": "The base is ready. Add the frames that have meteors; processing starts from there.",
+ "添加文件夹…": "Add Folder…",
+ "添加文件…": "Add Files…",
+ "稍后": "Later",
+ "选择流星照片文件夹": "Choose Meteor Frame Folder",
+ "添加流星照片": "Add Meteor Frames"
 }

@@ -10,7 +10,7 @@ import tifffile
 from PyQt5 import QtCore, QtGui, QtTest
 from PyQt5.QtCore import QCoreApplication, QEvent
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QFileDialog
+from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog
 
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application.session import ProjectSession
@@ -167,6 +167,26 @@ class StepFlowTests(unittest.TestCase):
         export.action.click()
         self.wait_until(lambda: export.delivery_directory and export.delivery_directory != first)
         self.assertTrue(list(Path(export.delivery_directory).glob("*.tif")))
+
+    def test_meteors_step_asks_for_frames_until_there_are_some(self):
+        self.window.show()
+        self.window._start.base.click()
+        self.wait()
+        self.controller.reference_actions.adopt_path(self.files[0])
+        self.wait()
+        self.window._nav_buttons["meteors"].click()
+        dialog = self.window.findChild(QDialog, "addMeteorFrames")
+        self.assertIsNotNone(dialog)
+        add_files = dialog.files
+        with mock.patch.object(QFileDialog, "getOpenFileNames", return_value=(self.files[1:3], "")):
+            add_files.click()
+        self.wait()
+        usage = [s["usage"] for s in self.session.project["sources"]]
+        self.assertEqual(usage, ["meteor", "meteor"])
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.window._nav_buttons["panorama"].click()
+        self.window._nav_buttons["meteors"].click()
+        self.assertIsNone(self.window.findChild(QDialog, "addMeteorFrames"))
 
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()

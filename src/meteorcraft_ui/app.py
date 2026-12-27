@@ -17,6 +17,7 @@ from .ui.item_hover import HoverMenu
 from .ui.motion import highlight
 from .ui.theme import apply_theme
 from .ui.appearance import saved_theme
+from .ui.frames_prompt import MeteorFramesDialog
 from .ui.window import MainWindow, _collect_dropped_tiffs
 from .ui.language import create_application
 from .processing import ProcessingController
@@ -713,6 +714,28 @@ class ProjectController(QtCore.QObject):
             self.window.show_error(str(error))
             return
         self.window.set_save_state(self.session.dirty)
+        if page == "meteors":
+            self.ask_for_meteor_frames()
+
+    def ask_for_meteor_frames(self) -> None:
+        """Base + meteors mode: offer to add frames the first time the Meteors step is empty."""
+        project = self.session.project or {}
+        metadata = project.get("meteorcraft_ui")
+        if (self.busy or not isinstance(metadata, dict) or metadata.get("workflow") != "base_meteors"
+                or not project.get("reference")
+                or any(s.get("usage") in ("meteor", "both") for s in project.get("sources", ()))):
+            return
+        dialog = MeteorFramesDialog(self.choose_meteor_folder, lambda: self.choose_materials("meteor"), self.window)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
+
+    def choose_meteor_folder(self) -> None:
+        if self.busy or self.session.path is None:
+            return
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择流星照片文件夹"), str(self.session.path.parent))
+        files = _collect_dropped_tiffs([folder]) if folder else []
+        if files:
+            self.import_materials(files, "meteor")
 
     @QtCore.pyqtSlot()
     def return_home(self) -> None:
