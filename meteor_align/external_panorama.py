@@ -167,6 +167,14 @@ def _cameras(paths):
     return sorted(cameras.values(), key=len, reverse=True)
 
 
+def _base_rank(record, key):
+    """0: the base's EXIF names this camera. 1: EXIF cannot say but the image size agrees. 2: the rest."""
+    match = camera_match(record["image"], key)
+    if match:
+        return 0
+    return 1 if match is None and list(record["size"]) == list(key[-2:]) else 2
+
+
 def _fit_camera(frames, catalog, hip, cancelled, progress):
     """One lens fitted on a sample of one camera's frames; None when too few of them solve."""
     if len(frames) < 5:
@@ -198,8 +206,12 @@ def _shared_lens_chart(record, paths, cancelled, progress):
         return None
     catalog = engine().star_table[:, 2:5].astype(float)
     hip = engine().star_catalog_IDs.reshape(-1)
-    lens = _fit_camera(next(iter(_cameras(paths)), []), catalog, hip, cancelled, progress)
-    if lens is None:
+    # The base is corrected with this lens, so the base's own camera comes first; size of group decides the rest.
+    for frames in sorted(_cameras(paths), key=lambda frames: _base_rank(record, camera_key(frames[0]))):
+        lens = _fit_camera(frames, catalog, hip, cancelled, progress)
+        if lens:
+            break
+    else:
         return None
     chart = _photo_base(record, catalog, hip, cancelled, lens)
     if chart is None or signature(record["image"]) != record["image_signature"]:

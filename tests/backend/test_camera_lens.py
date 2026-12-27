@@ -258,6 +258,15 @@ class CameraChartTest(unittest.TestCase):
         model_, _, _ = self.solve("frame-0.tif", chart)
         self.assertEqual(model_["camera"]["focal"], lenses[0]["params"][0])
 
+    def test_the_bases_camera_gives_the_lens_even_when_another_camera_has_more_frames(self):
+        others = [f"other-{i}.tif" for i in range(len(self.frames))]
+        self.solved = {**self.solved, **{name: self.solved[frame] for name, frame in zip(others, self.frames)}}
+        self.keys.update({name: [*KEY[:2], "999", *KEY[3:]] for name in others})
+        for listed in (others + self.frames[:5], self.frames[:5] + others):
+            with self.subTest(first=listed[0]):
+                chart = panorama.camera_chart(self.record, listed, lambda: False, self.messages.append)
+                self.assertEqual(chart["lens"]["camera"], KEY)
+
     def test_no_extra_lens_for_the_charts_camera_or_a_group_under_five(self):
         chart = self.chart()
         self.keys["frame-0.tif"] = self.keys["frame-1.tif"] = [*KEY[:2], "999", *KEY[3:]]
