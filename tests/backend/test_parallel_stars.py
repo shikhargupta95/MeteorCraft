@@ -134,7 +134,7 @@ class ParallelStarsTest(unittest.TestCase):
         leave.assert_called_once_with(1)
 
     def test_process_count_resolution(self):
-        for cores, free, want_ceiling in ((4, 8, 4), (32, 64, 32), (32, 4, 4), (32, 3, 2), (96, 256, 61)):
+        for cores, free, want_ceiling in ((4, 8, 3), (32, 64, 27), (32, 16, 6), (32, 3, 1), (96, 256, 61)):
             with patch.object(performance, 'available_memory', return_value=free * 1024 ** 3), \
                  patch.object(performance.os, 'cpu_count', return_value=cores):
                 choices = performance.star_choices()
