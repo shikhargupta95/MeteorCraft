@@ -30,10 +30,8 @@ class StitchFieldReuseTests(unittest.TestCase):
             record = dict(image=str(image), image_signature=signature(image), size=chart['size'])
 
             def measure(record, chart, pto, deps, cancelled, progress):
-                anchors = {3: dict(frame=original.name, original=[8., 12.], canvas=[82., 71.])}
-                frames = dict(pto=pto, origin=np.zeros(2), paths=[original], centers=np.array([[100., 75.]]),
-                              scanned={0})
-                return chart, np.eye(3), np.zeros((6, 2)), np.ones((12, 2)), np.arange(8), anchors, frames, deps
+                stars = dict(ids=np.arange(16), canvas=np.full((16, 2), 71.), original=np.full((16, 2), 8.))
+                return chart, {0: stars}, deps
 
             with (patch.dict(os.environ, METEOR_CACHE_ROOT=str(folder / 'cache'),
                              METEOR_CONFIG_HOME=str(folder / 'config')),
@@ -47,16 +45,14 @@ class StitchFieldReuseTests(unittest.TestCase):
                 first = prepare()
                 self.assertEqual(cold.call_count, 1)
                 [saved] = storage.cache_dir('meteor-stitch-fields').glob('*.json')
-                first[5].clear()
-                first[6]['scanned'].clear()
+                first[1].clear()
                 second = prepare()
                 self.assertEqual(cold.call_count, 1)
-                self.assertEqual(second[6]['scanned'], {0})
-                self.assertEqual(second[5][3]['canvas'], [82., 71.])
-                np.testing.assert_array_equal(second[4], np.arange(8))
+                np.testing.assert_array_equal(second[1][0]['ids'], np.arange(16))
+                np.testing.assert_array_equal(second[1][0]['canvas'], np.full((16, 2), 71.))
 
                 invalid = json.loads(saved.read_text(encoding='utf-8'))
-                invalid['orientation'] = [1, 2, 3]
+                invalid['frames']['0']['ids'] = [99] * 16  # beyond the catalog
                 saved.write_text(json.dumps(invalid), encoding='utf-8')
                 prepare()
                 self.assertEqual(cold.call_count, 2)
@@ -70,6 +66,6 @@ class StitchFieldReuseTests(unittest.TestCase):
                 self.assertEqual(len(storage.cleanup_plan('cache', all_files=True)), 2)
                 executable.write_bytes(b'changed tool')
                 with patch.object(storage, 'cache_write', side_effect=storage.CacheSpaceError('quota')):
-                    np.testing.assert_array_equal(prepare()[1], np.eye(3))
+                    np.testing.assert_array_equal(prepare()[1][0]['ids'], np.arange(16))
                 self.assertEqual(cold.call_count, 4)
                 self.assertEqual(len(storage.cleanup_plan('cache', all_files=True)), 2)

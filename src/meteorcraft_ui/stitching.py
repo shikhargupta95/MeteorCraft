@@ -112,6 +112,7 @@ class StitchWorker(QtCore.QThread):
         self.cancelled = Event()
         self.alignment = alignment
         self.rotation = 0.
+        self.hold_focal = False
         self.reused_alignment = False
         self.preview_seams = None
         self.replay_geometry = None
@@ -169,7 +170,7 @@ class StitchWorker(QtCore.QThread):
                                                 self.progress.emit, self.cancelled.is_set,
                                                 alignment=previous, rotation=self.rotation,
                                                 on_composition_frame=self.publish_frame,
-                                                preview_seams=self.preview_seams)
+                                                preview_seams=self.preview_seams, hold_focal=self.hold_focal)
                         if self.cancelled.is_set():
                             return
                         self.image = QtGui.QImage(str(result["image"]))
@@ -234,6 +235,7 @@ class StitchController(QtCore.QObject):
         self.page = owner.window._panorama
         self.overview_worker = None
         self.page.rotation.editingFinished.connect(self._rotate)
+        self.page.hold_focal.toggled.connect(self._hold_focal_changed)
         slider = self.page.rotation_slider
         slider.valueChanged.connect(self._slide)
         slider.sliderReleased.connect(self._rotate)
@@ -351,6 +353,12 @@ class StitchController(QtCore.QObject):
         self.page.rotation.setValue(angle)
         with QtCore.QSignalBlocker(self.page.rotation_slider):
             self.page.rotation_slider.setValue(round(angle*10))
+
+    def _hold_focal_changed(self):
+        if self.owner.busy or not self.view_key:
+            return
+        self.alignment = None  # the saved camera solve used the other lens setting
+        self._start_preview()
 
     def _rotate(self):
         if self.owner.busy or not self.view_key or self.view_key[1] != "surround":
@@ -817,6 +825,7 @@ class StitchController(QtCore.QObject):
                 self.worker.colour_outliers = self.colour_outliers  # same composition, not re-checked
         self.worker.previous_frame = self.page.view._source_image, self.page.view.frame_scale
         self.worker.rotation = angle
+        self.worker.hold_focal = self.page.hold_focal.isChecked()
         self.preview_percent = 1
         self.worker.project_path = self.owner.session.path
         self.worker.progress.connect(self.progress)

@@ -433,7 +433,62 @@ def _validate_alignment(pto, paths):
         raise ValueError(tr("同名点无法连接全部原片。与首张未连通的照片：{missing}。请补充与相邻照片重叠的素材，或在素材页取消这些照片的参与。", missing=missing))
 
 
-def _solve_prepared(native, paths, result, prepared, progress, check):
+_HELD_RMS_LIMIT = 2.  # control-point error of the held solve against the free one; real sets measured 1.3-1.4
+# Any value but 0 makes autooptimiser -n apply that preset and ignore the file's own variable lines.
+_PRESET = re.compile(rb'^#hugin_optimizerMasterSwitch \d+', re.M)
+
+
+def _rms(native, stage):
+    """Last control-point RMS autooptimiser printed, in pixels of the canvas it was given."""
+    found = re.findall(rb'([\d.]+) units', (native.folder / f'{stage}.log').read_bytes())
+    return float(found[-1]) if found else None
+
+
+def _hold_camera_focal(native, paths, initial, seed):
+    """Re-solve with the focal length the camera recorded, and return whichever geometry to use.
+
+    The assistant trades focal length against distortion and lens shift, which bends the sphere: the panorama
+    still joins cleanly, but its stars no longer sit at their true angles and no meteor photo can be placed.
+    """
+    from .camera_lens import camera_key
+    if not all(camera_key(str(path)) for path in paths):
+        return seed
+    given = [line for line in initial.read_bytes().splitlines() if line.startswith(b'i ')]
+    lines, image, lenses, variables = [], 0, [], []
+    for line in seed.read_bytes().splitlines():
+        if line.startswith(b'i '):
+            if re.search(rb' v[\d.]+ ', line):  # the lens owner; linked images carry v=0
+                line = re.sub(rb' v[\d.]+ ', re.search(rb' v[\d.]+ ', given[image]).group(0), line, count=1)
+                line = re.sub(rb' ([abcde])[-+\d.eE]+(?= )', rb' \g<1>0', line)
+                lenses.append(image)
+            image += 1
+        if line.startswith(b'v'):
+            if re.fullmatch(rb'v [ypr]\d+\s*', line):
+                variables.append(line.strip())
+            continue
+        if not _PRESET.match(line):
+            lines.append(line)
+    variables += [b'v %c%d' % (term, lens) for lens in lenses for term in b'abc']
+    at = next(index for index, line in enumerate(lines) if line.startswith(b'c '))
+    lines[at:at] = [*variables, b'v']
+    source, held = native.folder / 'held-lens.in.pto', native.folder / 'held-lens.pto'
+    source.write_bytes(b'\n'.join([*lines, b'#hugin_optimizerMasterSwitch 0']) + b'\n')
+    native.run('free-lens-error', 'autooptimiser', '-n', '-o', native.folder / 'free-lens.pto', seed)
+    native.run('held-lens', 'autooptimiser', '-n', '-l', '-s', '-o', held, source)
+    free_rms, held_rms = _rms(native, 'free-lens-error'), _rms(native, 'held-lens')
+    used = free_rms is not None and held_rms is not None and held_rms <= _HELD_RMS_LIMIT * free_rms
+    logging.getLogger(__name__).info('camera focal length %s: control-point rms %s against %s',
+                                     'held' if used else 'not held', held_rms, free_rms)
+    if not used:
+        return seed
+    preset = _PRESET.search(seed.read_bytes())
+    if preset:  # later solver steps keep behaving as they did on the free geometry
+        held.write_bytes(_PRESET.sub(preset.group(0), held.read_bytes()))
+    _validate_alignment(held, paths)
+    return held
+
+
+def _solve_prepared(native, paths, result, prepared, progress, check, hold_focal=False):
     from .panorama_control_geometry import refine_sky_orientation, verify_geometry
     progress(tr('优化相机姿态与镜头'))
     lines = native.folder / 'vertical.pto'
@@ -441,6 +496,8 @@ def _solve_prepared(native, paths, result, prepared, progress, check):
     native.run('seed-lines', 'linefind', '-o', lines, result)
     native.run('seed-geometry', 'autooptimiser', '-a', '-l', '-s', '-o', seed, lines)
     _validate_alignment(seed, paths)
+    if hold_focal:
+        seed = _hold_camera_focal(native, paths, lines, seed)
     geometry = seed
     if prepared.geometry is not None:
         progress(tr('核对跨时星点并细化纯天空照片朝向'))
@@ -464,7 +521,7 @@ def _solve_prepared(native, paths, result, prepared, progress, check):
     verify_geometry(geometry, result)
 
 
-def _alignment(native, paths, reused, progress, *, timings=None):
+def _alignment(native, paths, reused, progress, *, timings=None, hold_focal=False):
     if reused is not None:
         existing = Path(reused).resolve(strict=True)
         _validate_alignment(existing, paths)
@@ -503,7 +560,7 @@ def _alignment(native, paths, reused, progress, *, timings=None):
             options = {'timings': timings} if timings is not None else {}
             prepared = prepare_matches(native, paths, result, progress, _validate_alignment, check, **options)
             if prepared is not None:
-                _solve_prepared(native, paths, result, prepared, progress, check)
+                _solve_prepared(native, paths, result, prepared, progress, check, hold_focal)
                 _validate_alignment(result, paths)
                 if timings is not None:
                     from .panorama_control_geometry import control_groups
@@ -1433,7 +1490,7 @@ def _preview_layout(native, solved, sizes, paths, mode, projection, rotation, pr
 
 
 def render_preview(paths, mode, projection, workdir, progress, cancelled, *, alignment=None, rotation=0,
-                   on_composition_frame=None, preview_seams=None, timings=None):
+                   on_composition_frame=None, preview_seams=None, timings=None, hold_focal=False):
     """Render a private desktop preview and return display PNG, TIFF, and solved PTO paths."""
     _check_cancelled(cancelled)
     paths = tuple(Path(path).resolve(strict=True) for path in paths)
@@ -1481,7 +1538,7 @@ def render_preview(paths, mode, projection, workdir, progress, cancelled, *, ali
                 except (OSError, ValueError, MemoryError, RuntimeError):
                     progress(tr('继续按完整相机解生成构图预览'))
             native.on_geometry = preview_geometry
-        solved, used_proxy_matches = _alignment(native, paths, alignment, progress, timings=timings)
+        solved, used_proxy_matches = _alignment(native, paths, alignment, progress, timings=timings, hold_focal=hold_focal)
         progress(tr('测量原片覆盖和投影范围'))
         layout, selected = _preview_layout(native, solved, sizes, paths, mode, projection, rotation, progress)
         native_size = _native_size(native, layout)

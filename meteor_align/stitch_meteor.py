@@ -17,10 +17,10 @@ from .desktop_stitch import _Native, _composition_parts, _field_radius, _panoram
 from .hugin_geometry import tool
 from .project import signature
 from .reuse_cache import fingerprint
-from .stitch_stars import camera_rays, check, engine, identify, monotone, peaks, rotation, solve_photo
+from .stitch_stars import camera_rays, check, engine, monotone, peaks, rotation, solve_photo
 
 
-_FIELD_VERSION = 1
+_FIELD_VERSION = 2
 _MAX_FIELD_BYTES = 2_000_000
 
 
@@ -211,94 +211,53 @@ def forward(points, model):
     return xy
 
 
-def original_pairs(native, pto, index, path, chart, origin, cancelled):
-    stars, _ = peaks(path)
-    if len(stars) < 12:
-        raise ValueError(tr("原片可辨星点不足。"))
-    raw = native.transform(pto, np.column_stack([np.full(len(stars), index), stars]))
+def source_stars(native, pto, index, path, chart, origin, cancelled):
+    """Catalog stars of one stitched original and where the stitch put them on the canvas."""
+    photo, points, _ = solve_photo(path, cancelled)
+    ids, unique = _catalog_matches(photo, points)
+    raw = native.transform(pto, np.column_stack([np.full(len(points), index), points]))
     raw[(raw == -1).all(axis=1)] = np.nan
-    projected = framed_points(raw - origin, chart)
-    valid = np.isfinite(projected).all(axis=1) & ((projected >= 0) & (projected < chart["size"])).all(axis=1)
-    rays = chart_rays(projected[valid], chart)
-    hits, world, orient = identify(rays, cancelled, windows=6)
-    catalog = engine().star_table[:, 2:5]
-    distances, indices = cKDTree(catalog).query(rays @ orient)
-    reverse = cKDTree(rays @ orient).query(catalog)[1]
-    paired = (distances < np.deg2rad(.12)) & (reverse[indices] == np.arange(len(rays)))
-    anchors = {int(key): dict(frame=path.name, original=point.tolist(), canvas=pixel.tolist())
-               for key, point, pixel in zip(indices[paired], stars[valid][paired], projected[valid][paired])}
-    return projected[valid][hits], world, orient, anchors
+    canvas = framed_points(raw - origin, chart)
+    valid = unique & np.isfinite(canvas).all(axis=1) & ((canvas >= 0) & (canvas < chart["size"])).all(axis=1)
+    if valid.sum() < 16:
+        raise ValueError(tr("原片可辨星点不足。"))
+    return dict(ids=ids[valid], canvas=canvas[valid], original=points[valid])
+
+
+def _catalog_matches(photo, points):
+    """The catalog star under each measured point of a solved photo, and which of those pairs are one to one."""
+    rays = camera_rays(points, np.array(photo['size']), photo['kind'], photo['focal'], np.array(photo['params']))
+    world = rays @ np.array(photo['orientation'])
+    catalog = engine().star_table
+    distance, indices = cKDTree(catalog[:, 2:5]).query(world)
+    reverse = cKDTree(world).query(catalog[:, 2:5])[1]
+    good = (reverse[indices] == np.arange(len(points))) & (distance < np.deg2rad(.2)) & (catalog[indices, 5] < 6)
+    return indices, good
 
 
 def _measure_field(record, chart, pto, deps, cancelled, progress):
-    import tifffile
-    sources=[Path(row[0]) for row in deps[1:]]
-    _,crop,_,_,_=_composition_parts(pto.read_bytes())
-    origin=np.array([crop[0],crop[2]])
-    centers=[]
-    for i,path in enumerate(sources):
-        with tifffile.TiffFile(path) as tif:
-            h,w=tif.pages[0].shape[:2]
-        centers.append([i,(w-1)/2,(h-1)/2])
+    sources = [Path(row[0]) for row in deps[1:]]
+    _, crop, _, _, _ = _composition_parts(pto.read_bytes())
+    origin = np.array([crop[0], crop[2]])
+    frames = {}
     with TemporaryDirectory(dir=storage.cache_dir('meteor-stitch')) as folder:
-        native=_Native(Path(folder),cancelled)
-        locations=framed_points(native.transform(pto,centers)-origin, chart)
-        order=np.argsort(np.linalg.norm(locations-np.asarray(chart['size'])/2,axis=1))
-        for i in order:
+        native = _Native(Path(folder), cancelled)
+        for i, path in enumerate(sources):
             check(cancelled)
-            progress(tr("从拼接原片识别星点 · {v0}", v0=sources[i].name))
+            progress(tr("从拼接原片识别星点 · {v0}", v0=path.name))
             try:
-                seed_pixels,world,orient,anchors=original_pairs(native,pto,i,sources[i],chart,origin,cancelled)
-                break
+                frames[i] = source_stars(native, pto, i, path, chart, origin, cancelled)
             except ValueError:
                 continue
-        else:
-            raise ValueError(tr("拼接原片中未找到可识别的星场，请在底图重叠区补选同名星。"))
-    frames = dict(pto=pto, origin=origin, paths=sources, centers=locations, scanned={int(i)})
-    # Refine the sky-to-canvas mapping on stars actually visible in the blend.
-    catalog=engine().star_table
-    hip=engine().star_catalog_IDs.reshape(-1)
-    sky=catalog[:,2:5].astype(float)@orient.T
-    xy=chart_pixels(sky,chart)
-    width,height=chart['size']
-    inside=np.isfinite(xy).all(axis=1)&((xy>=0)&(xy<[width,height])).all(axis=1)
-    if chart['kind']==4:
-        # Use the visible region around the calibration stars; widen to cover the sky.
-        radius=np.median(np.linalg.norm(seed_pixels-chart['center'],axis=1))+chart['scale']
-        inside &= np.linalg.norm(xy-chart['center'],axis=1)<radius
-    stars,_=peaks(record['image'],limit=2500)
-    # Work in local sky regions to keep terrain peaks from dominating brightness ranks.
-    skyset=xy[inside & (catalog[:,5]<4)]
-    if not len(skyset) or len(stars)<12:
-        raise ValueError(tr("底图上的可辨星点不足，请人工补点。"))
-    co=np.zeros((6,2))
-    basis=correction_basis(xy[inside],chart)
-    indices=np.flatnonzero(inside)
-    for mag,rad in [(2.9,12),(3.2,8),(3.8,6),(4.8,4)]:
-        sel=(hip[indices]%4!=0)&(catalog[indices,5]<mag)
-        q=xy[indices[sel]]+basis[sel]@co
-        d,j=cKDTree(stars).query(q)
-        reverse = cKDTree(q).query(stars)[1] if len(q) else np.empty(0, int)
-        good=(d<rad*width/1600) & (reverse[j]==np.arange(len(j)))
-        if good.sum()<12:
-            continue
-        M=basis[sel][good]
-        residual=stars[j[good]]-xy[indices[sel][good]]
-        if np.linalg.matrix_rank(M)<6 or np.linalg.cond(M)>200:
-            co[:] = 0
-            co[0] = np.median(residual,axis=0)
-            continue
-        co=least_squares(lambda c:(M@c.reshape(6,2)-residual).ravel(),co.ravel(),
-                         loss='soft_l1',f_scale=.85).x.reshape(6,2)
-    seed_ids=cKDTree(catalog[:,2:5]).query(world)[1]
-    return chart,orient,co,stars,seed_ids,anchors,frames,deps
+    if not frames:
+        raise ValueError(tr("拼接原片中未找到可识别的星场，请在底图重叠区补选同名星。"))
+    return chart, frames, deps
 
 
 def _field_record(prepared, key):
-    _, orientation, correction, stars, seeds, anchors, frames, _ = prepared
-    return dict(key=key, orientation=orientation.tolist(), correction=correction.tolist(),
-                stars=stars.tolist(), seeds=seeds.tolist(), anchors=anchors,
-                centers=frames['centers'].tolist(), seed_frame=next(iter(frames['scanned'])))
+    _, frames, _ = prepared
+    return dict(key=key, frames={str(i): {name: values.tolist() for name, values in stars.items()}
+                                 for i, stars in frames.items()})
 
 
 def _read_field(path, key, chart, pto, deps):
@@ -309,37 +268,18 @@ def _read_field(path, key, chart, pto, deps):
     data = json.loads(raw)
     if data['key'] != key:
         raise ValueError(tr('底图星场缓存与工程依据不一致。'))
-
-    def array(name, shape):
-        values = np.asarray(data[name], dtype=np.float64)
-        if values.shape != shape or not np.isfinite(values).all():
-            raise ValueError(tr('底图星场缓存数据无效。'))
-        return values
-
-    paths = [Path(row[0]) for row in deps[1:]]
-    orientation = array('orientation', (3, 3))
-    correction = array('correction', (6, 2))
-    stars = array('stars', (len(data['stars']), 2))
-    centers = array('centers', (len(paths), 2))
-    seeds = data['seeds']
-    frame = data['seed_frame']
-    if (not np.allclose(orientation @ orientation.T, np.eye(3), atol=1e-7)
-            or not 12 <= len(stars) <= 2500 or not isinstance(seeds, list) or not 8 <= len(seeds) <= 80
-            or type(frame) is not int or not 0 <= frame < len(paths) or len(data['anchors']) > 500):
+    catalog_size, frames = len(engine().star_table), {}
+    for index, stars in data['frames'].items():
+        ids = np.asarray(stars['ids'])
+        canvas, original = (np.asarray(stars[name], dtype=np.float64) for name in ('canvas', 'original'))
+        if (not 0 <= int(index) < len(deps) - 1 or ids.ndim != 1 or ids.dtype.kind != 'i' or not 16 <= len(ids) <= 500
+                or ids.min() < 0 or ids.max() >= catalog_size or canvas.shape != (len(ids), 2)
+                or original.shape != canvas.shape or not np.isfinite(canvas).all() or not np.isfinite(original).all()):
+            raise ValueError(tr('底图星场缓存结构无效。'))
+        frames[int(index)] = dict(ids=ids, canvas=canvas, original=original)
+    if not frames:
         raise ValueError(tr('底图星场缓存结构无效。'))
-    catalog_size = len(engine().star_table)
-    if any(type(index) is not int or not 0 <= index < catalog_size for index in seeds):
-        raise ValueError(tr('底图星场缓存索引无效。'))
-    anchors = {}
-    for index, anchor in data['anchors'].items():
-        if (not 0 <= int(index) < catalog_size or anchor['frame'] != paths[frame].name
-                or any(np.asarray(anchor[name]).shape != (2,) or not np.isfinite(anchor[name]).all()
-                       for name in ('original', 'canvas'))):
-            raise ValueError(tr('底图星场缓存锚点无效。'))
-        anchors[int(index)] = anchor
-    _,crop,_,_,_ = _composition_parts(pto.read_bytes())
-    frames = dict(pto=pto, origin=np.array([crop[0],crop[2]]), paths=paths, centers=centers, scanned={frame})
-    return chart, orientation, correction, stars, np.asarray(seeds, dtype=int), anchors, frames, deps
+    return chart, frames, deps
 
 
 def prepare(record, cancelled, progress):
@@ -380,67 +320,68 @@ def prepare(record, cancelled, progress):
     return result
 
 
+def _local_sky(stars, chart):
+    """Sky-to-canvas mapping around one stitched original, fitted on the stars the check below never uses."""
+    hip = engine().star_catalog_IDs.reshape(-1)
+    fit = hip[stars['ids']] % 4 != 0
+    if fit.sum() < 12:
+        return None
+    sky = engine().star_table[stars['ids'][fit], 2:5].astype(float)
+    canvas = stars['canvas'][fit]
+    u, _, vt = np.linalg.svd(chart_rays(canvas, chart).T @ sky)
+    orient = u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt
+    xy = chart_pixels(sky @ orient.T, chart)
+    basis = correction_basis(xy, chart)
+    correction = least_squares(lambda c: (basis @ c.reshape(6, 2) + xy - canvas).ravel(),
+                               np.linalg.lstsq(basis, canvas - xy, rcond=None)[0].ravel(),
+                               loss='soft_l1', f_scale=.85).x.reshape(6, 2)
+    return orient, correction, stars['ids'][fit]
+
+
 def solve(path,prepared,cancelled, *, measurements=None):
-    chart,orient,co,targets,base_seeds,anchors,frames,_=prepared
-    # Extra anchors belong to this photo and must not affect any later solve.
-    anchors = anchors.copy()
-    frames = {**frames, 'scanned': frames['scanned'].copy()}
+    chart, frames, deps = prepared
     photo,points,seeds=(solve_photo(path,cancelled) if measurements is None else
                         solve_photo(path,cancelled,measurements=measurements))
     catalog=engine().star_table
     hip=engine().star_catalog_IDs.reshape(-1)
-    rays=camera_rays(points,np.array(photo['size']),photo['kind'],photo['focal'],np.array(photo['params']))
-    world=rays@np.array(photo['orientation'])
-    dist,indices=cKDTree(catalog[:,2:5]).query(world)
-    reverse=cKDTree(world).query(catalog[:,2:5])[1]
-    unique=(reverse[indices]==np.arange(len(points)))
-    good=unique&(dist<np.deg2rad(.2))&(catalog[indices,5]<4.8)
-    photo['orientation']=(np.array(photo['orientation'])@orient.T).tolist()
-    model=dict(camera=photo,chart=chart,correction=co.tolist())
-    predicted=forward(points,model)
-    inside=np.isfinite(predicted).all(axis=1)&((predicted>=0)&(predicted<chart['size'])).all(axis=1)
-    candidates=np.flatnonzero(good&inside&(hip[indices]%4==0)&~np.isin(indices,np.r_[seeds,base_seeds]))
-    if len(candidates)<5:
-        raise ValueError(tr("重叠星场中的独立核对星不足，请在流星轨迹周围补选同名星。"))
-    # Identify each holdout by its catalog position, independently of the source pixel prediction.
-    cxy=chart_pixels(catalog[indices[candidates],2:5]@orient.T,chart)
-    cxy+=correction_basis(cxy,chart)@co
-    ds,j=cKDTree(targets).query(cxy)
-    rev=cKDTree(cxy).query(targets)[1]
-    ok=(ds<2.8*chart['size'][0]/1600)&(rev[j]==np.arange(len(j)))
-    use=candidates[ok]
-    errors=np.linalg.norm(predicted[use]-targets[j[ok]],axis=1)
-    if len(use)<5 or np.percentile(errors,95)>3*chart['size'][0]/1600:
-        raise ValueError(tr("独立星核对未通过（{v0} 颗），请补选分散的同名星。", v0=len(use)))
-    shared = [a for a in np.flatnonzero(good & inside) if int(indices[a]) in anchors]
-    if len(shared) < 4:
-        center = np.median(predicted[good & inside],axis=0)
-        order = np.argsort(np.linalg.norm(frames["centers"]-center,axis=1))
-        with TemporaryDirectory(dir=storage.cache_dir("meteor-stitch")) as folder:
-            native = _Native(Path(folder),cancelled)
-            for frame in order:
-                check(cancelled)
-                if int(frame) in frames["scanned"]:
-                    continue
-                frames["scanned"].add(int(frame))
-                try:
-                    _, _, _, more = original_pairs(native, frames["pto"], frame, frames["paths"][frame],
-                                                   chart, frames["origin"], cancelled)
-                except ValueError:
-                    continue
-                anchors.update(more)
-                shared = [a for a in np.flatnonzero(good & inside) if int(indices[a]) in anchors]
-                if len(shared) >= 4:
-                    break
-    if len(shared) < 4:
-        raise ValueError(tr("与已定位拼接原片共同识别的星点不足，请在重叠星区补选同名星。"))
-    model['original_pairs'] = [dict(hip=int(hip[indices[a]]), source=points[a].tolist(),
-                                     **anchors[int(indices[a])]) for a in shared]
-    model["seed_hip"] = hip[np.unique(np.r_[seeds,base_seeds])].astype(int).tolist()
-    model['holdout']=[dict(hip=int(hip[indices[a]]),source=points[a].tolist(),target=b.tolist(),
-                           predicted=predicted[a].tolist()) for a,b in zip(use,targets[j[ok]])]
-    return model,dict(holdout_stars=len(use),holdout_median_px=float(np.median(errors)),
-                      holdout_p95_px=float(np.percentile(errors,95)))
+    indices,good=_catalog_matches(photo,points)
+    # The originals sharing the most stars with this photo saw the same part of the sky.
+    nearest = sorted(frames, key=lambda i: -np.isin(indices[good], frames[i]['ids']).sum())
+    checked = 0
+    for frame in nearest[:4]:
+        check(cancelled)
+        stars = frames[frame]
+        local = _local_sky(stars, chart)
+        if local is None:
+            continue
+        orient, co, fitted = local
+        camera = {**photo, 'orientation': (np.array(photo['orientation']) @ orient.T).tolist()}
+        model = dict(camera=camera, chart=chart, correction=co.tolist())
+        predicted = forward(points, model)
+        row = {int(star): n for n, star in enumerate(stars['ids'])}
+        # Held out: stars neither camera fit used, identified by catalog position on both photos.
+        use = np.array([n for n in np.flatnonzero(good & (hip[indices] % 4 == 0) & ~np.isin(indices, seeds))
+                        if int(indices[n]) in row], dtype=int)
+        if len(use) < 5:
+            checked = max(checked, len(use))
+            continue
+        targets = np.array([stars['canvas'][row[int(indices[n])]] for n in use])
+        errors = np.linalg.norm(predicted[use] - targets, axis=1)
+        if not np.percentile(errors, 95) <= 3 * chart['size'][0] / 1600:
+            checked = max(checked, len(use))
+            continue
+        name = Path(deps[1 + frame][0]).name
+        shared = [n for n in np.flatnonzero(good) if int(indices[n]) in row]
+        model['original_pairs'] = [dict(hip=int(hip[indices[n]]), source=points[n].tolist(), frame=name,
+                                         original=stars['original'][row[int(indices[n])]].tolist(),
+                                         canvas=stars['canvas'][row[int(indices[n])]].tolist()) for n in shared]
+        model["seed_hip"] = hip[np.unique(np.r_[seeds, fitted])].astype(int).tolist()
+        model['holdout'] = [dict(hip=int(hip[indices[n]]), source=points[n].tolist(), target=target.tolist(),
+                                 predicted=predicted[n].tolist()) for n, target in zip(use, targets)]
+        return model, dict(holdout_stars=len(use), holdout_median_px=float(np.median(errors)),
+                           holdout_p95_px=float(np.percentile(errors, 95)))
+    raise ValueError(tr("独立星核对未通过（{v0} 颗），请补选分散的同名星。", v0=checked))
+
 
 def manual_fit(source,target,size,chart, *, holdout=None, estimate_focal=False):
     """Reserve distributed pairs before solving the new photograph's camera."""
