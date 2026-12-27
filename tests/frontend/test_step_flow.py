@@ -130,6 +130,44 @@ class StepFlowTests(unittest.TestCase):
         self.wait_until(lambda: bool(export.delivery_directory))
         self.assertTrue(list(Path(export.delivery_directory).glob("*.tif")))
 
+    def test_ha_step_exports_base_with_ha_over_an_uploaded_base(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        ha = self.folder / "halpha.tif"
+        tifffile.imwrite(ha, np.random.default_rng(5).integers(0, 2000, (60, 90), np.uint16))
+        self.assertTrue(self.controller.import_materials([str(ha)], "ha"))
+        self.wait()
+        self.window._navigate("ha")
+        page = self.window._ha
+        self.wait_until(lambda: not page.busy)
+        self.assertFalse(page.export_base_ha.isEnabled())
+        page.identity_button.click()
+        page.prepare_button.click()
+        self.wait_until(lambda: not page.busy and page.export_base_ha.isEnabled())
+        page.export_base_ha.click()
+        self.assertEqual(self.window.current_page, "export")
+        export = self.window._export
+        self.wait_until(lambda: not self.controller.busy and not self.controller.exports.pending
+                        and bool(self.session.export_status.get("inspection")))
+        self.assertTrue(export.ha_choices["ha_rgb"].isChecked())
+        with mock.patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.folder)):
+            export.choose_directory.click()
+        self.wait_until(lambda: export.action.isEnabled() and not self.controller.busy)
+        export.action.click()
+        self.wait_until(lambda: bool(export.delivery_directory))
+        first = export.delivery_directory
+        self.assertTrue(list(Path(first).glob("*.tif")))
+
+        self.window._navigate("ha")
+        self.wait_until(lambda: page.export_aligned.isEnabled())
+        page.export_aligned.click()
+        self.wait_until(lambda: export.ha_choices["ha_aligned"].isChecked() and export.action.isEnabled()
+                        and not self.controller.busy and not self.controller.exports.pending)
+        self.assertFalse(export.ha_choices["ha_rgb"].isChecked())
+        export.action.click()
+        self.wait_until(lambda: export.delivery_directory and export.delivery_directory != first)
+        self.assertTrue(list(Path(export.delivery_directory).glob("*.tif")))
+
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()
         mime.setUrls([QtCore.QUrl.fromLocalFile(str(Path(self.files[0]).parent))])

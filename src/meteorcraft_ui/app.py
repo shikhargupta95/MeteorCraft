@@ -61,6 +61,7 @@ class ProjectController(QtCore.QObject):
         window._ha.panorama_requested.connect(lambda: window._navigate("panorama"))
         window._ha.export_requested.connect(lambda: window._navigate("export"))
         window._ha.skip_requested.connect(lambda: window._navigate("meteors"))
+        window._ha.output_requested.connect(lambda key: self.reference_actions.export_output(key))
         window._ha.import_requested.connect(lambda paths: self.import_materials(paths, "ha"))
         window._ha.state_changed.connect(self._save_ha_state)
         window.import_materials_requested.connect(self.choose_materials)

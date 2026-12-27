@@ -2782,5 +2782,8 @@
  "上传底图 TIFF（全景或单张）…": "Upload Base TIFF (Panorama Or Single)…",
  "下一步：Hα（可选）": "Next: Hα (Optional)",
  "上传一张拼好的全景或单张照片作底图，或添加至少两张相互重叠的照片拼接全景。": "Upload a stitched panorama or a single photo as the base, or add at least two overlapping photos to stitch one.",
- "添加底图": "Add A Base"
+ "添加底图": "Add A Base",
+ "导出底图＋Hα…": "Export Base + Hα…",
+ "导出对齐 Hα…": "Export Aligned Hα…",
+ "Hα 是可选步骤。照片配准后可在这里单独导出；要叠加到流星画面，请先采用。": "Hα is optional. Once the frames are registered you can export them here; to blend them under the meteors, apply them first."
 }
