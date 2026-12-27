@@ -1,4 +1,5 @@
 """Radiant selection through a real project session: solve, store, toggle, undo, reopen, UI lists."""
+from functools import partial
 import os
 import sys
 import unittest
@@ -17,6 +18,7 @@ from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtTest import QTest
 
 from meteor_align import external_panorama, meteor_radiant, stitch_meteor, stitch_meteor_layer
+from meteor_align.i18n import tr
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import reference_actions, relative_tools as actions
 from meteorcraft_ui.application.session import ProjectSession
@@ -308,6 +310,33 @@ class UserRadiantFlowTests(Flow):
         self.solve()
         self.assertEqual([self.radiant()[k] for k in ("ra_deg", "dec_deg")], other)
         self.assertEqual(self.radiant()["antipode"], first)
+
+
+class SameMeteorRowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_both_rows_say_so_and_nothing_else_changes(self):
+        outline = [[100, 100], [500, 300], [496, 308], [96, 108]]
+        frames = {number: {"path": f"D:/frames/DSC_{number}.tif", "stitch_alignment": {
+            "chart": {"size": [6048, 4024]},
+            "candidates": [{"id": "c", "source": outline, "target": outline, "decision": "accepted"}]}}
+            for number in ("2194", "7001")}
+        before = repr(frames)
+        rule = partial(meteor_lists.same_meteors, camera_of={"D:/frames/DSC_2194.tif": 1,
+                       "D:/frames/DSC_7001.tif": 2}.get, time_of=lambda path: None)
+        lists = meteor_lists.MeteorLists()
+        self.addCleanup(lists.deleteLater)
+        with patch.object(meteor_lists, "same_meteors", rule), patch.object(lists.candidates, "set_rows") as shown:
+            lists.refresh(frames, frames, None)
+        rows = shown.call_args[0][0]
+        self.assertEqual([row[1] for row in rows], [
+            "DSC_2194.tif · #1 · " + tr("与 {name} 为同一流星", name="DSC_7001"),
+            "DSC_7001.tif · #1 · " + tr("与 {name} 为同一流星", name="DSC_2194")])
+        self.assertEqual([row[2] for row in rows], [True, True])
+        self.assertIn(tr("另一台相机也拍到了这条流星。两条都会保留勾选，合成图中可能出现轻微重影。"), rows[0][4])
+        self.assertEqual(repr(frames), before)
 
 
 class WindowFlow(Flow):
