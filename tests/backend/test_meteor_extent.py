@@ -53,6 +53,10 @@ class MeteorExtentTests(unittest.TestCase):
         self.assertIsNone(getattr(faint, "halo", None))
         self.assertLess(np.ptp(np.asarray(faint)[:, 1]), 24)
 
+    def test_a_wide_excess_beside_an_unsaturated_trail_is_not_a_glow(self):
+        outline = self.outline(trail(glow=5000, brightness=12000))  # sky gradient, land edge or haze
+        self.assertIsNone(getattr(outline, "halo", None))
+
     def test_glow_fades_to_nothing_before_the_edge_without_stars(self):
         pixels = trail(glow=9000, brightness=40000, star=(450, 340))
         outline = self.outline(pixels)

@@ -8,7 +8,7 @@ from functools import lru_cache
 
 import cv2
 import numpy as np
-from scipy.ndimage import maximum_filter1d, median_filter, uniform_filter1d
+from scipy.ndimage import binary_opening, maximum_filter1d, median_filter, uniform_filter1d
 import tifffile
 
 from .detail_cache import read_window
@@ -18,6 +18,7 @@ _ACROSS = 160  # px either side of the trail that is looked at
 _MAX_GLOW = 110
 _FEATHER = 24
 _KNOT = 24
+_HALO_CORE = .4 * 65535  # only a near-saturating trail blooms; below this a wide excess is sky or land
 
 
 class Outline(list):
@@ -164,7 +165,8 @@ def _measure(stamp, polygon):
         profile[(block < 0).any(axis=1)] = np.nan
         outer = np.abs(d) > _ACROSS - 40
         usable = outer & np.isfinite(profile)
-        if usable.sum() < 20:
+        core = profile[_ACROSS - 5:_ACROSS + 6].max() - np.median(profile[usable]) if usable.any() else 0
+        if usable[d < 0].sum() < 20 or usable[d > 0].sum() < 20 or not core > _HALO_CORE:
             widths.append(0.)
             continue
         plane = np.polyfit(d[usable], profile[usable], 1)
@@ -178,9 +180,12 @@ def _measure(stamp, polygon):
         # Only a glow that clearly reaches past the band counts; a faint trail stays as tight as it was.
         widths.append(min(edge, _MAX_GLOW) if edge > half + 12 else 0.)
     widths = np.array(widths)
-    if len(widths) > 2:
+    if len(widths) > 3:
         widths = median_filter(widths, 3, mode="nearest")
+        widths *= binary_opening(widths > 0, np.ones(4))  # a glow runs for 100 px; less is a star or an edge
         widths = uniform_filter1d(widths, 3, mode="nearest")
+    else:  # too short to carry a glow
+        widths = np.zeros(len(widths))
     if not before and not after and not widths.any():
         return None
 
