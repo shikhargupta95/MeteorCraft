@@ -689,6 +689,10 @@ def verify_frame(photo, points, seeds, chart, targets, catalog, mag, hip, source
     return model, metrics
 
 
+class NoProjection(ValueError):
+    """The frame's own stars solved, but no projection of the panorama could be verified with them."""
+
+
 def solve(path, record, cancelled, progress):
     check(cancelled)
     before = signature(record["image"])
@@ -718,10 +722,16 @@ def solve(path, record, cancelled, progress):
         if size.tolist() != record["size"] or len(targets) < 17:
             raise ValueError(tr("外部全景的有效天空星点不足或尺寸已变化，无法可靠定位。"))
         source, ids = _source_stars(photo, points, catalog)
-        if chart is None:
-            chart = discover(size, targets, catalog, table[:, 5], hip, ids, cancelled)
-        progress(tr("正在外部全景上独立核对留出星"))
-        model, metrics = verify_frame(photo, points, seeds, chart, targets, catalog, table[:, 5], hip, source, ids)
+        unknown = chart is None
+        try:
+            if unknown:
+                chart = discover(size, targets, catalog, table[:, 5], hip, ids, cancelled)
+            progress(tr("正在外部全景上独立核对留出星"))
+            model, metrics = verify_frame(photo, points, seeds, chart, targets, catalog, table[:, 5], hip, source, ids)
+        except ValueError as error:
+            if unknown:
+                raise NoProjection(str(error)) from error
+            raise
     chart.setdefault("image_signature", before)
     check(cancelled)
     if signature(record["image"]) != before:

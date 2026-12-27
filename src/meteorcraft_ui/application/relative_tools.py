@@ -480,6 +480,7 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
         prepared = None
         aligned = None  # frames aligned in worker processes once the external chart is verified
         outcomes = []
+        unfit = 0  # frames that could not place the panorama; each search costs minutes
         def report(message, stage=0, pooled=0):
             # pooled: frames already finished by worker processes, ahead of the outcome list
             if counted:
@@ -564,6 +565,8 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                         raise ValueError(reason)
                     model, metrics, fresh = value  # aligned against the chart already on the record
                 elif external:
+                    if unfit >= 3 and not external_panorama.verified_chart(record):
+                        raise ValueError(tr("已有 3 张照片无法在这张外部全景上定位投影，本张已跳过。"))
                     model, metrics, chart = external_panorama.solve(source["path"], record, cancelled, report)
                     record["external_chart"] = chart
                     identity = stitch_meteor.base_identity(record, chart, geometry_deps)
@@ -582,6 +585,8 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 raise
             except (ValueError, OSError) as error:
                 backend.groups.invalidate(source)
+                if external and isinstance(error, external_panorama.NoProjection):
+                    unfit += 1
                 if stitch_meteor.is_base_frame(source, record):  # its trails are already in the base
                     source.pop("error", None)
                     outcomes.append((name, tr("即底图本身 · 无需对齐")))

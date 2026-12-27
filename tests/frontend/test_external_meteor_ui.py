@@ -13,7 +13,7 @@ from PIL import ImageCms
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
 
-from meteor_align import auto_target_sky, target_sky
+from meteor_align import auto_target_sky, external_panorama, target_sky
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import reference_actions, relative_tools
 from meteorcraft_ui.application.session import ProjectSession
@@ -79,6 +79,24 @@ class ExternalMeteorUiTests(unittest.TestCase):
             window.close()
             window.deleteLater()
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+    def test_gives_up_on_a_panorama_after_three_failed_fits(self):
+        self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
+        frames = [self.folder / f"frame{index}.tif" for index in range(5)]
+        for index, path in enumerate(frames):
+            tifffile.imwrite(path, np.full((96, 96, 3), 1200 + index, np.uint16), photometric="rgb",
+                             iccprofile=self.profile)
+        self.session.apply_material_import(self.session.scan_materials(frames), "meteor", self.session.material_token)
+        with patch("meteor_align.external_panorama.camera_chart", return_value=None), \
+                patch("meteor_align.external_panorama.solve",
+                      side_effect=external_panorama.NoProjection("no fit")) as solve:
+            project, _, outcomes = relative_tools.solve(self.session, relative_tools.capture(self.session),
+                                                        None, lambda: False)
+        self.assertEqual(solve.call_count, 3)
+        self.assertEqual(len(outcomes), 5)
+        errors = [source["error"] for source in project["sources"]]
+        self.assertEqual(errors[:3], ["no fit"] * 3)
+        self.assertTrue(all("3" in error for error in errors[3:]), errors)
 
     def test_ai_mask_route_alpha_and_manual_binding(self):
         record = self.record
