@@ -391,7 +391,9 @@ class ReferenceActions(QtCore.QObject):
         except ProjectError as error:
             self.window.show_error(str(error))
             return
+        self.controller.exports.refresh()  # show the new ticks even if a task delays the inspection
         self.window.open_export("B")
+        self.controller.exports.inspect()
 
     def adopt_path(self, path):
         """Use one photo or panorama as the base, without a file dialog."""
