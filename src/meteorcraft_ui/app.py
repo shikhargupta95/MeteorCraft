@@ -546,6 +546,8 @@ class ProjectController(QtCore.QObject):
     def photo_action(self, name: str, purpose: str, source_id: str) -> None:
         if name == "add":
             self.choose_materials(purpose)
+        elif name == "usage":
+            self.set_material_usage(source_id, "meteor" if purpose == "base" else "base")
         elif name == "remove":
             self.remove_photos([source_id], purpose)
         elif name == "relink":
@@ -714,6 +716,7 @@ class ProjectController(QtCore.QObject):
             self.window.show_error(str(error))
             return
         self.window.set_save_state(self.session.dirty)
+        self.reference_actions.restore_export_choice()
         if page == "meteors":
             self.ask_for_meteor_frames()
 

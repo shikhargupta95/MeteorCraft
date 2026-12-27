@@ -37,6 +37,7 @@ class ReferenceActions(QtCore.QObject):
         panorama.skip_ha.clicked.connect(lambda: self._advance(False))
         panorama.export_adopt.clicked.connect(lambda: self._advance(False, to_export=True))
         self._to_export = False
+        self._base_only = None  # (project path, settings to put back) after Export Base
         panorama.external_import.clicked.connect(self.choose_reference)
         panorama.export_base.clicked.connect(lambda: self.export_output("base_tif"))
         panorama.sequence.use_frame.connect(self.adopt_path)
@@ -387,14 +388,34 @@ class ReferenceActions(QtCore.QObject):
     def export_output(self, key):
         """Open the export page with one base or Hα output ticked."""
         from .application.export import HA_OUTPUTS
+        self.restore_export_choice()
+        patch = {**{name: name == key for name in HA_OUTPUTS}, "include_base": True}
+        if key == "base_tif":
+            patch["include_meteors"] = False  # meteors are delivered from Review & Export
         try:
-            self.session.set_export_settings({**{name: name == key for name in HA_OUTPUTS}, "include_base": True})
+            status = self.session.export_status
+            self.session.set_export_settings(patch)
         except ProjectError as error:
             self.window.show_error(str(error))
             return
         self.controller.exports.refresh()  # show the new ticks even if a task delays the inspection
         self.window.open_export("B")
         self.controller.exports.inspect()
+        if key == "base_tif":
+            self._base_only = self.session.path, {name: status[name] for name in patch}
+
+    def restore_export_choice(self):
+        """Put the output ticks back once the user moves on from a base-only export."""
+        if not self._base_only or self.controller.busy:
+            return
+        path, settings = self._base_only
+        self._base_only = None
+        if path != self.session.path:
+            return
+        self.session.set_export_settings(settings)
+        self.controller.exports.refresh()
+        if self.window.current_page == "export":
+            self.controller.exports.inspect()
 
     def adopt_path(self, path):
         """Use one photo or panorama as the base, without a file dialog."""

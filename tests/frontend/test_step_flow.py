@@ -239,6 +239,53 @@ class StepFlowTests(unittest.TestCase):
         drop(self.files[1:3])
         self.assertEqual([s["usage"] for s in self.session.project["sources"]], ["base", "base"])
 
+    def test_a_step_list_switches_a_photo_between_base_and_meteor_use(self):
+        self.controller.import_materials(self.files[:3], "meteor")
+        self.wait()
+
+        def usage():
+            return {s["id"]: s["usage"] for s in self.session.project["sources"]}
+
+        def choose(tools, source_id, text):
+            action = next(a for a in tools.menu_for(source_id).actions() if a.text() == text)
+            action.trigger()
+
+        source_id = next(iter(usage()))
+        choose(self.window._meteors.inspector.lists.frame_tools, source_id, "改作底图照片")
+        self.assertEqual(usage()[source_id], "base")
+        self.assertEqual(self.window._panorama.photos.count(), 1)
+        choose(self.window._panorama.photo_tools, source_id, "改作流星照片")
+        self.assertEqual(usage()[source_id], "meteor")
+        self.assertEqual(self.window._panorama.photos.count(), 0)
+
+    def test_export_base_writes_the_base_only_with_accepted_meteors(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        active = self.session._active
+        for document in (active.original, active.loaded):
+            document["sources"][0]["polygons"] = [[[5, 5], [25, 5], [25, 9]]]
+        self.controller._refresh()
+        self.window._navigate("panorama")
+        self.window._panorama.export_base.click()
+        export = self.window._export
+        self.wait_until(lambda: not self.controller.busy and not self.controller.exports.pending
+                        and bool(self.session.export_status.get("inspection")))
+        self.assertTrue(self.session.export_status["has_meteors"])
+        self.assertFalse(self.session.export_status["include_meteors"])
+        with mock.patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.folder)):
+            export.choose_directory.click()
+        self.wait_until(lambda: export.action.isEnabled() and not self.controller.busy)
+        export.action.click()
+        self.wait_until(lambda: bool(export.delivery_directory))
+        self.assertEqual(self.delivered(), ["全景底图.tif"])
+        self.window._nav_buttons["meteors"].click()  # moving on puts the ticks back
+        self.wait()
+        self.window._nav_buttons["export"].click()  # Review & Export is where meteors are delivered
+        self.wait()
+        status = self.session.export_status
+        self.assertTrue(status["include_meteors"])
+        self.assertFalse(status["base_tif"])
+
     def test_a_folder_dropped_on_start_is_a_sequence(self):
         mime = QtCore.QMimeData()
         mime.setUrls([QtCore.QUrl.fromLocalFile(str(Path(self.files[0]).parent))])
