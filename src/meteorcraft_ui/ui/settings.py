@@ -308,6 +308,10 @@ class SettingsPage(QWidget):
         self.gpu_sky.setToolTip(tr("使用本机 GPU 计算天空概率图；设备不可用时自动使用 CPU。"))
         self.gpu_sky.toggled.connect(self._changed)
         form.addRow(_field_label(tr("GPU 加速")), self.gpu_sky)
+        self.diagnostic_logging = QCheckBox(tr("详细运行记录"))
+        self.diagnostic_logging.setToolTip(tr("关闭时只记录警告、错误和崩溃信息。排查问题时再开启。"))
+        self.diagnostic_logging.toggled.connect(self._changed)
+        form.addRow(_field_label(tr("诊断")), self.diagnostic_logging)
         box.addLayout(form)
         space.addWidget(card)
         space.addStretch()
@@ -377,12 +381,13 @@ class SettingsPage(QWidget):
             "max_workers": self.workers.value(),
             "star_processes": self.star_processes.currentData(),
             "gpu_sky": self.gpu_sky.isChecked(),
+            "diagnostic_logging": self.diagnostic_logging.isChecked(),
             "cache_mb": self.storage["cache"].limit.value(),
             "logs_mb": self.storage["logs"].limit.value(),
         }
 
     def set_settings(self, record, preserve_draft=False):
-        record = {"gpu_sky": True, "star_processes": "auto", **record}
+        record = {"gpu_sky": True, "star_processes": "auto", "diagnostic_logging": False, **record}
         current = self.values()
         draft = {key: current[key] for key, value in self._saved.items() if current[key] != value}
         self._saved = {key: record[key] for key in current}
@@ -392,6 +397,7 @@ class SettingsPage(QWidget):
         self._mode = values["performance_mode"]
         self.modes[self._mode].setChecked(True)
         self.gpu_sky.setChecked(values["gpu_sky"])
+        self.diagnostic_logging.setChecked(values["diagnostic_logging"])
         # workers() leaves one core free; keep an oversized saved value so loading never looks edited.
         self.workers.setRange(1, max(record["cores"] - 1, values["max_workers"], 1))
         self.workers.setValue(values["max_workers"])
@@ -442,6 +448,7 @@ class SettingsPage(QWidget):
         busy = self._worker_busy or self._project_busy or self._backend_busy
         custom = self._mode == "custom"
         self.gpu_sky.setEnabled(loaded and not busy)
+        self.diagnostic_logging.setEnabled(loaded and not busy)
         self.mode_bar.setEnabled(loaded and not busy)
         self.worker_label.setVisible(custom)
         self.workers.setVisible(custom)

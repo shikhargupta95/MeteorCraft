@@ -34,7 +34,8 @@ class StorageCase(unittest.TestCase):
 class SettingsTests(StorageCase):
     def test_each_invalid_preference_is_named_and_not_saved(self):
         for key, value in (("press_loupe", 1), ("wheel_detail", "yes"), ("gpu_sky", None),
-                           ("performance_mode", "turbo"), ("max_workers", 0)):
+                           ("performance_mode", "turbo"), ("max_workers", 0),
+                           ("diagnostic_logging", "on")):
             with self.subTest(key):
                 with self.assertRaises(ValueError):
                     storage.save_config({key: value})
@@ -207,6 +208,18 @@ class PreviewWorkTests(StorageCase):
 
 
 class SoftwareLogTests(StorageCase):
+    def test_a_log_line_does_not_walk_the_rest_of_the_cache(self):
+        with patch.object(storage, "_accounted_files", side_effect=AssertionError("walked the cache")):
+            storage.log_event("cheap")
+        self.assertIn("cheap", storage.recent_software_log())
+
+    def test_old_logs_make_room_for_new_lines(self):
+        old = storage.managed("logs") / "software-20000101.log"
+        old.write_bytes(b"x" * 2000)
+        with patch.object(storage, "_budget", return_value=1000):
+            storage.log_event("fits after trimming")
+        self.assertFalse(old.exists())
+
     def test_recent_log_keeps_the_newest_whole_lines_within_the_limit(self):
         logs = storage.managed("logs")
         (logs / "software-20260101.log").write_bytes(b"old entry\n" * 10)
