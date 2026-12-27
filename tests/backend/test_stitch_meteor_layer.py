@@ -157,7 +157,7 @@ class StitchLayerTest(unittest.TestCase):
             # JSON round trip checks the reviewed matte travels with the project.
             restored = json.loads(json.dumps(project))
             plan = formal.PairPlan(composition, (64,64), chart, [], [],
-                                   [(source, model, [candidate["source"]])], target_sky.load_mask(restored))
+                                   [(source, model, [candidate])], target_sky.load_mask(restored))
             for blocked in (False, True):
                 if blocked:
                     plan.sky = np.zeros_like(sky)
@@ -277,7 +277,7 @@ class StitchLayerTest(unittest.TestCase):
                 stage = out/f"formal-{case}"
                 stage.mkdir()
                 plan = formal.PairPlan(composition, (64,64), chart, [], [],
-                                       [(source, model, [c["source"] for c in candidates])], sky)
+                                       [(source, model, candidates)], sky)
                 formal.write_pair(target,plan,{"percent":100},out,stage,lambda _:None,lambda:False)
                 layer = tifffile.imread(stage/"流星透明层.tif")
                 composite = tifffile.imread(stage/"流星合成图.tif")
@@ -315,7 +315,7 @@ class StitchLayerTest(unittest.TestCase):
             project["meteorcraft_ui"]["ha_adoption"] = effect
             model["candidates"] = [cross]
             plan = formal.PairPlan(composition, (64,64), chart, [], [],
-                                   [(source, model, [cross["source"]])], sky, ha_effect=effect)
+                                   [(source, model, [cross])], sky, ha_effect=effect)
             stage = out/"ha"
             stage.mkdir()
             formal.write_pair(target, plan, {"percent":100}, out, stage, lambda _:None, lambda:False, include_base=True)

@@ -15,6 +15,7 @@ from .detail_cache import read_window
 from .display_color import display_pixels, is_linear_srgb, tiff_color_options
 from .image_input import associated_alpha, normalize
 from .meteor_background import linear_to_srgb, srgb_to_linear
+from .meteor_extent import blend_outline, blend_outlines, shape_trail
 from .performance import ordered_map
 from .panorama_encoding import _convert_rgb, _profile
 from .project import binding, signature
@@ -101,7 +102,7 @@ def resized_model(original, size):
     return model
 
 
-def _sky_signal(pixels, polygon, adobe):
+def _sky_signal(pixels, polygon, adobe, shape=None, origin=(0, 0)):
     """Estimate the local sky in linear RGB from a band outside the reviewed outline."""
     mask = np.zeros(pixels.shape[:2], np.uint8)
     cv2.fillPoly(mask, [np.rint(polygon * 256).astype(np.int32)], 1, shift=8)
@@ -131,6 +132,8 @@ def _sky_signal(pixels, polygon, adobe):
     yy, xx = np.ogrid[:mask.shape[0], :mask.shape[1]]
     sky = plane[0] + xx[..., None]*plane[1] + yy[..., None]*plane[2]
     signal = np.maximum(rgb - sky - noise, 0).astype(np.float32)
+    if shape is not None:
+        signal = shape_trail(signal, (rgb - sky).astype(np.float32), noise.astype(np.float32), shape, origin)
     if coverage is not None:
         signal[coverage == 0] = 0
         mask = mask * coverage
@@ -361,6 +364,7 @@ def _outline_tiles(tiles, polygon, model, anchor, transform, period):
 
 def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancelled, *, clip=None, box=None,
               boxes=None, read_crop=None):
+    shape = getattr(polygon, "trail", None)
     polygon = np.asarray(polygon, dtype=float)
     if boxes is None:
         boxes = [box] if box is not None else projected_regions(polygon, model, size)[0]
@@ -382,7 +386,7 @@ def _resample(polygon, source, model, source_icc, base_icc, adobe, size, cancell
     if source_icc != base_icc:
         rgb = _convert_samples(crop[..., :3], source_icc, base_icc)
         crop = np.dstack((rgb, crop[..., 3])) if crop.shape[2] == 4 else rgb
-    signal, mask = _sky_signal(crop, polygon-origin, adobe)
+    signal, mask = _sky_signal(crop, polygon-origin, adobe, shape, origin)
     anchor = polygon.mean(axis=0)
     if not np.isfinite(forward(anchor[None], model)).all():
         # Mostly past a single photo's lens range: start the inversion from the part that is on it.
@@ -621,7 +625,7 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
         row = next(r for r in project["sources"] if r["id"] == focus[0])
         model = row["stitch_alignment"]
         candidate = next(c for c in model["candidates"] if c["id"] == focus[1])
-        window = _focus_window(candidate.get("outline", candidate["source"]),
+        window = _focus_window(blend_outline(row["path"], candidate),
                                model if transform is None else resized_model(model, canvas), canvas)
         base = base[window[1]:window[3], window[0]:window[2]]
     composite = base.copy()
@@ -656,9 +660,10 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
         stamp = None if cache is None or focus is not None else repr((row["binding"][1], sorted(model.items()), canvas))
         check(cancelled)
         source = None
-        for candidate in chosen:
-            polygon = candidate.get("outline",candidate["source"])
+        for candidate, polygon in zip(chosen, blend_outlines(row["path"], chosen)):
             accepted += 1
+            if polygon is None:  # the same trail as a longer outline of this frame
+                continue
             boxes, clipped = projected_regions(polygon, model, canvas)
             if not boxes:
                 if outside is not None:
