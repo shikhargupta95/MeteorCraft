@@ -80,8 +80,8 @@ def save_project(path, project):
             json.dump(project, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
-        # Readers on Windows can briefly hold the old destination open.
-        for delay in (.02, .04, .06, .08, .10, .12, .14):
+        # Readers, antivirus or another writer can hold the old destination open for a second or two.
+        for delay in (.02, .04, .08, .16, .32, .64, 1.28):
             try:
                 os.replace(temp, path)
                 return
