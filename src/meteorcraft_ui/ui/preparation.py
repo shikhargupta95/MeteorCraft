@@ -338,6 +338,7 @@ class PanoramaPreparation(QtCore.QObject):
         self._adoption_layout.addWidget(self.export_adopt)
         self.export_base = QtWidgets.QPushButton(tr("导出底图…"))
         set_action_height(self.export_base)
+        self.export_base.setToolTip(tr("只写出底图；流星请在检查与导出步骤导出。"))
         self._adoption_layout.addWidget(self.export_base)
         self.start = QtWidgets.QPushButton(tr("生成底图预览"))
         self.start.setProperty("role", "primary")

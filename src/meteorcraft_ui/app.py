@@ -716,6 +716,7 @@ class ProjectController(QtCore.QObject):
             self.window.show_error(str(error))
             return
         self.window.set_save_state(self.session.dirty)
+        self.reference_actions.restore_export_choice()
         if page == "meteors":
             self.ask_for_meteor_frames()
 

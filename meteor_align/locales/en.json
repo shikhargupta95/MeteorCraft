@@ -2800,5 +2800,6 @@
  "即底图本身 · 无需对齐": "This is the base frame · no alignment needed",
  "改作流星照片": "Use As Meteor Photo",
  "改作底图照片": "Use As Base Photo",
- "右键可改用途、移出工程或重关联原照片。": "Right-click to change use, remove from the project or relink the original."
+ "右键可改用途、移出工程或重关联原照片。": "Right-click to change use, remove from the project or relink the original.",
+ "只写出底图；流星请在检查与导出步骤导出。": "Writes the base only; export meteors from Review & Export."
 }
