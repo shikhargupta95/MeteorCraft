@@ -725,10 +725,21 @@ def recent_software_log():
     return "".join(reversed(chunks))
 
 
+def _make_log_room(required):
+    """Keep the logs inside their own budget. Only the log folder is read: walking the whole cache
+    for every line cost 200 ms per line with a few thousand cached files."""
+    excess = sum(entry[1] for entry in _files("logs")) + required - _budget("logs", config())
+    if excess > 0:
+        if not _is_busy():
+            excess -= _remove_candidates(_cleanup_candidates("logs", _managed("logs")), excess)[1]
+        if excess > 0:
+            raise CacheSpaceError(tr("{label}超过设置上限，可安全轮换的文件不足。", label=tr("软件日志")))
+
+
 def log_event(message):
     payload = (time.strftime("%H:%M:%S ") + message + "\n").encode("utf-8")
     with _cache_guard():
-        _enforce_limits(len(payload), write_kind="logs")
+        _make_log_room(len(payload))
         path = cache_file(_managed("logs") / time.strftime("software-%Y%m%d.log"))
         with path.open("ab") as stream:
             stream.write(payload)
