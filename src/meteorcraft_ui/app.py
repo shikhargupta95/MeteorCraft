@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from meteor_align.i18n import tr
 from datetime import datetime
+import os
 from pathlib import Path
 import sys
 
@@ -16,7 +17,7 @@ from .ui.item_hover import HoverMenu
 from .ui.motion import highlight
 from .ui.theme import apply_theme
 from .ui.appearance import saved_theme
-from .ui.window import MainWindow
+from .ui.window import MainWindow, _collect_dropped_tiffs
 from .ui.language import create_application
 from .processing import ProcessingController
 from .meteors import MeteorController
@@ -42,6 +43,7 @@ class ProjectController(QtCore.QObject):
         self._preview_request = None
         self._shown_material_token = None
         self._import_report = None
+        self._sequence = None  # files of a sequence being imported, to take its middle frame as base
         window.new_requested.connect(self.new_project)
         window.open_requested.connect(self.choose_project)
         window.save_requested.connect(self.save)
@@ -50,6 +52,9 @@ class ProjectController(QtCore.QObject):
         window.remove_materials_requested.connect(self.remove_material_selection)
         window.relink_material_requested.connect(self.relink_material_selection)
         window.photo_action_requested.connect(self.photo_action)
+        window.sequence_requested.connect(self.choose_sequence)
+        window.sequence_files_requested.connect(self.start_sequence)
+        window.base_mode_requested.connect(self.start_base_meteors)
         window.home_requested.connect(self.return_home)
         window.page_requested.connect(self.page_changed)
         window._ha.adoption_requested.connect(self._apply_ha)
@@ -234,6 +239,50 @@ class ProjectController(QtCore.QObject):
         if paths:
             self.import_materials(paths, purpose)
 
+    @QtCore.pyqtSlot()
+    def choose_sequence(self) -> None:
+        if self.busy or self.session.path is None:
+            return
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择序列文件夹"), str(self.session.path.parent))
+        if not folder:
+            return
+        files = _collect_dropped_tiffs([folder])
+        if files:
+            self.start_sequence(files)
+        else:
+            self.window.show_error(tr("仅支持导入 .tif / .tiff 照片。"))
+
+    @QtCore.pyqtSlot(list)
+    def start_sequence(self, files) -> None:
+        """Every frame is a meteor frame; the middle one also becomes the base."""
+        ordered = sorted((str(path) for path in files), key=lambda path: (Path(path).name.lower(), path))
+        if self.import_materials(ordered, "meteor"):
+            self._sequence = ordered
+
+    @QtCore.pyqtSlot()
+    def start_base_meteors(self) -> None:
+        if self.busy or self.session.path is None:
+            return
+        self._set_workflow("base_meteors")
+        self.window._navigate("panorama")
+
+    def _set_workflow(self, mode: str) -> None:
+        try:
+            self.session.set_workflow(mode)
+        except ProjectError as error:
+            self.window.show_error(str(error))
+            return
+        self._refresh()
+
+    def _adopt_sequence_base(self, ordered) -> None:
+        known = {os.path.normcase(row["path"]) for row in (self.session.project or {}).get("sources", [])}
+        frames = [path for path in ordered if os.path.normcase(path) in known]
+        if not frames:
+            return
+        self._set_workflow("sequence")
+        self.window._navigate("panorama")
+        self.reference_actions.adopt_path(frames[len(frames) // 2])
+
     def import_materials(self, paths, purpose: str) -> bool:
         if self.busy or self.session.path is None or not paths:
             return False
@@ -286,6 +335,7 @@ class ProjectController(QtCore.QObject):
         worker.wait()
         self._import_thread = None
         self.busy = False
+        sequence, self._sequence = self._sequence, None
         message = tr("导入已取消，本批次未加入工程。")
         issues = []
         applied = False
@@ -321,7 +371,9 @@ class ProjectController(QtCore.QObject):
             self.window._materials.import_completed(worker.purpose, affected_ids)
         if issues:
             self._show_import_issues(issues)
-        if (state == "completed" and affected_ids and worker.purpose == "meteor"
+        if sequence and state == "completed":
+            QtCore.QTimer.singleShot(0, lambda: self._adopt_sequence_base(sequence))
+        elif (state == "completed" and affected_ids and worker.purpose == "meteor"
                 and self.window.current_page != "meteors"):
             self.processing.flow.classify_import(worker.purpose, affected_ids)
         QtCore.QTimer.singleShot(0, self.meteors.flush)

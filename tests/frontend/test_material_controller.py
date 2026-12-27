@@ -99,6 +99,8 @@ class MaterialControllerTests(unittest.TestCase):
                         paths.append(path)
 
             page = self.window._materials
+            self.window._stage_pages.setCurrentWidget(page)
+            self.window._current_page = "panorama"  # on the Start step a drop means a sequence
             target = page.table.viewport() if page.table.isVisible() else page.empty
             position = target.mapTo(self.window, target.rect().center())
             mime = QtCore.QMimeData()
@@ -157,7 +159,6 @@ class MaterialControllerTests(unittest.TestCase):
         meteor_canvas.stack.setCurrentWidget(meteor_canvas.image)
         window._export.canvas_stack.setCurrentWidget(window._export.image)
         pages = (
-            ("materials", "base", window._materials.empty),
             ("panorama", "base", pano.view.viewport()),
             ("panorama", "base", pano.rotation.lineEdit()),
             ("meteors", "meteor", meteor_canvas.image.viewport()),

@@ -1839,7 +1839,6 @@
  "流星合并透明层": "Merged meteor transparent layer",
  "流星合并透明层 · 全部启用选区同一图层": "Merged meteor transparent layer · all enabled selections on one layer",
  "流星图像尺寸无效。": "The meteor image size is invalid.",
- "流星处理": "Meteor processing",
  "流星处理 · 检查亮轨迹候选": "Meteor processing · review bright-trail candidates",
  "流星处理与导出": "Meteor processing and export",
  "流星处理与导出已使用当前 Hα 效果。": "Meteor processing and export now use the current Hα effect.",
@@ -2692,7 +2691,6 @@
  "流星辐射点": "Meteor radiant",
  "勾选决定哪些流星进入合成。未计入天顶引力与周日光行差（通常小于 1°）。": "Ticked meteors go into the blend. Zenith attraction and diurnal aberration are ignored (usually under 1°).",
  "流星候选": "Meteor candidates",
- "照片对齐": "Photo alignment",
  "落在底图之外，未自动选中": "Outside the base; not selected automatically",
  "01_全景底图.tif": "01_base.tif",
  "02_流星合并透明层.tif": "02_meteor_layer.tif",
@@ -2768,5 +2766,13 @@
  "移出工程…": "Remove From Project…",
  "复核照片类型…": "Review Photo Types…",
  "添加底图照片…": "Add Base Photos…",
- "添加流星照片…": "Add Meteor Frames…"
+ "添加流星照片…": "Add Meteor Frames…",
+ "开始": "Start",
+ "Hα（可选）": "Hα (Optional)",
+ "连续序列": "Sequence",
+ "选一个文件夹，中间一张作底图。": "Pick a folder. The middle frame becomes the base.",
+ "先定底图，再添加流星照片。": "Set the base first, then add meteor frames.",
+ "第 1 步：选择工作方式，也可把文件夹拖到这里。支持 8／16 位 RGB TIFF，原片只读。": "Step 1: choose how to work, or drop a folder here. 8 / 16-bit RGB TIFF; originals are read only.",
+ "当前工程：{mode} · {total} 张照片": "This project: {mode} · {total} photos",
+ "选择序列文件夹": "Choose Sequence Folder"
 }

@@ -379,6 +379,14 @@ class ReferenceActions(QtCore.QObject):
                         lambda cancelled: actions.inspect_image(self.session, path),
                         lambda record: self._apply(captured, record))
 
+    def adopt_path(self, path):
+        """Use one photo or panorama as the base, without a file dialog."""
+        captured = self._capture()
+        if captured is not None:
+            self._start(captured, tr("正在核对外部共同底图…"),
+                        lambda cancelled: actions.inspect_image(self.session, path),
+                        lambda record: self._apply(captured, record))
+
     def choose_model(self):
         captured = self._capture()
         if captured is None or not self._external_reference(captured[2]):

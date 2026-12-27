@@ -22,6 +22,7 @@ from .meteors import MeteorPage
 from .preparation import PanoramaPreparation
 from .settings import SettingsPage
 from .tasks import TasksPage
+from .start import StartPage
 from .task_progress import TaskProgress
 from .theme import TOKENS
 from .widgets import (
@@ -32,8 +33,8 @@ from .workflow_motion import MaterialDropOverlay
 
 
 PAGES = {
-    "materials": tr("素材"), "panorama": tr("全景底图"), "ha": tr("Hα 对齐与叠加"),
-    "meteors": tr("流星处理"), "export": tr("检查与导出"), "settings": tr("设置与帮助"),
+    "materials": tr("开始"), "panorama": tr("底图"), "ha": tr("Hα（可选）"),
+    "meteors": tr("流星"), "export": tr("检查与导出"), "settings": tr("设置与帮助"),
 }
 
 
@@ -72,6 +73,9 @@ class MainWindow(QMainWindow):
     export_open_directory_requested = pyqtSignal(str)
     export_navigation_requested = pyqtSignal(str)
     photo_action_requested = pyqtSignal(str, str, str)  # name, purpose, source id
+    sequence_requested = pyqtSignal()
+    sequence_files_requested = pyqtSignal(list)
+    base_mode_requested = pyqtSignal()
     tasks_requested = pyqtSignal()
     task_resume_requested = pyqtSignal(str)
     task_directory_requested = pyqtSignal(str)
@@ -315,6 +319,10 @@ class MainWindow(QMainWindow):
         self._set_material_count(len(project.get("sources", [])))
         project_dir = Path(self._project_path).parent if self._project_path else None
         self._materials.set_project(project, project_dir)
+        metadata = project.get("meteorcraft_ui")
+        mode = metadata.get("workflow") if isinstance(metadata, dict) else None
+        mode = mode or ("base_meteors" if project.get("sources") else "")
+        self._start.set_project(mode, len(project.get("sources", [])))
         self._meteors.set_project(project)
         self._materials.inspector.set_meteor_base_valid(self._meteors.valid_base)
 
@@ -374,6 +382,7 @@ class MainWindow(QMainWindow):
             self._active_task = None
             self._tasks.set_current(None)
         self._materials.set_busy(running)
+        self._start.set_busy(running)
         self._meteors.set_busy(running, stopping, message, done, total)
         self._export.set_busy(running)
         if running != getattr(self, "_project_busy", None):
@@ -462,6 +471,9 @@ class MainWindow(QMainWindow):
         event.setDropAction(Qt.CopyAction)
         event.accept()
         self._drop_overlay.confirm_drop()
+        if self._current_page == "materials":  # the Start step: a dropped folder is a sequence
+            self.sequence_files_requested.emit(files)
+            return
         default_purpose = {"ha": "ha", "meteors": "meteor"}.get(self._current_page, "base")
         project_path = self._project_path
         dialog = ImportMaterialsDialog(default_purpose, self)
@@ -662,7 +674,11 @@ class MainWindow(QMainWindow):
         self._materials.remove_requested.connect(self.remove_materials_requested.emit)
         self._materials.relink_requested.connect(self.relink_material_requested.emit)
         self._stage_pages.addWidget(self._settings)
-        self._stage_pages.addWidget(self._materials)
+        self._stage_pages.addWidget(self._materials)  # not a step any more; still holds photo review state
+        self._start = StartPage()
+        self._start.sequence_requested.connect(self.sequence_requested.emit)
+        self._start.base_requested.connect(self.base_mode_requested.emit)
+        self._stage_pages.addWidget(self._start)
         self._stage_pages.addWidget(self._panorama.stage)
         self._meteors = MeteorPage(self)
         self._meteors.detect_requested.connect(self.meteor_detect_requested.emit)
@@ -750,7 +766,8 @@ class MainWindow(QMainWindow):
                 layout.addStretch()
                 self._home_button = nav_button("home", tr("返回首页"))
                 self._home_button.clicked.connect(self.home_requested.emit)
-            button = nav_button(key, title)
+            steps = [name for name in PAGES if name != "settings"]
+            button = nav_button(key, f"{steps.index(key) + 1}  {title}" if key in steps else title)
             button.setCheckable(True)
             button.clicked.connect(lambda checked, key=key: self._navigate(key))
             self._nav_group.addButton(button)
@@ -890,14 +907,13 @@ class MainWindow(QMainWindow):
         self._current_page = key
         self._meteors.set_active(key == "meteors")
         self._export.set_active(key == "export")
-        self._materials.set_active(key == "materials")
         if key != "ha" and self._ha.expanded:
             self._ha.toggle_canvas()
         self._nav_buttons[key].setChecked(True)
         self._page_title.setText(PAGES[key])
-        stages = {"materials": self._materials, "panorama": self._panorama.stage, "ha": self._ha.stage,
+        stages = {"materials": self._start, "panorama": self._panorama.stage, "ha": self._ha.stage,
                   "meteors": self._meteors, "export": self._export, "settings": self._settings}
-        inspectors = {"materials": self._materials.inspector, "panorama": self._panorama.context,
+        inspectors = {"panorama": self._panorama.context,
                       "ha": self._ha.inspector, "meteors": self._meteors.inspector, "export": self._export.inspector}
         self._stage_pages.setCurrentWidget(stages[key])
         if key in inspectors:
@@ -961,7 +977,7 @@ class MainWindow(QMainWindow):
         for button in (*self._nav_buttons.values(), self._home_button):
             button.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextBesideIcon)
         self._material_count.setVisible(not compact)
-        has_inspector = self._current_page in ("materials", "panorama", "ha", "meteors", "export")
+        has_inspector = self._current_page in ("panorama", "ha", "meteors", "export")
         self._drawer_button.setVisible(drawer and not self._tasks_open and has_inspector)
         self._drawer_button.setChecked(self._drawer_open)
         only_inspector = drawer and self._drawer_open and has_inspector and not self._tasks_open

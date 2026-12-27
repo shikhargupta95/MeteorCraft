@@ -150,7 +150,7 @@ class MeteorUiTests(unittest.TestCase):
     def test_responsive_inspectors_leave_room_for_preview(self):
         for width in (1600, 1280, 1100, 960, 880, 720):
             self.window.resize(width, 550 if width == 720 else 800)
-            for page in ("panorama", "meteors", "export", "materials"):
+            for page in ("panorama", "meteors", "export"):
                 with self.subTest(width=width, page=page):
                     self.window._navigate(page)
                     self.app.processEvents()
@@ -618,19 +618,6 @@ class MeteorUiTests(unittest.TestCase):
         self.window._navigate("meteors")
         self.page.compact_action.click()
         self.assertEqual(self.window.current_page, "panorama")
-        self.window._navigate("materials")
-        self.window._materials._change_purpose("meteor")
-        inspector = self.window._materials.inspector
-        if not inspector.isVisible():
-            self.window._drawer_button.click()
-        self.assertTrue(inspector.next_action.isEnabled())
-        inspector.next_action.click()
-        self.assertEqual(self.window.current_page, "meteors")
-        self.window._navigate("materials")
-        self.window.set_meteor_context({"valid_base": True, "can_detect": True})
-        self.assertTrue(inspector.next_action.isEnabled())
-        inspector.next_action.click()
-        self.assertEqual(self.window.current_page, "meteors")
 
     def test_failed_preview_retry_uses_current_selection(self):
         self.snapshot()

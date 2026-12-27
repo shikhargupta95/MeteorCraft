@@ -107,7 +107,7 @@ class ThemeUiTests(unittest.TestCase):
             for width, height in ((720, 550), (1280, 800)):
                 window.resize(width, height)
                 frames, overlays, imports, titles = [], [], [], []
-                for key in ("materials", *pages):
+                for key in pages:
                     with self.subTest(mode=mode, width=width, page=key):
                         window._navigate(key)
                         self.app.processEvents()
@@ -150,11 +150,6 @@ class ThemeUiTests(unittest.TestCase):
                         self.assertEqual(title.font().pixelSize(), TOKENS["font_lg"])
                         self.assertTrue(title.font().bold())
                         titles.append(bounds(title))
-                        if key == "materials":
-                            self.assertTrue(inspector.preview.isVisible())
-                            self.assertTrue(inspector.metadata.isVisible())
-                            self.assertTrue(inspector.next_action.isVisible())
-                            self.assertEqual(bounds(inspector.next_action).bottom(), bounds(inspector).bottom())
                         if key in pages:
                             self.assertEqual(hint.property("role"), "caption")
                             self.assertTrue(hint.wordWrap())
@@ -171,7 +166,7 @@ class ThemeUiTests(unittest.TestCase):
                             window._drawer_button.click()
                 self.assertEqual(frames, [frames[0]] * 4)
                 self.assertEqual(overlays, [overlays[0]] * 4)
-                self.assertEqual(titles, [titles[0]] * 5)
+                self.assertEqual(titles, [titles[0]] * 4)
                 self.assertEqual(imports[0].topRight(), imports[1].topRight())
                 self.assertEqual(imports[0].height(), imports[1].height())
                 self.assertEqual(ha.skip_button.property("role"), "subtle")

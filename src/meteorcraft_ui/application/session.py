@@ -1408,6 +1408,20 @@ class ProjectSession:
             except Exception as error:
                 raise ProjectError(tr("无法另存工程：{error}", error=error)) from error
 
+    def set_workflow(self, mode: str) -> None:
+        """How the Start step was used: "sequence" or "base_meteors"."""
+        if mode not in ("sequence", "base_meteors"):
+            raise ProjectError(tr("无法识别该工作区页面。"))
+        with self._mutex:
+            active = self._active
+            if active is None:
+                raise ProjectError(tr("请先打开或新建项目。"))
+            if mapping(active.loaded.get(_METADATA)).get("workflow") == mode:
+                return
+            for document in (active.original, active.loaded):
+                document[_METADATA] = {**mapping(document.get(_METADATA)), "workflow": mode}
+            active.changed()
+
     def set_last_page(self, key: str) -> None:
         with self._mutex:
             if key not in _PAGES:

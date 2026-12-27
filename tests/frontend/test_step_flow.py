@@ -1,0 +1,115 @@
+"""The step flow through the real window and controller: sequence and base + meteors modes."""
+import os, tempfile, unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import tifffile
+from PyQt5 import QtCore, QtGui, QtTest
+from PyQt5.QtCore import QCoreApplication, QEvent
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication
+
+from meteorcraft_ui.app import ProjectController
+from meteorcraft_ui.application.session import ProjectSession
+from meteorcraft_ui.qt_runtime import prepare_qt
+from meteorcraft_ui.ui.theme import apply_theme
+from meteorcraft_ui.ui.window import MainWindow
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class StepFlowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        prepare_qt()
+        cls.app = QApplication.instance() or QApplication([])
+        apply_theme(cls.app)
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        frames = self.folder / "frames"
+        frames.mkdir()
+        rng = np.random.default_rng(3)
+        self.files = []
+        for number in (5, 1, 3, 2, 4):
+            path = frames / f"DSC_{number}.tif"
+            tifffile.imwrite(path, rng.integers(0, 2000, (60, 90, 3), np.uint16), photometric="rgb")
+            self.files.append(str(path))
+        self.session = ProjectSession(ROOT)
+        (self.folder / "project").mkdir()
+        self.session.create("flow", self.folder / "project")
+        self.window = MainWindow()
+        self.controller = ProjectController(self.session, self.window)
+        self.controller.recovery._timer.stop()
+        self.controller.processing.flow.classify_import = lambda *_: None  # its review dialog is modal
+        self.controller._refresh()
+        self.addCleanup(self._close)
+
+    def _close(self):
+        self.wait()
+        self.session.close()
+        self.window.allow_close = True
+        self.window.close()
+        self.window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def wait(self):
+        for _ in range(600):
+            QTest.qWait(50)
+            if not self.controller.busy and not self.controller.tasks.running:
+                QTest.qWait(100)
+                if not self.controller.busy:
+                    return
+        self.fail("the controller stayed busy")
+
+    def metadata(self):
+        return self.session.project["meteorcraft_ui"]
+
+    def test_a_sequence_imports_every_frame_and_takes_the_middle_one_as_base(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        project = self.session.project
+        self.assertEqual(self.metadata()["workflow"], "sequence")
+        self.assertEqual(Path(project["reference"]).name, "DSC_3.tif")
+        self.assertEqual(self.metadata()["selected_reference"]["flavor"], "external")
+        self.assertEqual({row["usage"] for row in project["sources"]}, {"meteor"})
+        self.assertEqual(len(project["sources"]), 5)
+        self.assertEqual(self.window.current_page, "panorama")
+        self.session.save()
+        path = self.session.path
+        self.session.close()
+        self.session.open(path)
+        self.assertEqual(self.metadata()["workflow"], "sequence")
+
+    def test_base_and_meteors_remembers_the_mode_and_opens_the_base_step(self):
+        self.window._start.base.click()
+        self.assertEqual(self.metadata()["workflow"], "base_meteors")
+        self.assertEqual(self.window.current_page, "panorama")
+
+    def test_a_project_without_a_mode_is_shown_as_base_and_meteors(self):
+        self.controller.import_materials(self.files[:2], "meteor")
+        self.wait()
+        self.assertNotIn("workflow", self.metadata())
+        self.assertIn("2", self.window._start.status.text())
+
+    def test_a_folder_dropped_on_start_is_a_sequence(self):
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(str(Path(self.files[0]).parent))])
+        requested = QtTest.QSignalSpy(self.window.sequence_files_requested)
+        self.window.show()
+        self.app.processEvents()
+        position = self.window.rect().center()
+        for event_type in (QtGui.QDragEnterEvent, QtGui.QDropEvent):
+            event = event_type(position, QtCore.Qt.CopyAction, mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(self.window.windowHandle(), event)
+        self.assertEqual(len(requested), 1)
+        self.assertIsNone(self.app.activeModalWidget())
+        self.wait()
+
+
+if __name__ == "__main__":
+    unittest.main()

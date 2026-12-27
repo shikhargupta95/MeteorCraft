@@ -197,13 +197,8 @@ class HaPageTests(unittest.TestCase):
             apply_theme(self.app, mode)
             for width, height in ((720,550), (1280,800)):
                 window.resize(width, height)
-                window._navigate("materials")
                 self.app.processEvents()
                 self.assertEqual(window.width(), width)
-                tabs = window._materials.purpose_buttons
-                self.assertEqual(list(tabs), ["base", "ha", "meteor"])
-                for tab in tabs.values():
-                    self.assertTrue(window._materials.rect().contains(tab.mapTo(window._materials, tab.rect().center())))
                 dialog.show()
                 self.app.processEvents()
                 self.assertLessEqual(dialog.width(), width)
@@ -230,7 +225,7 @@ class HaPageTests(unittest.TestCase):
                 self.assertFalse(window._sidebar.isVisible())
                 QTest.keyClick(page.go_panorama, Qt.Key_Escape)
                 self.assertFalse(page.expanded)
-                for stage in ("materials", "panorama", "ha", "meteors", "export"):
+                for stage in ("panorama", "ha", "meteors", "export"):
                     window._navigate(stage)
                     self.app.processEvents()
                     self.assertEqual(window._inspector.isVisible(), width >= 880)
