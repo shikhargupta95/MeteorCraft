@@ -19,11 +19,13 @@ def record(category, error, trace=None):
         if isinstance(error, BaseException):
             detail = f"{type(error).__name__}: {detail}"
         if trace is not None:
-            frames = traceback.extract_tb(trace, limit=-12)
+            frames = traceback.extract_tb(trace)  # the whole stack: the caller is what explains an error
             detail += "\n" + "\n".join(
                 f"  {Path(frame.filename).name}:{frame.lineno} · {frame.name}" for frame in frames
             )
-        log_event(f"[{category}] {detail[:8000]}")
+        if len(detail) > 8000:  # keep the message and the innermost frames, where it was raised
+            detail = detail[:2000] + "\n  …\n" + detail[-6000:]
+        log_event(f"[{category}] {detail}")
     except Exception:
         # Logging must not replace the original error or break the Qt event loop.
         pass
