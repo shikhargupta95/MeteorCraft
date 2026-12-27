@@ -52,6 +52,6 @@ class FormalMeteorWriterTests(unittest.TestCase):
             self.assertLess(max(events), 100)
             for filename, expected in (("流星合成图.tif", composite), ("流星透明层.tif", layer)):
                 with tifffile.TiffFile(root / filename) as tif:
-                    self.assertTrue(tif.is_bigtiff)
+                    self.assertFalse(tif.is_bigtiff)  # Windows viewers cannot open BigTIFF
                     self.assertEqual(tif.pages[0].tags[34675].value, icc)
                     np.testing.assert_array_equal(tif.asarray(), expected)

@@ -460,7 +460,7 @@ class LongitudeSeamTest(unittest.TestCase):
             for layer_only, filename in ((True, "流星透明层.tif"), (False, "流星合成图.tif")):
                 pixels = tifffile.imread(output/filename)
                 with tifffile.TiffFile(folder/filename) as tif:
-                    self.assertTrue(tif.is_bigtiff)
+                    self.assertFalse(tif.is_bigtiff)
                     np.testing.assert_array_equal(tif.asarray(), pixels)
                 unchanged = np.zeros_like(base) if layer_only else base
                 np.testing.assert_array_equal(pixels[:, 32:96], unchanged[:, 32:96])
