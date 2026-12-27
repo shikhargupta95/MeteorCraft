@@ -582,6 +582,10 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 raise
             except (ValueError, OSError) as error:
                 backend.groups.invalidate(source)
+                if stitch_meteor.is_base_frame(source, record):  # its trails are already in the base
+                    source.pop("error", None)
+                    outcomes.append((name, tr("即底图本身 · 无需对齐")))
+                    continue
                 source.update(status="待处理", error=str(error))
                 outcomes.append((name, tr("待处理 · ") + str(error)))
         stitch_meteor.check(cancelled)

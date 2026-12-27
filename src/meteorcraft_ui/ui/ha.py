@@ -248,6 +248,7 @@ class HaPage(QWidget):
     panorama_requested = pyqtSignal()
     export_requested = pyqtSignal()
     skip_requested = pyqtSignal()
+    output_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -597,7 +598,11 @@ class HaPage(QWidget):
         groups.addWidget(self.restore_button)
         self.skip_button = self._button(tr("跳过并前往流星处理"), self.skip_requested.emit)
         self.go_export = self._button(tr("前往检查与导出"), self.export_requested.emit)
-        for button in (self.skip_button, self.go_export):
+        self.export_base_ha = self._button(tr("导出底图＋Hα…"), lambda: self.output_requested.emit("ha_rgb"))
+        self.export_aligned = self._button(tr("导出对齐 Hα…"), lambda: self.output_requested.emit("ha_aligned"))
+        groups.addWidget(label(tr("Hα 是可选步骤。照片配准后可在这里单独导出；要叠加到流星画面，请先采用。"),
+                               role="caption", wrap=True))
+        for button in (self.skip_button, self.export_base_ha, self.export_aligned, self.go_export):
             button.setProperty("role", "subtle")
             set_action_height(button)
             groups.addWidget(button)
@@ -820,7 +825,8 @@ class HaPage(QWidget):
         can_manual = bool(fixed and current and current["mode"] != "identity" and current["signature"] and
                           ha_jobs.file_signature(current["path"]) == current["signature"])
         self._refresh_guidance(enabled, fixed, available, has_signal, can_manual)
-        self.go_export.setEnabled(enabled and bool(available))
+        for button in (self.go_export, self.export_base_ha, self.export_aligned):
+            button.setEnabled(enabled and bool(available))
         self.blink_button.setEnabled(bool(fixed and current in ready))
         self.blink_button.setText(tr("结束闪烁") if self._blink_frames is not None else tr("原像素闪烁"))
         self.zoom_bar.setEnabled(self._overview is not None or self._blink_frames is not None)

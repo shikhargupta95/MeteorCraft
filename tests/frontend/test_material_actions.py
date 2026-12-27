@@ -180,6 +180,8 @@ class MaterialActionsUI(unittest.TestCase):
         self.session.apply_material_import(self.session.scan_materials(photos), "base", self.session.material_token)
         self.controller._refresh()
         page = self.window._materials
+        self.window._stage_pages.setCurrentWidget(page)
+        page.set_active(True)
         self.wait_until(lambda: all(page.model.thumbnail_known(row) for row in page.model.rows))
         for row in range(len(photos)):
             pixmap = page.model.index(row, page.model.THUMBNAIL).data(QtCore.Qt.DecorationRole)
@@ -204,6 +206,8 @@ class MaterialActionsUI(unittest.TestCase):
         self.controller._refresh()
         self.app.processEvents()
         page = self.window._materials
+        self.window._stage_pages.setCurrentWidget(page)
+        page.set_active(True)
         first_visible = page.table.rowAt(page.table.viewport().height() - 1)
         self.assertGreaterEqual(first_visible, 0)
         self.assertLess(first_visible, 24)

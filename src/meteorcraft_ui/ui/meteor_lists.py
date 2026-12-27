@@ -7,6 +7,7 @@ from PyQt5.QtWidgets import QDoubleSpinBox, QGridLayout, QPushButton, QVBoxLayou
 from meteor_align.i18n import tr
 from meteor_align.radiant import MIN_INLIERS
 from .checklist import CheckList
+from .photo_card import PhotoTools
 from .materials import detail_group
 from .radiant_list import RadiantList
 from .widgets import label, set_action_height
@@ -165,9 +166,10 @@ class MeteorLists(QWidget):
         self.not_meteors = CheckList(tr("非流星"))
         radiant.addWidget(self.not_meteors)
         outer.addWidget(self.radiant_card)
-        self.frames_card, frames = detail_group(tr("照片对齐"))
-        self.frames = CheckList(tr("照片对齐"))
+        self.frames_card, frames = detail_group(tr("流星照片"))
+        self.frames = CheckList(tr("流星照片"))
         frames.addWidget(self.frames)
+        self.frame_tools = PhotoTools(frames, self.frames, "meteor", tr("添加流星照片…"))
         self.retry = QPushButton(tr("重试失败照片"))
         set_action_height(self.retry)
         frames.addWidget(self.retry)

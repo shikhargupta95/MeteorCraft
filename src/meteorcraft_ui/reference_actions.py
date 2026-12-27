@@ -6,6 +6,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .application import calibration_actions as calibration, reference_actions as actions
+from .application.session import ProjectError
 from .backend.preparation import mapping
 from .calibration_actions import CalibrationThread
 from .ui.item_hover import HoverMenu
@@ -32,11 +33,15 @@ class ReferenceActions(QtCore.QObject):
         self.menu = HoverMenu(self.button)
         self.button.setMenu(self.menu)
         panorama = self.window._panorama
-        panorama.adopt_button.clicked.connect(lambda: self._advance(panorama.has_ha))
+        panorama.adopt_button.clicked.connect(lambda: self._advance(True))
         panorama.skip_ha.clicked.connect(lambda: self._advance(False))
         panorama.export_adopt.clicked.connect(lambda: self._advance(False, to_export=True))
         self._to_export = False
         panorama.external_import.clicked.connect(self.choose_reference)
+        panorama.export_base.clicked.connect(lambda: self.export_output("base_tif"))
+        panorama.sequence.use_frame.connect(self.adopt_path)
+        self.window.base_file_dropped.connect(self.adopt_path)
+        panorama.sequence.add_requested.connect(lambda: self.window.import_materials_requested.emit("meteor"))
         self.align = self.menu.addAction(tr("重新进行星点对齐"), lambda: controller.relative_tools.solve(None))
         self.model = self.menu.addAction(tr("导入共同底图天球模型…"), self.choose_model)
         self.view = self.menu.addAction(tr("查看共同底图…"), self.view_reference)
@@ -375,6 +380,26 @@ class ReferenceActions(QtCore.QObject):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
             self.window, tr("选择底图 TIFF（全景或单张照片）"), str(captured[1].parent), "TIFF (*.tif *.tiff)")
         if path:
+            self._start(captured, tr("正在核对外部共同底图…"),
+                        lambda cancelled: actions.inspect_image(self.session, path),
+                        lambda record: self._apply(captured, record))
+
+    def export_output(self, key):
+        """Open the export page with one base or Hα output ticked."""
+        from .application.export import HA_OUTPUTS
+        try:
+            self.session.set_export_settings({**{name: name == key for name in HA_OUTPUTS}, "include_base": True})
+        except ProjectError as error:
+            self.window.show_error(str(error))
+            return
+        self.controller.exports.refresh()  # show the new ticks even if a task delays the inspection
+        self.window.open_export("B")
+        self.controller.exports.inspect()
+
+    def adopt_path(self, path):
+        """Use one photo or panorama as the base, without a file dialog."""
+        captured = self._capture()
+        if captured is not None:
             self._start(captured, tr("正在核对外部共同底图…"),
                         lambda cancelled: actions.inspect_image(self.session, path),
                         lambda record: self._apply(captured, record))

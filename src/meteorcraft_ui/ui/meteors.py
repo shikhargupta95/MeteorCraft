@@ -1,5 +1,6 @@
 """Meteor detection, candidate review and image inspection."""
 
+import os
 from meteor_align.i18n import tr
 from functools import partial
 from copy import deepcopy
@@ -796,6 +797,7 @@ class MeteorPage(QWidget):
         self.setMinimumWidth(0)
         self.target_name = ""
         self.generated_target = False
+        self._base_path = ""
         self._adopted_preview = None
         self.sources = {}
         self.photos = {}
@@ -1083,6 +1085,7 @@ class MeteorPage(QWidget):
             self.toggle_canvas()
         self.target_name = ""
         self.generated_target = False
+        self._base_path = ""
         self.sources = {}
         self.inspector.reference_card.hide()
         self.reference_button.hide()
@@ -1183,6 +1186,7 @@ class MeteorPage(QWidget):
         # Full snapshots also arrive when a preview finishes. Refresh that preview
         # only when its actual selection, input frame, or common base changes.
         reference = _record(metadata.get("selected_reference"))
+        self._base_path = os.path.normcase(str(reference.get("image")))
         self.sky_mask_button.setVisible(self.generated_target)
         self.inspector.reference_card.setVisible(bool(self.target_name))
         self.reference_button.setVisible(bool(self.target_name))
@@ -1298,6 +1302,8 @@ class MeteorPage(QWidget):
                 if all_stitch_candidates_rejected(source):
                     continue
                 migration.append(source_id)
+            elif source_id not in self.frames and self._base_path == os.path.normcase(str(source.get("path"))):
+                continue  # the base frame itself needs no alignment
             elif source_id not in self.frames and source.get("stitch_alignment"):
                 missing.append(source_id)
             elif source.get("status") == "待处理" and source.get("error"):

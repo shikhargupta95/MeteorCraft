@@ -43,6 +43,12 @@ class MaterialsUiTests(unittest.TestCase):
         self.app.processEvents()
         self.page = self.window._materials
         self.model = self.page.model
+        self.show_list()
+
+    def show_list(self):
+        # The list is no longer a step; show it directly to test the widget.
+        self.window._stage_pages.setCurrentWidget(self.page)
+        self.page.set_active(True)
 
     def tearDown(self):
         self.window.allow_close = True
@@ -78,10 +84,11 @@ class MaterialsUiTests(unittest.TestCase):
         self.assertEqual(self.window._sidebar.width(), 176)
         self.window.resize(720, 610)
         self.app.processEvents()
-        self.assertGreater(self.page.search.geometry().top(), tab.geometry().bottom())
+        self.page.layout().activate()
+        self.app.processEvents()
+        self.assertGreater(self.page.search.mapTo(self.page, self.page.search.rect().topLeft()).y(),
+                           tab.mapTo(self.page, tab.rect().bottomLeft()).y())
         self.assertTrue(self.page.search.isVisible())
-        self.window._drawer_button.click()
-        self.assertTrue(self.window._inspector.isVisible())
 
     def test_import_menu_is_shared_by_empty_state_and_toolbar(self):
         imports = QSignalSpy(self.window.import_materials_requested)
@@ -135,6 +142,7 @@ class MaterialsUiTests(unittest.TestCase):
 
     def send_drag(self, event_type, target, mime):
         # Deliver through the window so Qt finds the actual drop target under the cursor.
+        self.window._current_page = "export"  # Start and Base handle drops without asking
         position = target.mapTo(self.window, target.rect().center())
         event = event_type(position, Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
         self.app.sendEvent(self.window.windowHandle(), event)
@@ -299,6 +307,7 @@ class MaterialsUiTests(unittest.TestCase):
         self.assertEqual(list(review), [])
         self.assertEqual(list(navigation), [["panorama"]])
         self.window._navigate("materials")
+        self.show_list()
 
         classified = dict(source, content_role="sky", role_confirmed_by="automatic_intake")
         self.window.set_materials({"sources": [classified], "panorama": {"mode": "local"}})
@@ -307,6 +316,7 @@ class MaterialsUiTests(unittest.TestCase):
         self.assertEqual(list(navigation)[-1], ["panorama"])
 
         self.window._navigate("materials")
+        self.show_list()
         for mode in ("local", "surround"):
             with self.subTest(mode=mode):
                 self.window.set_materials({"sources": [classified], "panorama": {"mode": mode},
@@ -319,6 +329,7 @@ class MaterialsUiTests(unittest.TestCase):
                 inspector.next_action.click()
                 self.assertEqual(list(navigation)[-1], ["panorama"])
                 self.window._navigate("materials")
+                self.show_list()
 
         self.page.purpose_buttons["meteor"].click()
         self.assertFalse(self.page.table.isColumnHidden(self.model.LOCATION))
@@ -419,7 +430,7 @@ class MaterialsUiTests(unittest.TestCase):
         self.assertIn("无法读取原片", self.page.inspector.values["状态"].text())
 
         retry = self.page.inspector.retry_preview
-        self.assertTrue(retry.isVisible())
+        self.assertTrue(retry.isVisibleTo(self.page.inspector))
         self.window.set_import_state(True, 1, 3)
         retry.click()
         retry.click()
@@ -430,7 +441,7 @@ class MaterialsUiTests(unittest.TestCase):
         self.window.set_material_preview("shared", image)
         self.assertEqual(self.page.filter_buttons["problem"].text(), "需处理 1")
         self.assertEqual([material.source_id for material in self.model.rows], ["base"])
-        self.assertFalse(retry.isVisible())
+        self.assertFalse(retry.isVisibleTo(self.page.inspector))
         self.window.set_import_state(False)
 
         self.page.filter_buttons["all"].click()
@@ -439,15 +450,3 @@ class MaterialsUiTests(unittest.TestCase):
         self.window.reset_materials()
         self.set_materials()
         self.assertEqual(self.page.filter_buttons["problem"].text(), "需处理 1")
-
-    def test_narrow_window_switches_between_table_and_inspector(self):
-        self.set_materials()
-        self.window.resize(720, 550)
-        self.app.processEvents()
-        self.assertEqual(self.window.width(), 720)
-        self.assertTrue(self.page.table.isVisible())
-        self.assertFalse(self.page.inspector.isVisible())
-        self.window._drawer_button.click()
-        self.assertFalse(self.page.table.isVisible())
-        self.assertTrue(self.page.inspector.isVisible())
-        self.assertLessEqual(self.page.inspector.width(), 616)

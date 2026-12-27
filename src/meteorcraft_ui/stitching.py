@@ -499,8 +499,6 @@ class StitchController(QtCore.QObject):
         external = reference if (reference.get("flavor") == "external" and reference.get("image_signature")
                                  and reference.get("image") == project.get("reference")) else None
         self.page.set_shared_reference(external, self.owner.session.path)
-        self.page.has_ha = any(row.get("usage") == "ha" and row.get("ha_enabled", row.get("enabled", True))
-                               for row in project.get("sources", []))
         mode = panorama_mode(project) if project.get("panorama_mode_confirmed") else ""
         projection = "surround" if mode == "surround" else panorama_parameters(project)["projection"]
         paths = _selection(project)

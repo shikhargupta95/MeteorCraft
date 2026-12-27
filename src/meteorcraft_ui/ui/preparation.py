@@ -4,6 +4,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..application.panorama import PROJECTION_LABELS
 from .checklist import CheckList
+from .photo_card import PhotoTools
+from .sequence_card import SequenceCard
 from .materials import detail_group
 from .motion import highlight, reveal
 from .panorama import ImageView
@@ -192,9 +194,10 @@ class PanoramaPreparation(QtCore.QObject):
         toolbar.addWidget(self.detail_notice)
         self.detail_notice.hide()
         self.view = PanoramaPreviewView()
-        self.empty_materials = QtWidgets.QPushButton(tr("前往素材页"))
-        self.empty_materials.clicked.connect(lambda: parent._navigate("materials"))
-        self.view.empty_state.add_action(self.empty_materials)
+        self.empty_upload = QtWidgets.QPushButton(tr("上传底图…"))
+        self.empty_stitch = QtWidgets.QPushButton(tr("添加照片拼接全景…"))
+        for button in (self.empty_upload, self.empty_stitch):
+            self.view.empty_state.add_action(button)
         self.preview_stack = QtWidgets.QStackedWidget()
         self.external_view = PanoramaPreviewView()
         for view in (self.view, self.external_view):
@@ -324,16 +327,18 @@ class PanoramaPreparation(QtCore.QObject):
         self._adoption_layout.setContentsMargins(0, 0, 0, 0)
         self._adoption_layout.setSpacing(8)
         context_layout.addWidget(self.adoption_actions)
-        self.adopt_button = QtWidgets.QPushButton(tr("采用底图并前往流星处理"))
+        self.adopt_button = QtWidgets.QPushButton(tr("采用底图并前往 Hα（可选）"))
         set_action_height(self.adopt_button)
         self._adoption_layout.addWidget(self.adopt_button)
-        self.has_ha = False
-        self.skip_ha = QtWidgets.QPushButton(tr("直接前往流星处理"))
+        self.skip_ha = QtWidgets.QPushButton(tr("跳过 Hα，前往流星"))
         set_action_height(self.skip_ha)
         self._adoption_layout.addWidget(self.skip_ha)
         self.export_adopt = QtWidgets.QPushButton(tr("采用底图并前往导出"))
         set_action_height(self.export_adopt)
         self._adoption_layout.addWidget(self.export_adopt)
+        self.export_base = QtWidgets.QPushButton(tr("导出底图…"))
+        set_action_height(self.export_base)
+        self._adoption_layout.addWidget(self.export_base)
         self.start = QtWidgets.QPushButton(tr("生成底图预览"))
         self.start.setProperty("role", "primary")
         self.start.setObjectName("generatePanorama")
@@ -342,17 +347,21 @@ class PanoramaPreparation(QtCore.QObject):
         self.export_button = QtWidgets.QPushButton(tr("导出全景图…"))
         self.export_button.hide()
         options.addWidget(self.export_button)
-        self.photos_card, photos_layout = detail_group(tr("参与照片"))
+        self.sequence = SequenceCard()
+        options.insertWidget(0, self.sequence)
+        self._frame_job = None
+        self.sequence.frames.currentIndexChanged.connect(lambda _: self._preview_frame())
+        self.photos_card, photos_layout = detail_group(tr("拼接全景"))
         options.addWidget(self.photos_card)
         self.photos = CheckList(tr("参与照片"))
         photos_layout.addWidget(self.photos)
-        self.materials = QtWidgets.QPushButton(tr("返回素材页"))
-        set_action_height(self.materials)
-        self.materials.clicked.connect(lambda: parent._navigate("materials"))
-        context_layout.addWidget(self.materials)
-        reference_card, self._reference_layout = detail_group(tr("底图来源"))
-        options.addWidget(reference_card)
-        self.external_import = QtWidgets.QPushButton(tr("导入底图 TIFF（全景或单张）"))
+        self.photo_tools = PhotoTools(photos_layout, self.photos, "base", tr("添加底图照片…"))
+        self.empty_stitch.clicked.connect(self.photo_tools.add.click)
+        reference_card, self._reference_layout = detail_group(tr("上传底图"))
+        options.insertWidget(1, reference_card)  # upload comes before the stitching options
+        self.external_import = QtWidgets.QPushButton(tr("上传底图 TIFF（全景或单张）…"))
+        set_action_height(self.external_import)
+        self.empty_upload.clicked.connect(self.external_import.click)
         self._reference_layout.addWidget(self.external_import)
         self.calibrate_reference = QtWidgets.QPushButton(tr("自动定位外部共同底图…"))
         self.calibrate_reference.hide()
@@ -364,6 +373,32 @@ class PanoramaPreparation(QtCore.QObject):
         options.addStretch()
         context_layout.addWidget(scroll_area(content), 1)
         self.update("", "auto", 0, False, None)
+
+    def _preview_frame(self):
+        import tifffile
+        from meteor_align.project import signature
+        if self._frame_job:
+            self._frame_job.cancel.set()
+            self._frame_job = None
+        self.sequence.show_frame(None)
+        path = self.sequence.candidate
+        if not path:
+            return
+        try:
+            with tifffile.TiffFile(path) as photo:
+                height, width = photo.pages[0].shape[:2]
+            record = dict(image=path, image_signature=signature(path), flavor="external", size=[width, height])
+        except (OSError, ValueError):
+            return
+        job = self._frame_job = _ExternalPreview(record)
+        job.signals.loaded.connect(self._frame_loaded)
+        QtCore.QThreadPool.globalInstance().start(job)
+
+    @QtCore.pyqtSlot(object, object, str)
+    def _frame_loaded(self, job, image, error):
+        if self._frame_job is job:
+            self._frame_job = None
+            self.sequence.show_frame(image)
 
     @property
     def showing_external(self):
@@ -423,22 +458,24 @@ class PanoramaPreparation(QtCore.QObject):
         self.switch_canvas.setText(tr("使用素材拼接底图") if external else tr("查看已采用的外部全景"))
         self.switch_canvas.setEnabled(not busy)
         self.mode_card.setVisible(not external)
-        self.photos_card.setVisible(not external and self.photos.count() > 0)
-        self.photos.setEnabled(not busy)
+        self.photos_card.setVisible(not external)
+        self.photo_tools.set_busy(busy)
+        self.sequence.set_busy(busy)
         self.start.setVisible(not external and count >= 2)
         show_tools = not external and count >= 2
         self.canvas_tools_bar.setVisible(show_tools)
         self.detail_toggle.setVisible(show_tools)
         self.loupe_enabled.setVisible(show_tools)
-        self.empty_materials.setVisible(count < 2)
-        self.empty_materials.setEnabled(not busy)
+        for button in (self.empty_upload, self.empty_stitch):
+            button.setVisible(count < 2)
+            button.setEnabled(not busy)
         self.external_import.setEnabled(not busy)
         for widget, value in ((self.mode, mode), (self.projection, projection)):
             with QtCore.QSignalBlocker(widget):
                 widget.setCurrentIndex(widget.findData(value))
         needs_type = count >= 2 and not mode
         for control, prop, value in ((self.mode, "currentStep", needs_type),
-                                     (self.materials, "role", "primary" if count < 2 and not external else ""),
+                                     (self.external_import, "role", "primary" if count < 2 and not external else ""),
                                      (self.start, "role", "primary" if count >= 2 and not can_export else ""),
                                      (self.adopt_button, "role", None if external else "primary"),
                                      (self.skip_ha, "role", None if external else "subtle")):
@@ -459,22 +496,19 @@ class PanoramaPreparation(QtCore.QObject):
         self.start.setEnabled(not busy and bool(mode) and count >= 2)
         can_advance = external or can_export
         self.adoption_actions.setVisible(can_advance)
-        self.adopt_button.setText({
-            (False, False): tr("采用底图并前往流星处理"), (False, True): tr("采用底图并前往 Hα 对齐与叠加"),
-            (True, False): tr("前往流星处理"), (True, True): tr("前往 Hα 对齐与叠加"),
-        }[bool(external), bool(self.has_ha)])
+        self.adopt_button.setText(tr("下一步：Hα（可选）") if external else tr("采用底图并前往 Hα（可选）"))
         self.adopt_button.setVisible(can_advance)
         self.adopt_button.setEnabled(can_advance and not busy)
-        self.skip_ha.setVisible(self.has_ha and can_advance)
+        self.skip_ha.setVisible(can_advance)
         self.skip_ha.setEnabled(can_advance and not busy)
         self.export_adopt.setVisible(can_advance)
         self.export_adopt.setEnabled(can_advance and not busy)
+        self.export_base.setVisible(bool(external))
+        self.export_base.setEnabled(not busy)
         self.export_button.setVisible(can_export)
         self.export_button.setEnabled(can_export and not busy)
-        self.materials.setEnabled(not busy)
-        self.materials.setVisible(count < 2 or bool(outcome and outcome[0] == "预览未完成"))
         if count < 2:
-            title, message = tr("添加底图照片"), tr("请在素材页选入至少两张相互重叠的照片，或在下方导入全景或单张照片作为底图。")
+            title, message = tr("添加底图"), tr("上传一张拼好的全景或单张照片作底图，或添加至少两张相互重叠的照片拼接全景。")
         elif not mode:
             title, message = tr("选择底图类型"), tr("已选入 {count} 张照片。请选择局部接片或 360° 全景。", count=count)
         elif outcome:
@@ -485,8 +519,7 @@ class PanoramaPreparation(QtCore.QObject):
         if external:
             from pathlib import Path
             title, message = tr("已采用外部全景"), Path(self._external_key[1][0]).name
-            for control in (self.local_card, self.rotation_card, self.projection_card, self.export_button,
-                            self.materials):
+            for control in (self.local_card, self.rotation_card, self.projection_card, self.export_button):
                 control.hide()
         self.step.setText(title)
         self.hint.setText(message)
