@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QShortcut, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .. import diagnostics
+from .. import __version__, diagnostics
 from .export import ExportPage
 from .frameless import NativeFrame, WindowControls
 from .ha import HaPage
@@ -598,7 +598,10 @@ class MainWindow(QMainWindow):
         layout.addSpacing(6)
         subtitle = label(tr("星空全景拼接与流星合成"), "muted")
         layout.addWidget(subtitle, 0, Qt.AlignHCenter)
-        layout.addSpacing(31)
+        layout.addSpacing(4)
+        self._home_version = label(tr("版本 {__version__}", __version__=__version__), "muted")
+        layout.addWidget(self._home_version, 0, Qt.AlignHCenter)
+        layout.addSpacing(27)
 
         actions = QHBoxLayout()
         actions.setSpacing(16)

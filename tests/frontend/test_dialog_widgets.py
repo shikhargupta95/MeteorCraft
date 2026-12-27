@@ -88,6 +88,12 @@ class DialogWidgetTests(unittest.TestCase):
         dialog._confirm()
         self.assertEqual(results, [True])
 
+    def test_home_screen_shows_the_app_version(self):
+        from meteorcraft_ui import __version__
+        window = MainWindow()
+        self.addCleanup(setattr, window, "allow_close", True)
+        self.assertIn(__version__, window._home_version.text())
+
     def test_progress_card_can_be_dragged_and_finishes_with_a_tick(self):
         window = MainWindow()
         window.resize(1000, 700)
