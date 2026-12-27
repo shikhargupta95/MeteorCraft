@@ -13,7 +13,7 @@ def workers(bytes_per_job=512*1024**2,limit=None):
     free=available_memory();memory=1 if free is None else max(1,int(max(0,free-max(2*1024**3,free*.25))//max(bytes_per_job,1)))
     return max(1,min(requested,memory,limit or requested))
 
-STAR_JOB_BYTES=512*1024**2  # measured peak per worker on 24 MP frames: ~170 MiB; headroom for larger frames
+STAR_JOB_BYTES=1792*1024**2  # committed per worker on 45 MP frames: 1.65 GiB (17 and 22 processes peaked at 30 and 38 GiB)
 _CHOICES=(1,2,4,6,8,12,16,24,32,48,64)
 
 def machine_limits(bytes_per_job=512*1024**2):
