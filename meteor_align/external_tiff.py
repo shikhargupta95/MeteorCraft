@@ -10,6 +10,7 @@ import tifffile
 from .display_color import tiff_color_options
 from .image_input import associated_alpha, normalize, validate_page
 from .imagecodecs_runtime import require_codec
+from .panorama_encoding import needs_bigtiff
 from .stitch_stars import check
 
 
@@ -228,5 +229,5 @@ def prepare_base(path, output, size, work, cancelled):
             tifffile.imwrite(output, strips,
                              shape=(size[1], size[0], 4), dtype=np.uint16, rowsperstrip=rows,
                              compression="lzw", photometric="rgb", extrasamples="unassalpha",
-                             bigtiff=True, resolution=resolution, resolutionunit=page.resolutionunit,
+                             bigtiff=needs_bigtiff(size, 16), resolution=resolution, resolutionunit=page.resolutionunit,
                              maxworkers=1, **tiff_color_options(page))
