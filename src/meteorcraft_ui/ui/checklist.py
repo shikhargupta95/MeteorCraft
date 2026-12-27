@@ -42,7 +42,8 @@ class CheckList(QListWidget):
                 item.setData(Qt.UserRole + 1, status)
         self._paint()
         if rows:
-            self.setFixedHeight(min(len(rows), _ROWS) * self.sizeHintForRow(0) + 2 * self.frameWidth())
+            shown = range(min(len(rows), _ROWS))  # a row can carry a second line
+            self.setFixedHeight(sum(map(self.sizeHintForRow, shown)) + 2 * self.frameWidth())
 
     def _paint(self):
         with QSignalBlocker(self):

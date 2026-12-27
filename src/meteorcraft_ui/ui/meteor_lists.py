@@ -4,6 +4,7 @@ from pathlib import PureWindowsPath
 from PyQt5.QtCore import pyqtSignal
 from PyQt5.QtWidgets import QDoubleSpinBox, QGridLayout, QPushButton, QVBoxLayout, QWidget
 
+from meteor_align.duplicate_meteors import same_meteors
 from meteor_align.i18n import tr
 from meteor_align.radiant import MIN_INLIERS
 from .checklist import CheckList
@@ -81,7 +82,21 @@ def _not_meteor_reason(code):
     return {"star_smear": tr("星点拖影"), "satellite": tr("卫星"), "aircraft": tr("飞机")}.get(code, code)
 
 
-def candidate_rows(sources, radiant, *, not_meteors=False):
+def duplicate_names(sources):
+    """{row key: names of the frames of another camera that show the same meteor}."""
+    items, names, width = [], {}, 0
+    for source_id, source in sources.items():
+        alignment = source.get("stitch_alignment") or {}
+        width = (alignment.get("chart") or {}).get("size", [width])[0]
+        for item in alignment.get("candidates") or ():
+            key = f"{source_id}\n{item['id']}"
+            names[key] = PureWindowsPath(source.get("path", "")).stem or source_id
+            items.append((key, source.get("path", ""), item))
+    return {key: ", ".join(dict.fromkeys(names[other] for other in others))
+            for key, others in same_meteors(items, width).items()}
+
+
+def candidate_rows(sources, radiant, *, not_meteors=False, same=None):
     """Meteor rows, or the rows ruled out as not meteors. Numbers count every candidate of the frame."""
     found = bool(radiant and radiant["found"])
     ticked = _ticked(radiant)
@@ -96,7 +111,11 @@ def candidate_rows(sources, radiant, *, not_meteors=False):
             if code:
                 name = f"{name} · {_not_meteor_reason(code)}"
                 tip = tr("判定为非流星（{reason}），未参与辐射点计算；勾选后按流星合成", reason=_not_meteor_reason(code))
-            rows.append((f"{source_id}\n{item['id']}", name, item.get("decision") == "accepted",
+            key = f"{source_id}\n{item['id']}"
+            if same and key in same:
+                name = f"{name}\n{tr('与 {name} 为同一流星', name=same[key])}"
+                tip += "\n" + tr("另一台相机也拍到了这条流星。此标记不会改变勾选；若两条都勾选，合成图中可能出现轻微重影。")
+            rows.append((key, name, item.get("decision") == "accepted",
                          "ok" if item.get("radiant_id") in ticked else "neutral", tip))
     return rows
 
@@ -182,7 +201,7 @@ class MeteorLists(QWidget):
     def refresh(self, selected, photos, radiant):
         """`selected` are the participating sources, `photos` every meteor source."""
         self.radiants.refresh(radiant)
-        rows = candidate_rows(selected, radiant)
+        rows = candidate_rows(selected, radiant, same=duplicate_names(selected))
         self.candidates.set_rows(rows)
         self.candidates.setVisible(bool(rows))
         others = candidate_rows(selected, radiant, not_meteors=True)
