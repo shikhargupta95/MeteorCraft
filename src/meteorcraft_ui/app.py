@@ -49,6 +49,7 @@ class ProjectController(QtCore.QObject):
         window.history_requested.connect(self.history_step)
         window.remove_materials_requested.connect(self.remove_material_selection)
         window.relink_material_requested.connect(self.relink_material_selection)
+        window.photo_action_requested.connect(self.photo_action)
         window.home_requested.connect(self.return_home)
         window.page_requested.connect(self.page_changed)
         window._ha.adoption_requested.connect(self._apply_ha)
@@ -432,11 +433,12 @@ class ProjectController(QtCore.QObject):
         page = self.window._materials
         if self.busy or self.session.path is None:
             return
-        source_ids = page.selected_material_ids()
-        if not source_ids or page._purpose not in ("base", "ha", "meteor"):
+        self.remove_photos(page.selected_material_ids(), page._purpose)
+
+    def remove_photos(self, source_ids, purpose) -> None:
+        if self.busy or not source_ids or purpose not in ("base", "ha", "meteor"):
             return
-        purpose = page._purpose
-        entries = {item.source_id: item.name for item in page.model.rows}
+        entries = {row["id"]: Path(row["path"]).name for row in (self.session.project or {}).get("sources", [])}
         listing = "\n".join(entries[item] for item in source_ids[:10])
         if len(source_ids) > 10:
             listing += tr("\n……共 {v0} 张", v0=len(source_ids))
@@ -457,27 +459,47 @@ class ProjectController(QtCore.QObject):
     def relink_material_selection(self) -> None:
         page = self.window._materials
         ids = page.selected_material_ids()
-        if self.busy or self.session.path is None or len(ids) != 1:
+        if len(ids) == 1:
+            self.relink_photo(ids[0])
+
+    def relink_photo(self, source_id) -> None:
+        if self.busy or self.session.path is None:
             return
-        material = next(item for item in page.model.rows if item.source_id == ids[0])
+        source = next((row for row in (self.session.project or {}).get("sources", []) if row["id"] == source_id), None)
+        if source is None:
+            return
+        name = Path(source["path"]).name
         target, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self.window, tr("选择移动后的原照片"), str(Path(material.path).parent),
+            self.window, tr("选择移动后的原照片"), str(Path(source["path"]).parent),
             tr("TIFF 照片 (*.tif *.tiff)"),
         )
         if not target:
             return
         answer = QtWidgets.QMessageBox.question(
             self.window, tr("确认重关联照片"),
-            tr("{v0}\n\n请确认选中了同一张原照片，未改变裁剪、方向或像素尺寸。尺寸相同不能证明照片相同。流星选区、外扩和羽化会保留，重新定位后请核对落点。Hα 图层会保留手工点位，需重新配准并采用。此前受影响的处理结果将失效。", v0=material.name),
+            tr("{v0}\n\n请确认选中了同一张原照片，未改变裁剪、方向或像素尺寸。尺寸相同不能证明照片相同。流星选区、外扩和羽化会保留，重新定位后请核对落点。Hα 图层会保留手工点位，需重新配准并采用。此前受影响的处理结果将失效。", v0=name),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No,
         )
         if answer != QtWidgets.QMessageBox.Yes or self.busy:
             return
         try:
-            if self.session.relink_material(material.source_id, target):
+            if self.session.relink_material(source_id, target):
                 self._refresh()
         except ProjectError as error:
             self.window.show_error(str(error))
+
+    @QtCore.pyqtSlot(str, str, str)
+    def photo_action(self, name: str, purpose: str, source_id: str) -> None:
+        if name == "add":
+            self.choose_materials(purpose)
+        elif name == "remove":
+            self.remove_photos([source_id], purpose)
+        elif name == "relink":
+            self.relink_photo(source_id)
+        elif name == "review":
+            self.window._materials.inspector.review_requested.emit(purpose)
+        elif name == "report":
+            self.show_last_import_report()
 
     def choose_save_as(self) -> None:
         if self.session.path is None or self.window._meteors.block_manual_draft():

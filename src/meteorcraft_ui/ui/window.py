@@ -71,6 +71,7 @@ class MainWindow(QMainWindow):
     export_choose_directory_requested = pyqtSignal()
     export_open_directory_requested = pyqtSignal(str)
     export_navigation_requested = pyqtSignal(str)
+    photo_action_requested = pyqtSignal(str, str, str)  # name, purpose, source id
     tasks_requested = pyqtSignal()
     task_resume_requested = pyqtSignal(str)
     task_directory_requested = pyqtSignal(str)
@@ -677,6 +678,7 @@ class MainWindow(QMainWindow):
         self._meteors.expand_requested.connect(self._canvas_expansion_changed)
         self._meteors.cancel_requested.connect(self.cancel_processing_requested.emit)
         self._stage_pages.addWidget(self._meteors)
+        self._meteors.inspector.lists.frame_tools.action.connect(self.photo_action_requested)
         self._ha = HaPage()
         self._ha.expanded_changed.connect(self._canvas_expansion_changed)
         self._ha.processing_changed.connect(self.set_processing_state)
@@ -691,6 +693,7 @@ class MainWindow(QMainWindow):
         self._tasks.reason_requested.connect(self.task_reason_requested.emit)
         self._tasks.recover_project_requested.connect(self.recover_project_requested.emit)
         self._stage_pages.addWidget(self._tasks)
+        self._panorama.photo_tools.action.connect(self.photo_action_requested)
         body.addWidget(self._stage_pages, 1)
         self._inspector = self._build_inspector()
         body.addWidget(self._inspector)
