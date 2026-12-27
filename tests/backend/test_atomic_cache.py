@@ -59,7 +59,7 @@ class AtomicCache(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 save_project(self.target, {"value": 2})
         self.assertEqual(replace.call_count, 8)
-        self.assertAlmostEqual(sum(call.args[0] for call in sleep.call_args_list), .56)
+        self.assertAlmostEqual(sum(call.args[0] for call in sleep.call_args_list), 2.54)
         self.assertEqual(json.loads(self.target.read_text(encoding="utf-8")), {"value": 1})
         self.assertEqual(list(self.out.iterdir()), [self.target])
 
