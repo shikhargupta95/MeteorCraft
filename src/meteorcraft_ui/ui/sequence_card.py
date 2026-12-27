@@ -27,6 +27,8 @@ class SequenceCard(QWidget):
         self.frames.setMinimumContentsLength(1)
         self.frames.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)  # no 800-row width scan
         layout.addWidget(self.frames)
+        layout.addWidget(label(tr("序列模式默认用中间帧作底图。需要时可换一帧，或另行上传底图；定好后进入下一步。"),
+                               role="caption", wrap=True))
         self.coverage = label(role="caption", wrap=True)
         layout.addWidget(self.coverage)
         self.use = QPushButton(tr("用所选帧作底图"))
