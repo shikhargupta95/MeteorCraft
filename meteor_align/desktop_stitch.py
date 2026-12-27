@@ -146,7 +146,7 @@ class _WindowsJob:
 def _threads_that_fit():
     """OpenMP thread limit for a tool that holds one frame per thread; None leaves the tool its default.
 
-    linefind on 22 frames of 45 MP: 6 GB with 32 threads, 2.3 GB with 4, so 512 MiB a thread is ample.
+    22 frames of 45 MP, peak with 32 threads and with 4: linefind 6 and 2.3 GB, autooptimiser -m 9 and 3 GB.
     """
     from .performance import machine_limits
     cores, fits = machine_limits(512*1024**2)
@@ -209,7 +209,7 @@ class _Native:
         windows = os.name == 'nt'
         tree = _WindowsJob() if windows else nullcontext()
         env = {**os.environ, 'TMP': str(self.folder), 'TEMP': str(self.folder), 'TMPDIR': str(self.folder)}
-        if omp_threads is None and executable == 'linefind':
+        if omp_threads is None and executable in ('linefind', 'autooptimiser'):
             omp_threads = _threads_that_fit()
         if omp_threads is not None:
             env['OMP_NUM_THREADS'] = str(omp_threads)
@@ -515,8 +515,10 @@ def _alignment(native, paths, reused, progress, *, timings=None):
                         retained += sum(np.any(np.all(np.abs(actual - point) < .02, axis=1)) for point in points)
                     timings['faint_star_controls_in_solved_pto'] = int(retained)
                 return result, True
-        except (ValueError, FileNotFoundError, cv2.error):
+        except (ValueError, FileNotFoundError, cv2.error) as error:
             _check_cancelled(native.cancelled)
+            # The fallback needs far more memory than this path, so record why it is being taken.
+            logging.getLogger(__name__).warning('fast matching failed, using the full Hugin assistant: %s', error)
             if native.composition_shown:
                 native.on_composition_frame(None)
                 native.composition_shown = False
