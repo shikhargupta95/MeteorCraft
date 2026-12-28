@@ -10,6 +10,7 @@ import sys
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .application.ha import adopted_record, shared_state
+from . import trace
 from .application.session import ProjectError, ProjectSession
 from .application.material_tasks import MaterialPreviewThread, MaterialScanThread
 from .ui.dialogs import NewProjectDialog, UnsavedChangesDialog
@@ -152,6 +153,7 @@ class ProjectController(QtCore.QObject):
         elif previous:
             self.window._ha.confirm_base_adoption()
 
+    @trace.traced
     def _save_ha_state(self, state):
         if self.session.path:
             if self.session.set_ha_state(state):
@@ -655,6 +657,7 @@ class ProjectController(QtCore.QObject):
             remember(PROJECT, path)
             self.open_project(path)
 
+    @trace.traced
     def open_project(self, path: str | Path) -> bool:
         if not self._may_leave():
             return False
@@ -679,6 +682,7 @@ class ProjectController(QtCore.QObject):
         return True
 
     @QtCore.pyqtSlot()
+    @trace.traced
     def save(self) -> bool:
         if self.window._meteors.block_manual_draft():
             return False

@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
 )
 
 from . import ha_jobs
+from .. import trace
 from .ha_strip import HaStrip
 from .last_folder import SOURCE, remember, start_folder
 from .materials import detail_group
@@ -929,6 +930,7 @@ class HaPage(QWidget):
         details.extend(layer[key] for key in ("error", "export_error") if layer.get(key))
         self.detail_label.setText("\n".join(details))
 
+    @trace.traced
     def _persist(self):
         self.state_changed.emit(deepcopy(self._state))
 
@@ -999,6 +1001,8 @@ class HaPage(QWidget):
             self._message(tr("已加入或更新 {updated} 张 Hα 素材。", updated=updated))
             self._photo_changed()
 
+    @pyqtSlot()
+    @trace.traced
     def _remove_layer(self):
         layer = self._state["layers"].pop(self._photo_index)
         self._photo_index = min(self._photo_index, max(0, len(self._state["layers"]) - 1))

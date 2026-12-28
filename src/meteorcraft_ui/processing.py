@@ -6,6 +6,7 @@ import json
 from PyQt5 import QtCore, QtWidgets
 
 from .application.processing_tasks import ProcessingThread
+from . import trace
 from .preparation_flow import PreparationFlow
 
 
@@ -33,6 +34,7 @@ class ProcessingController(QtCore.QObject):
         self.window.cancel_processing_requested.connect(self.cancel)
         self.window.material_role_requested.connect(self.set_role)
 
+    @trace.traced
     def start(self, kind, purpose="base", settings=None, resume_record=None, source_ids=None):
         if self.controller.busy or self.session.path is None:
             return False

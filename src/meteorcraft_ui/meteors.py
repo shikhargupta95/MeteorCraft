@@ -5,6 +5,8 @@ from copy import deepcopy
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from . import trace
+
 class MeteorController(QtCore.QObject):
     def __init__(self, controller):
         super().__init__(controller)
@@ -215,6 +217,7 @@ class MeteorController(QtCore.QObject):
         self.window.set_meteor_preview(QtGui.QImage(), dict(self.pending, state="loading"))
         QtCore.QTimer.singleShot(0, self.flush)
 
+    @trace.traced
     def flush(self):
         if self.controller.busy or not self.pending or self.session.path is None:
             return
