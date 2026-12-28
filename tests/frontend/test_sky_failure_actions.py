@@ -33,6 +33,35 @@ class SkyFailureActionsTest(unittest.TestCase):
             window.allow_close = True
             window.close()
 
+    def test_applied_mask_reports_success_on_the_meteors_page(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            os.environ["METEOR_CONFIG_HOME"] = os.environ["METEOR_CACHE_ROOT"] = folder
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            from meteorcraft_ui.app import ProjectController
+            from meteorcraft_ui.application import reference_actions as actions
+            from meteorcraft_ui.application.session import ProjectSession
+            from meteorcraft_ui.ui.window import MainWindow
+
+            window = MainWindow()
+            controller = ProjectController(ProjectSession(Path(__file__).resolve().parents[2]), window)
+            ra = controller.reference_actions
+            base = {"size": [8, 4], "image_signature": ["sig"], "stitch_geometry": {"k": 1}}
+            captured = (object(), None, {actions.META: {actions.FIELD: base}})
+            done = []
+            with patch.object(ra, "_capture", return_value=captured), \
+                 patch.object(ra, "_start", lambda _c, _m, _op, complete: done.append(complete)), \
+                 patch("meteorcraft_ui.reference_actions.calibration._check_current"), \
+                 patch.object(ra.sky_masks, "publish"), patch.object(controller, "_refresh"):
+                ra._whole_sky_mask()
+                message = done[0]("mask")
+                app.processEvents()
+            self.assertFalse(window._meteors.sky_status.isHidden())
+            self.assertEqual(window._meteors.sky_status.text(), message)
+            controller.recovery._timer.stop()
+            window.allow_close = True
+            window.close()
+
     def test_whole_image_mask_is_a_valid_all_sky_matte(self):
         record = {"size": [96, 64], "image_signature": ["sig"], "stitch_geometry": {"k": 1}}
         mask = target_sky.reviewed_mask(record, target_sky.png_bytes(np.full((64, 96), 255, np.uint8)))

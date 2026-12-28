@@ -170,6 +170,8 @@ class SkyMasks(QtCore.QObject):
                     self.valid = False
             if self.valid:
                 self.ready = True
+                if self.failed_preview == key:
+                    self.requested = key  # the blend the failed mask interrupted continues by itself
                 self.failed_preview = None
                 if self.worker:
                     self.worker.cancelled.set()

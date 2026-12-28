@@ -143,6 +143,8 @@ class ReferenceActions(QtCore.QObject):
                 active = calibration._check_current(self.session, captured)
                 self.sky_masks.publish(active, mask)
             self.controller._refresh()
+            # the processing message only reaches the review dialog; the Meteors page needs its own
+            QtCore.QTimer.singleShot(0, lambda: self.sky_masks.status(message))
             return message
         self._start(captured, tr("正在核对天空遮罩…"), lambda cancelled: reviewed_mask(base, read()), complete)
 
