@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         if os.path.normcase(str(python.resolve())) != os.path.normcase(str(Path(sys.executable).resolve())):
             command = [str(python), "-B", str(ROOT / "launch.py"), *(argv if argv is not None else sys.argv[1:])]
             return subprocess.call(command)
-        if sys.version_info[:2] != (3, 10):
+        if sys.version_info[:2] not in ((3, 10), (3, 12)):  # test/py312 only: never merge
             raise ValueError(tr("当前后端需要 Python 3.10，请修正 python_executable。"))
         sys.dont_write_bytecode = True
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
