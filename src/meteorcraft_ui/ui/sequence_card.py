@@ -4,11 +4,11 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QPixmap
-from PyQt5.QtWidgets import QComboBox, QPushButton, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QComboBox, QVBoxLayout, QWidget
 
 from meteor_align.i18n import tr
 from .materials import detail_group
-from .widgets import label, set_action_height
+from .widgets import WrappedButton, label, set_action_height
 
 SKY_DEGREES_PER_HOUR = 15.04
 
@@ -32,12 +32,14 @@ class SequenceCard(QWidget):
                                role="caption", wrap=True))
         self.thumbnail = label()  # the selected frame, shown before it is made the base
         self.thumbnail.setAlignment(Qt.AlignCenter)
+        self.thumbnail.setMinimumWidth(1)  # the pixmap must not set the panel's width
+        self._image = None
         self.thumbnail.hide()
         layout.addWidget(self.thumbnail)
         self.coverage = label(role="caption", wrap=True)
         layout.addWidget(self.coverage)
-        self.use = QPushButton(tr("用所选帧作底图"))
-        self.add = QPushButton(tr("添加序列帧…"))
+        self.use = WrappedButton(tr("用所选帧作底图"))
+        self.add = WrappedButton(tr("添加序列帧…"))
         for button in (self.use, self.add):
             set_action_height(button)
             layout.addWidget(button)
@@ -67,12 +69,25 @@ class SequenceCard(QWidget):
 
     def show_frame(self, image):
         """Thumbnail of the selected frame; None hides it (nothing selected, or it is the base already)."""
+        self._image = image
         if image is None or image.isNull():
             self.thumbnail.clear()
             self.thumbnail.hide()
             return
-        self.thumbnail.setPixmap(QPixmap.fromImage(image.scaled(240, 160, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+        # Height depends on the image only, so a narrower panel cannot make the scrollbar flicker.
+        self.thumbnail.setFixedHeight(image.size().scaled(240, 160, Qt.KeepAspectRatio).height())
+        self._scale_thumbnail()
         self.thumbnail.show()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._scale_thumbnail()
+
+    def _scale_thumbnail(self):
+        if self._image is not None and not self._image.isNull():
+            width = max(1, min(240, self.width() - 24))  # 24: the card's side margins
+            self.thumbnail.setPixmap(QPixmap.fromImage(
+                self._image.scaled(width, 160, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
 
     @property
     def candidate(self):

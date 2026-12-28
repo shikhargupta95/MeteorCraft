@@ -6,12 +6,12 @@ from pathlib import Path
 
 import numpy as np
 from PyQt5.QtCore import QByteArray, QEvent, QPointF, QRect, Qt
-from PyQt5.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
+from PyQt5.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QTextLayout, QTextOption
 from PyQt5.QtSvg import QSvgRenderer
 from PyQt5.QtWidgets import (
-    QAbstractButton, QApplication, QFrame, QHBoxLayout,
-    QLabel, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyleOption, QStyleOptionToolButton, QToolButton,
-    QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QCheckBox, QFrame, QHBoxLayout,
+    QLabel, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyleOption, QStyleOptionButton,
+    QStyleOptionToolButton, QStylePainter, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .theme import TOKENS
@@ -68,6 +68,76 @@ def label(text="", role=None, wrap=False):
     if role:
         widget.setProperty("role", role)
     return widget
+
+
+class _WrappedText:
+    """A button whose text breaks into lines instead of setting the panel's minimum width."""
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setSizePolicy(QSizePolicy.Preferred, self.sizePolicy().verticalPolicy())
+
+    def wrapped_text(self):
+        layout = QTextLayout(self.text(), self.font())
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        layout.setTextOption(option)
+        width = max(1, self._text_width())
+        lines = []
+        layout.beginLayout()
+        line = layout.createLine()
+        while line.isValid():
+            line.setLineWidth(width)
+            lines.append(self.text()[line.textStart():line.textStart() + line.textLength()].strip())
+            line = layout.createLine()
+        layout.endLayout()
+        return "\n".join(lines)
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        size.setWidth(0)
+        return size
+
+    def _fit_height(self):
+        lines = self.wrapped_text().count("\n") + 1
+        base = TOKENS["action_height"] if self.property("workspaceAction") else self.sizeHint().height()
+        self.setFixedHeight(max(base, lines * self.fontMetrics().lineSpacing() + 2))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_height()
+
+    def setText(self, text):
+        super().setText(text)
+        self._fit_height()
+
+    def paintEvent(self, event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        QStylePainter(self).drawControl(self._control, option)
+
+    def initStyleOption(self, option):
+        # Also used by the hover animation, which paints through this method.
+        super().initStyleOption(option)
+        option.text = self.wrapped_text()
+
+
+class WrappedButton(_WrappedText, QPushButton):
+    _control = QStyle.CE_PushButton
+
+    def _text_width(self):
+        return self.width() - 26  # stylesheet padding and border
+
+
+class WrappedCheckBox(_WrappedText, QCheckBox):
+    _control = QStyle.CE_CheckBox
+
+    def _text_width(self):
+        indicator = self.style().pixelMetric(QStyle.PM_IndicatorWidth, None, self)
+        spacing = self.style().pixelMetric(QStyle.PM_CheckBoxLabelSpacing, None, self)
+        return self.width() - indicator - spacing - 8
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
 
 
 def frame(name):
