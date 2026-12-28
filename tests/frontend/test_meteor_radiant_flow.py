@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtTest import QTest
 
-from meteor_align import external_panorama, meteor_detect, meteor_radiant, stitch_meteor, stitch_meteor_layer
+from meteor_align import external_panorama, meteor_radiant, stitch_meteor, stitch_meteor_layer
 from meteor_align.i18n import tr
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import reference_actions, relative_tools as actions
@@ -150,8 +150,7 @@ class SelectionFlowTests(Flow):
         chart = model["chart"]
         with patch.object(external_panorama, "solve", return_value=(model, dict(holdout_stars=5, holdout_p95_px=1.),
                                                                      chart)), \
-                patch.object(actions, "_detect_for_stitch", return_value=fresh), \
-                patch.object(meteor_detect, "detect", return_value=dict(candidates=fresh)):  # the flat frame has no streak
+                patch.object(actions, "_detect_for_stitch", return_value=fresh):
             project, deps, outcomes = actions.solve(self.session, (captured[0], captured[1], project), None,
                                                     lambda: False)
         row = next(s for s in project["sources"] if s["id"] == source["id"])["stitch_alignment"]["candidates"][0]
@@ -264,8 +263,7 @@ class UserRadiantFlowTests(Flow):
         source["calibration"] = dict(mode="stale")
         with patch.object(external_panorama, "solve", return_value=(model, dict(holdout_stars=5, holdout_p95_px=1.),
                                                                      model["chart"])) as solve, \
-                patch.object(actions, "_detect_for_stitch", return_value=fresh), \
-                patch.object(meteor_detect, "detect", return_value=dict(candidates=fresh)):  # the flat frame has no streak
+                patch.object(actions, "_detect_for_stitch", return_value=fresh):
             project, deps, _ = actions.solve(self.session, (captured[0], captured[1], project), None, lambda: False)
         solve.assert_called_once()
         actions.apply(self.session, captured, project, deps)

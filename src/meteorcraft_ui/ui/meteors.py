@@ -122,8 +122,7 @@ def _status(info, source=None):
         rejected = sum(row["status"] == "rejected" for row in rows)
         pending = len(rows) - accepted - rejected
         if not rows:
-            aligned = (source or {}).get("stitch_alignment")
-            return (tr("已检测 · 无候选") if aligned else tr("已检测 · 无候选 · 未对齐")), "st_ok"
+            return tr("已检测 · 无候选"), "st_ok"
         state = tr("检查中") if pending else tr("已检查")
         return (tr("{state} · 待确认 {pending} · 保留 {accepted} · 排除 {rejected}", state=state, pending=pending, accepted=accepted, rejected=rejected),
                 "st_rev" if pending else "st_ok")
@@ -1173,9 +1172,6 @@ class MeteorPage(QWidget):
             self.frames = {key: _stitch_frame(src["stitch_alignment"])
                            for key, src in self.sources.items()
                            if isinstance(_record(src.get("stitch_alignment")).get("candidates"), list)}
-            # a frame the detector found no streaks in was not aligned, and has nothing to review
-            self.frames.update({key: _stitch_frame({}) for key, src in self.sources.items()
-                                if key not in self.frames and src.get("no_candidates") and not src.get("polygons")})
         # set_context supplies valid_base right after this. Dropping it in between would flip the preview
         # key there and back, leaving the canvas on "loading" with no request for it.
         self.review = {**({"valid_base": self.review["valid_base"]} if "valid_base" in self.review else {}), **review}

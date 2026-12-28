@@ -644,20 +644,6 @@ def _refine_curves(found, gray, allowed, noise, scale, size):
     return [candidate for candidate, _, _ in selected]
 
 
-def clear_mark(found):
-    """What a frame without streak candidates stores, so a later run can skip aligning it."""
-    return dict(signature=found['input_signature'], version=VERSION)
-
-
-def is_clear(source):
-    """Whether the source holds a still-valid mark: same photo, same detector, no hand-drawn selection."""
-    mark = source.get('no_candidates')
-    try:
-        return bool(mark) and not source.get('polygons') and mark == dict(signature=signature(source['path']), version=VERSION)
-    except OSError:
-        return False
-
-
 def detect(path, progress=lambda s: None):
     before = signature(path)
     raw = read_pixels(path)

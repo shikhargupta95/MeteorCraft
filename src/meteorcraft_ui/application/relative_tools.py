@@ -11,7 +11,7 @@ from ..backend.relative_tools import RelativeBackend, check_dependencies
 
 _FIELDS = ("group_id", "matrix", "metrics", "binding", "manual_points", "calibration",
            "status", "error", "canvas_status", "last_export", "stitch_alignment", "stitch_migration_error",
-           "relinked_review", "no_candidates")
+           "relinked_review")
 
 
 def source_for(project, source_id):
@@ -395,13 +395,7 @@ def _inspect_kept(source, candidates):
         item.update(meteor_filter.inspect(raw, item.get("outline", item["source"])))
 
 
-def _skippable(source):
-    """A frame the detector finds no streak in needs no alignment, unless the user drew or aligned it by hand."""
-    return not (source.get("polygons") or source.get("relinked_review")
-                or source.get("calibration", {}).get("mode") == "stitch_manual")
-
-
-def _detect_for_stitch(source, model, reference, cancelled, signature, fresh=None, found=None):
+def _detect_for_stitch(source, model, reference, cancelled, signature, fresh=None):
     from meteor_align import stitch_meteor
     from meteor_align.meteor_detect import covered_by_selection
     from .manual import check_selection_signature, stitched_candidates
@@ -409,7 +403,7 @@ def _detect_for_stitch(source, model, reference, cancelled, signature, fresh=Non
     if source.get("relinked_review"):
         return _restore_review(source, model, signature)
     if fresh is None:
-        fresh = stitch_meteor.locate_candidates(source["path"], model, reference, cancelled, found)
+        fresh = stitch_meteor.locate_candidates(source["path"], model, reference, cancelled)
     polygons = source.get("polygons")
     if not polygons:
         return fresh
@@ -430,7 +424,7 @@ def _parallel_alignments(sources, ids, record, backend, identity, cancelled, rep
     {source id: (value, reason)}; empty when a pool is not worth starting or fails (then serial).
     """
     import logging
-    from meteor_align import meteor_detect, parallel_align, performance, stitch_meteor
+    from meteor_align import parallel_align, performance, stitch_meteor
     jobs = []
     for source in sources:
         if source["id"] not in ids or source.get("stitch_migration_error"):
@@ -443,7 +437,7 @@ def _parallel_alignments(sources, ids, record, backend, identity, cancelled, rep
         if (identity and mode in ("stitch_manual", "stitch_spherical")
                 and stitch_meteor.current_alignment(source, binding, identity)):
             continue
-        jobs.append((source["id"], source["path"], record, _skippable(source) and not meteor_detect.is_clear(source)))
+        jobs.append((source["id"], source["path"], record))
     processes = performance.workers(parallel_align.JOB_BYTES, limit=len(jobs))
     if processes < 2 or len(jobs) < 2:
         return {}
@@ -472,7 +466,7 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
     relative_group = (record.get("flavor") == "external" and not record.get("external_chart")
                       and any(row["id"] == group_id and row.get("anchor_id") for row in project.get("groups", [])))
     if spherical_reference(project) and not relative_group:
-        from meteor_align import meteor_detect, stitch_meteor
+        from meteor_align import stitch_meteor
         backend = RelativeBackend(session._backend)
         external = record.get("flavor") == "external"
         if external:
@@ -564,26 +558,11 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
             try:
                 previous, previous_binding = source.get("stitch_alignment"), source.get("binding")
                 backend.groups.invalidate(source)
-                fresh = found = None
-                if external and _skippable(source) and name not in (aligned or {}):
-                    clear = meteor_detect.is_clear(source)
-                    if not clear:
-                        found = meteor_detect.detect(source["path"])
-                        clear = not found["candidates"]
-                        if clear:
-                            source["no_candidates"] = meteor_detect.clear_mark(found)
-                    if clear:
-                        outcomes.append((name, tr("无流星候选 · 无需对齐")))
-                        continue
-                source.pop("no_candidates", None)
+                fresh = None
                 if external and name in (aligned or {}):
                     value, reason = aligned[name]
                     if value is None:
                         raise ValueError(reason)
-                    if isinstance(value, dict):  # a worker found no streaks, so it did not align the frame
-                        source.update(value)
-                        outcomes.append((name, tr("无流星候选 · 无需对齐")))
-                        continue
                     model, metrics, fresh = value  # aligned against the chart already on the record
                 elif external:
                     if unfit >= 3 and not external_panorama.verified_chart(record):
@@ -595,7 +574,7 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                     model, metrics = stitch_meteor.solve(source["path"], prepared, cancelled)
                 report(tr("核对轨迹候选 · {name}", name=name), 1)
                 model["candidates"] = _detect_for_stitch(source, model, record["image"], cancelled,
-                                                        backend.project.signature, fresh, found or None)
+                                                        backend.project.signature, fresh)
                 from meteor_align.meteor_radiant import carry_decisions
                 carry_decisions(previous, previous_binding, model, binding)
                 model.update(geometry_signature=geometry_deps[0], base_identity=identity)

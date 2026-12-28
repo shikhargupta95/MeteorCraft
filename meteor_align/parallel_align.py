@@ -28,15 +28,12 @@ def _init(parent):
     sky_segment._gpu_failed = True  # one process owns the GPU; workers segment sky on the CPU
 
 
-def _align(key, path, record, skippable=False):
-    from . import external_panorama, meteor_detect, stitch_meteor
+def _align(key, path, record):
+    from . import external_panorama, stitch_meteor
     never = lambda: False
     try:
-        found = meteor_detect.detect(path)
-        if skippable and not found["candidates"]:
-            return key, dict(no_candidates=meteor_detect.clear_mark(found)), None  # nothing to place: skip the solve
         model, metrics, _ = external_panorama.solve(path, record, never, lambda _: None)
-        candidates = stitch_meteor.locate_candidates(path, model, record["image"], never, found)
+        candidates = stitch_meteor.locate_candidates(path, model, record["image"], never)
     except (ValueError, OSError) as error:
         return key, None, str(error)
     return key, (model, metrics, candidates), None
@@ -58,9 +55,7 @@ def _single_threaded_children():
 
 
 def align(jobs, processes, check=lambda: None, done=lambda count: None):
-    """jobs: [(key, path, record, skippable)]. Returns {key: (value, None) or (None, reason)}.
-
-    value is (model, metrics, candidates), or {"no_candidates": mark} for a skippable frame with no streaks.
+    """jobs: [(key, path, record)]. Returns {key: ((model, metrics, candidates), None) or (None, reason)}.
 
     `check` raises to cancel; that is never wrapped. `done(count)` reports progress in the parent.
     """

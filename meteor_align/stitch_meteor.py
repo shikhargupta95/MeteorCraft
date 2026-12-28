@@ -452,13 +452,13 @@ def fit_camera_candidate(source,target,size,chart, *, holdout, estimate_focal):
     return model,dict(point_count=len(source),holdout_stars=int(hold.sum()),holdout_p95_px=p95,
                       holdout_median_px=float(np.median(errors[hold])),residuals_px=errors.tolist())
 
-def locate_candidates(path, model, reference, cancelled, found=None):
+def locate_candidates(path, model, reference, cancelled):
     """Keep local evidence beside each candidate; whole-field accuracy alone is insufficient."""
     import tifffile
     from .external_tiff import visible_outlines
     from .meteor_detect import detect
     check(cancelled)
-    found = found or detect(path)
+    found = detect(path)
     check(cancelled)
     outlines = [forward(item["polygon"], model) for item in found["candidates"]]
     with tifffile.TiffFile(reference) as tif:

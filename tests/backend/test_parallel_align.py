@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from meteor_align import external_panorama, meteor_detect, parallel_align
+from meteor_align import parallel_align
 
 
 class ParallelAlignTests(unittest.TestCase):
@@ -21,16 +21,6 @@ class ParallelAlignTests(unittest.TestCase):
             self.assertIsNone(value)
             self.assertTrue(reason)
         self.assertEqual(reported[-1], 3)
-
-    def test_a_skippable_frame_without_streaks_is_not_solved(self):
-        found = dict(candidates=[], input_signature=["a.tif", 1, 2])
-        with patch.object(meteor_detect, "detect", return_value=found), \
-                patch.object(external_panorama, "solve", side_effect=ValueError("no fit")) as solve:
-            skipped = parallel_align._align("a", "a.tif", {}, True)
-            solved = parallel_align._align("a", "a.tif", {}, False)
-        self.assertEqual(skipped, ("a", dict(no_candidates=dict(signature=["a.tif", 1, 2], version=meteor_detect.VERSION)), None))
-        self.assertEqual(solved, ("a", None, "no fit"))
-        self.assertEqual(solve.call_count, 1)
 
     def test_cancel_is_raised_unwrapped(self):
         record = dict(flavor="external", image="missing-base.tif", image_signature=["x"])
