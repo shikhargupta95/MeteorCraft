@@ -122,6 +122,30 @@ class MeteorUiTests(unittest.TestCase):
             masks.refresh.assert_called_once_with()
             self.assertIs(masks.requested, key if requested else None)
 
+    def test_valid_mask_after_a_failed_one_resumes_the_interrupted_preview(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from meteorcraft_ui.sky_mask_controller import SkyMasks, _mask_key
+        base = {"flavor": "external"}
+        key = _mask_key("token", base)
+        for failed_preview in (key, None):
+            masks = SimpleNamespace(
+                session=SimpleNamespace(project={"meteorcraft_ui": {"selected_reference": base, "target_sky_mask": {}}},
+                                        material_token="token"),
+                reference=SimpleNamespace(window=SimpleNamespace(current_page="meteors")),
+                page=SimpleNamespace(view="source"), worker=None, requested=None, paused=None,
+                checked=None, upgrade=False, valid=False, ready=False, failed_preview=failed_preview,
+                update_overlay=Mock(), status=Mock(), resume_preview=Mock())
+            with patch("meteor_align.project.spherical_reference", return_value=True), \
+                 patch("meteor_align.target_sky.matches", return_value=True), \
+                 patch("meteor_align.target_sky.load_mask"), \
+                 patch("meteor_align.target_sky.clouds_ready", return_value=True), \
+                 patch("meteorcraft_ui.sky_mask_controller.QtCore.QTimer.singleShot",
+                       side_effect=lambda _ms, call: call()):
+                SkyMasks.refresh(masks)
+            self.assertEqual(masks.resume_preview.called, failed_preview is not None)
+            self.assertIsNone(masks.failed_preview)
+
     def test_matching_mask_resumes_failed_composite_once_and_ignores_stale_or_cancelled(self):
         from types import SimpleNamespace
         from unittest.mock import patch

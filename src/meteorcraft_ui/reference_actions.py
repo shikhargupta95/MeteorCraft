@@ -56,6 +56,7 @@ class ReferenceActions(QtCore.QObject):
         page.switch_base_button.clicked.connect(self._switch_base)
         page.keep_base_button.clicked.connect(self._keep_base)
         page.sky_mask_button.clicked.connect(self._import_sky_mask)
+        page.sky_whole_button.clicked.connect(self._whole_sky_mask)
         page.stitch_review_requested.connect(lambda source_id, candidate_id: self.controller.relative_tools.review_stitch(source_id, candidate_id))
         page.alignment_requested.connect(lambda: self.controller.relative_tools.solve(None))
         page.radiant_requested.connect(lambda changes: self.controller.relative_tools.set_radiant(changes))
@@ -112,6 +113,21 @@ class ReferenceActions(QtCore.QObject):
             str(Path(base["image"]).parent), tr("灰度遮罩 (*.png)"))
         if not path:
             return
+        self._apply_sky_mask(captured, base, lambda: Path(path).read_bytes(), tr("已应用当前底图的天空遮罩。"))
+
+    def _whole_sky_mask(self):
+        """The fallback when the automatic mask failed: every pixel of the adopted base is sky."""
+        captured = self._capture()
+        if not captured:
+            return
+        base = captured[2][actions.META][actions.FIELD]
+        def white():
+            import numpy as np
+            from meteor_align.target_sky import png_bytes
+            return png_bytes(np.full(tuple(reversed(base["size"])), 255, np.uint8))
+        self._apply_sky_mask(captured, base, white, tr("已将整幅图像作为天空遮罩。"))
+
+    def _apply_sky_mask(self, captured, base, read, message):
         current = self._capture()
         if (current is None or current[0] is not captured[0] or
                 current[2].get(actions.META, {}).get(actions.FIELD) != base):
@@ -126,9 +142,10 @@ class ReferenceActions(QtCore.QObject):
                 active = calibration._check_current(self.session, captured)
                 self.sky_masks.publish(active, mask)
             self.controller._refresh()
-            return tr("已应用当前底图的天空遮罩。")
-        self._start(captured, tr("正在核对天空遮罩…"),
-                    lambda cancelled: reviewed_mask(base, Path(path).read_bytes()), complete)
+            # the processing message only reaches the review dialog; the Meteors page needs its own
+            QtCore.QTimer.singleShot(0, lambda: self.sky_masks.status(message))
+            return message
+        self._start(captured, tr("正在核对天空遮罩…"), lambda cancelled: reviewed_mask(base, read()), complete)
 
     def _keep_base(self):
         self._automatic = False
@@ -162,6 +179,7 @@ class ReferenceActions(QtCore.QObject):
         self.window._meteors.keep_base_button.setEnabled(not busy)
         self.window._meteors.sky_mask_button.setEnabled(not busy)
         self.window._meteors.sky_retry_button.setEnabled(not busy)
+        self.window._meteors.sky_whole_button.setEnabled(not busy)
         self._update_menu()
         self.button.setEnabled(not busy and self.session.path is not None
                                and any(action.isEnabled() for action in self.menu.actions()))
