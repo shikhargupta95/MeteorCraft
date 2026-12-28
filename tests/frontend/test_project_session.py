@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from meteor_align.project import signature
-from meteorcraft_ui.application.session import ProjectError, ProjectSession
+from meteorcraft_ui.application.session import ProjectError, ProjectSession, snapshot_copy
 from tests.frontend.package_fixture import read_project, write_project
 from meteorcraft_ui.stitching import _saved_alignment, _signature, _SOLVER
 
@@ -249,6 +249,17 @@ class ProjectSessionTest(unittest.TestCase):
         self.assertEqual(path, contender.path)
         self.session.open(other_path)
         self.assertEqual(other_path, self.session.path)
+
+
+class SnapshotCopyTest(unittest.TestCase):
+    def test_copy_equals_original_and_shares_nothing(self):
+        document = {"a": [1, 2.5, "x", None, True, (1, [2])], "b": {"c": [{"d": 1}]}, "e": {1, 2}}
+        copied = snapshot_copy(document)
+        self.assertEqual(document, copied)
+        copied["a"].append(9)
+        copied["b"]["c"][0]["d"] = 2
+        copied["e"].add(3)
+        self.assertEqual(document, {"a": [1, 2.5, "x", None, True, (1, [2])], "b": {"c": [{"d": 1}]}, "e": {1, 2}})
 
 
 if __name__ == "__main__":
