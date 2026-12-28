@@ -57,6 +57,7 @@ class RecoveryController(QtCore.QObject):
         return self._worker is not None
 
     def _tick(self):
+        return  # TEST ONLY: automatic snapshots off to test the crash theory; never release
         if self.controller.busy or self.controller.tasks.running or QtWidgets.QApplication.activeModalWidget():
             return
         if self._retirements:
