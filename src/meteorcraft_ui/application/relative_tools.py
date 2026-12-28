@@ -342,6 +342,19 @@ def manual_result(session, captured, source_id, binding, points, sizes):
     return apply(session, captured, project, {row[0]: row for row in binding[1:]})
 
 
+def seed_result(session, captured, source_id, binding, points, cancelled):
+    """Keep a projection fitted from stars a person matched, for a panorama whose projection cannot be found alone."""
+    backend = RelativeBackend(session._backend)
+    project = deepcopy(captured[2])
+    source = source_for(project, source_id)
+    if backend.project.binding(source["path"], reference_for(project)) != binding:
+        raise ValueError(tr("素材或底图已变化，请重新打开人工匹配。"))
+    from meteor_align import external_panorama
+    record = project["meteorcraft_ui"]["selected_reference"]
+    record["external_chart"] = external_panorama.chart_from_pairs(source["path"], record, *points, cancelled)
+    return apply(session, captured, project, {row[0]: row for row in binding[1:]})
+
+
 def restore_automatic(session, captured, source_id):
     project = deepcopy(captured[2])
     backend = RelativeBackend(session._backend)

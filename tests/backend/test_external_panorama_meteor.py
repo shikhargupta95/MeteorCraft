@@ -235,6 +235,43 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
         model = dict(camera=self.photo, chart=chart)
         np.testing.assert_allclose(forward(self.points, model), expected, atol=.45)
 
+    def test_seeded_chart_grows_from_a_few_user_matched_stars(self):
+        with TemporaryDirectory() as folder:
+            record, expected = self.make_record(folder, 4)
+            targets, _ = external_peaks(record["image"], lambda: False, limit=2500)
+        size = np.asarray(record["size"], float)
+        pick = self.seeds[:8]
+        chart = panorama.seeded_chart(size, self.world[pick], expected[pick], targets, self.world, self.mag, self.hip, (4,))
+        self.assertTrue(chart["seeded"])
+        np.testing.assert_allclose(forward(self.points, dict(camera=self.photo, chart=chart)), expected, atol=.45)
+        with self.assertRaisesRegex(ValueError, "至少选择 6 对"):
+            panorama.seeded_chart(size, self.world[pick[:5]], expected[pick[:5]], targets, self.world, self.mag, self.hip, (4,))
+        with self.assertRaisesRegex(ValueError, "无法拟合"):
+            panorama.seeded_chart(size, self.world[pick], expected[np.roll(pick, 3)], targets, self.world, self.mag, self.hip, (4,))
+
+    def test_local_fit_absorbs_a_chart_error_that_strict_verification_rejects(self):
+        with TemporaryDirectory() as folder:
+            record, expected = self.make_record(folder, 4)
+            targets, _ = external_peaks(record["image"], lambda: False, limit=2500)
+        size = np.asarray(record["size"], float)
+        chart = panorama.seeded_chart(size, self.world[self.seeds], expected[self.seeds], targets, self.world, self.mag,
+                                      self.hip, (4,))
+        # 3 px is beyond the 1.6-unit strict gate but a smooth shift the local warp can remove
+        crooked = {**chart, "center": (np.asarray(chart["center"]) + [3, 0]).tolist(), "fit_peak_indices": []}
+        ids = np.arange(len(self.points))
+        with self.assertRaises(ValueError):
+            panorama.verify_frame(self.photo, self.points, self.seeds, crooked, targets, self.world, self.mag, self.hip, ids, ids)
+        model, quality = panorama.local_verify(self.photo, self.points, self.seeds, crooked, targets, self.hip, ids, ids)
+        self.assertLess(quality["holdout_median_px"], 2.)
+        np.testing.assert_allclose(forward(self.points, model), expected, atol=2.)
+        from meteor_align.stitch_meteor_layer import resized_model
+        bare, double = {k: v for k, v in model.items() if k != "warp"}, [2 * size[0], 2 * size[1]]
+        np.testing.assert_allclose(
+            forward(self.points, resized_model(model, double)) - forward(self.points, resized_model(bare, double)),
+            2 * (forward(self.points, model) - forward(self.points, bare)), atol=.05)
+        with self.assertRaises(ValueError):
+            panorama.local_verify(self.photo, self.points, self.seeds, crooked, targets[::-1][:6], self.hip, ids, ids)
+
     def test_too_few_stars_or_an_unrelated_sky_give_no_projection(self):
         size = np.array([960, 960])
         ids = np.arange(len(self.points))

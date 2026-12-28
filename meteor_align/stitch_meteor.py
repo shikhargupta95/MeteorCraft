@@ -202,12 +202,25 @@ def correction_basis(xy,chart):
     return np.column_stack([np.ones(len(u)),u,v,u*u,v*v,u*v])
 
 
+def warp_at(warp, xy):
+    """Smooth residual of a locally fitted chart (thin-plate spline through the paired stars)."""
+    from scipy.interpolate import RBFInterpolator
+    src = np.asarray(warp['src'], float)
+    xy = np.asarray(xy, float)
+    out, ok = np.zeros_like(xy), np.isfinite(xy).all(axis=1)
+    if ok.any():
+        out[ok] = RBFInterpolator(src, np.asarray(warp['delta'], float), kernel='thin_plate_spline', smoothing=warp['smoothing'], degree=1)(xy[ok])
+    return out
+
+
 def forward(points, model):
     photo,chart=model['camera'],model['chart']
     rays=camera_rays(np.asarray(points),np.asarray(photo['size']),photo['kind'],photo['focal'],np.asarray(photo['params']))
     xy=chart_pixels(rays@np.asarray(photo['orientation']),chart)
     if 'correction' in model:
         xy+=correction_basis(xy,chart)@np.asarray(model['correction'])
+    if 'warp' in model:
+        xy+=warp_at(model['warp'],xy)
     return xy
 
 

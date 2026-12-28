@@ -99,6 +99,11 @@ def resized_model(original, size):
     model["chart"] = resize_chart(chart, size)
     if "correction" in model:
         model["correction"] = (np.asarray(model["correction"])*size[0]/chart["size"][0]).tolist()
+    if "warp" in model:  # chart pixels scale linearly; a thin-plate smoothing term scales with their square
+        k = size[0]/chart["size"][0]
+        warp = model["warp"]
+        model["warp"] = dict(src=(np.asarray(warp["src"])*k).tolist(), delta=(np.asarray(warp["delta"])*k).tolist(),
+                             smoothing=warp["smoothing"]*k*k)
     return model
 
 

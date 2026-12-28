@@ -73,8 +73,9 @@ class PointView(ImageView):
 
 
 class StarPairsDialog(W.QDialog):
-    def __init__(self, parent, backend, source, payload, *, chart=None):
+    def __init__(self, parent, backend, source, payload, *, chart=None, seed=False):
         super().__init__(parent)
+        self.seed = seed
         self.core, self.project, self.manual = backend.core, backend.project, backend.manual
         self.images, self.binding = payload
         self.sizes = [size for _, size, _ in self.images]
@@ -85,7 +86,8 @@ class StarPairsDialog(W.QDialog):
         self.setWindowTitle(tr("人工星点配对 · {v0}", v0=source['id']))
         self.resize(1120, 740)
         layout = W.QVBoxLayout(self)
-        layout.addWidget(label(tr("依次点击素材和共同底图中的同一颗星，至少选 8 对并分散于重叠星场。"
+        layout.addWidget(label(tr("依次点击素材和共同底图中的同一颗星，至少选 6 对亮星并分散于重叠星场，用来建立这张外部全景的投影。"
+                                  "滚轮缩放，Ctrl＋左键拖动。") if seed else tr("依次点击素材和共同底图中的同一颗星，至少选 8 对并分散于重叠星场。"
                                "滚轮缩放，Ctrl＋左键拖动。这里的误差只衡量相对匹配。"), "caption", wrap=True))
         self.tabs = W.QTabWidget()
         body = W.QWidget()
@@ -185,6 +187,12 @@ class StarPairsDialog(W.QDialog):
 
     def _fit(self):
         self.adopt.setEnabled(False)
+        if self.seed:  # the projection is fitted after adoption, on a worker: it needs the frame's plate solve
+            enough = len(self.points[1]) >= 6
+            self.status.setText(tr("已选 {v0} 对，确认后将拟合外部全景投影。", v0=len(self.points[1])) if enough
+                                else tr("请至少选择 6 对分布分散的同名星。"))
+            self.adopt.setEnabled(enough)
+            return
         try:
             if self.chart is not None:
                 from meteor_align.stitch_meteor import manual_fit

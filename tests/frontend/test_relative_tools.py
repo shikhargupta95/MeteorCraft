@@ -293,6 +293,13 @@ class RelativeToolsTest(unittest.TestCase):
             captured = actions.capture(session)
             anchor = actions.source_for(captured[2], "anchor")
             payload = relative.images(anchor, captured[2]["reference"], lambda: False)
+            seeding = StarPairsDialog(None, relative, anchor, payload, seed=True)
+            seeding.points = [[[10, 10]] * 5, [[20, 20]] * 5]
+            seeding._fit()
+            self.assertFalse(seeding.adopt.isEnabled())
+            seeding.points = [[[10, 10]] * 6, [[20, 20]] * 6]
+            seeding._fit()
+            self.assertTrue(seeding.adopt.isEnabled(), seeding.status.text())
             dialog = StarPairsDialog(None, relative, anchor, payload)
             dialog.snap.setChecked(False)
             self.assertFalse(dialog.adopt.isEnabled())

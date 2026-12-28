@@ -132,9 +132,18 @@ class RelativeTools(QtCore.QObject):
         if record.get("flavor") == "desktop_stitch" or record.get("external_chart"):
             from meteor_align.stitch_meteor import geometry
             chart, _, _ = geometry(record)
-        dialog = StarPairsDialog(self.window, backend, source, data, chart=chart)
+        seed = record.get("flavor") == "external" and not record.get("external_chart")
+        dialog = StarPairsDialog(self.window, backend, source, data, chart=chart, seed=seed)
         try:
             if dialog.exec_() == W.QDialog.Accepted and dialog.adopt.isEnabled() and not self.worker.cancelled.is_set():
+                if seed:
+                    binding, points = dialog.binding, dialog.points
+                    self._launch(captured, tr("正在由所选星点拟合外部全景投影…"),
+                                 lambda cancelled, progress: actions.seed_result(
+                                     self.session, captured, source["id"], binding, points, cancelled),
+                                 lambda _: (self.controller._refresh(),
+                                            tr("已建立外部全景投影，请重新检查照片并保存工程。"))[1])
+                    return
                 actions.manual_result(self.session, captured, source["id"], dialog.binding, dialog.points, dialog.sizes)
                 self.controller._refresh()
                 return tr("已采用人工星点定位，请保存工程。")
