@@ -7,6 +7,8 @@ from functools import wraps
 import hashlib
 import json
 
+from .. import trace
+
 
 _MISSING = object()
 
@@ -101,5 +103,6 @@ def tracked(method=None, *, importing=False):
     @wraps(method)
     def edit(session, *args, **kwargs):
         with session.edit(importing=importing):
+            trace.event("session.tracked", method=method.__name__)
             return method(session, *args, **kwargs)
     return edit
