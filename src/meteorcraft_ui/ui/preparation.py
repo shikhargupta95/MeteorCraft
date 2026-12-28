@@ -1,4 +1,6 @@
 """Desktop panorama preview and its current action."""
+import re
+
 from meteor_align.i18n import tr
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -10,7 +12,8 @@ from .materials import detail_group
 from .motion import highlight, reveal
 from .panorama import ImageView
 from .theme import TOKENS
-from .widgets import CanvasEmptyState, CanvasStage, frame, label, scroll_area, set_action_height
+from .widgets import (CanvasEmptyState, CanvasStage, WrappedButton, WrappedCheckBox, frame, label, scroll_area,
+                      set_action_height)
 from .workflow_motion import EmptyPreviewExit
 
 
@@ -298,7 +301,7 @@ class PanoramaPreparation(QtCore.QObject):
             slider.valueChanged.connect(lambda angle, caption=value: caption.setText(f"{angle / 10:g}°"))
             local_layout.addWidget(slider)
             self.local_sliders[name] = slider, 10
-        self.reset_local = QtWidgets.QPushButton(tr("重置构图"))
+        self.reset_local = WrappedButton(tr("重置构图"))
         local_layout.addWidget(self.reset_local)
         self.rotation = QtWidgets.QDoubleSpinBox()
         self.rotation.setProperty("role", "numeric")
@@ -312,7 +315,7 @@ class PanoramaPreparation(QtCore.QObject):
         self.rotation_card, rotation_layout = detail_group(tr("构图旋转"))
         options.addWidget(self.rotation_card)
         self.rotation_card.hide()
-        self.hold_focal = QtWidgets.QCheckBox(tr("按相机记录的焦距拼接（NLST 等对齐困难时选用）"))
+        self.hold_focal = WrappedCheckBox(tr("按相机记录的焦距拼接（NLST 等对齐困难时选用）"))
         self.hold_focal.setToolTip(tr("保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。"))
         options.addWidget(self.hold_focal)
         self.rotation_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
@@ -330,25 +333,25 @@ class PanoramaPreparation(QtCore.QObject):
         self._adoption_layout.setContentsMargins(0, 0, 0, 0)
         self._adoption_layout.setSpacing(8)
         context_layout.addWidget(self.adoption_actions)
-        self.adopt_button = QtWidgets.QPushButton(tr("采用底图并前往 Hα（可选）"))
+        self.adopt_button = WrappedButton(tr("采用底图并前往 Hα（可选）"))
         set_action_height(self.adopt_button)
         self._adoption_layout.addWidget(self.adopt_button)
-        self.skip_ha = QtWidgets.QPushButton(tr("跳过 Hα，前往流星"))
+        self.skip_ha = WrappedButton(tr("跳过 Hα，前往流星"))
         set_action_height(self.skip_ha)
         self._adoption_layout.addWidget(self.skip_ha)
-        self.export_adopt = QtWidgets.QPushButton(tr("采用底图并前往导出"))
+        self.export_adopt = WrappedButton(tr("采用底图并前往导出"))
         set_action_height(self.export_adopt)
         self._adoption_layout.addWidget(self.export_adopt)
-        self.export_base = QtWidgets.QPushButton(tr("导出底图…"))
+        self.export_base = WrappedButton(tr("导出底图…"))
         set_action_height(self.export_base)
         self.export_base.setToolTip(tr("只写出底图；流星请在检查与导出步骤导出。"))
         self._adoption_layout.addWidget(self.export_base)
-        self.start = QtWidgets.QPushButton(tr("生成底图预览"))
+        self.start = WrappedButton(tr("生成底图预览"))
         self.start.setProperty("role", "primary")
         self.start.setObjectName("generatePanorama")
         set_action_height(self.start)
         context_layout.addWidget(self.start)
-        self.export_button = QtWidgets.QPushButton(tr("导出全景图…"))
+        self.export_button = WrappedButton(tr("导出全景图…"))
         self.export_button.hide()
         options.addWidget(self.export_button)
         self.sequence = SequenceCard()
@@ -363,14 +366,14 @@ class PanoramaPreparation(QtCore.QObject):
         self.empty_stitch.clicked.connect(self.photo_tools.add.click)
         reference_card, self._reference_layout = detail_group(tr("上传底图"))
         options.insertWidget(1, reference_card)  # upload comes before the stitching options
-        self.external_import = QtWidgets.QPushButton(tr("上传底图 TIFF（全景或单张）…"))
+        self.external_import = WrappedButton(tr("上传底图 TIFF（全景或单张）…"))
         set_action_height(self.external_import)
         self.empty_upload.clicked.connect(self.external_import.click)
         self._reference_layout.addWidget(self.external_import)
-        self.calibrate_reference = QtWidgets.QPushButton(tr("自动定位外部共同底图…"))
+        self.calibrate_reference = WrappedButton(tr("自动定位外部共同底图…"))
         self.calibrate_reference.hide()
         self._reference_layout.addWidget(self.calibrate_reference)
-        self.switch_canvas = QtWidgets.QPushButton()
+        self.switch_canvas = WrappedButton()
         set_action_height(self.switch_canvas)
         self.switch_canvas.clicked.connect(self._toggle_external)
         self._reference_layout.addWidget(self.switch_canvas)
@@ -523,6 +526,7 @@ class PanoramaPreparation(QtCore.QObject):
         if external:
             from pathlib import Path
             title, message = tr("已采用外部全景"), Path(self._external_key[1][0]).name
+            message = re.sub(r"([_-])", "\\1\u200b", message)  # let a long file name wrap
             for control in (self.local_card, self.rotation_card, self.projection_card, self.export_button):
                 control.hide()
         self.step.setText(title)

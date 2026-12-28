@@ -1,10 +1,10 @@
 """Count, add button and per-photo actions around a tick list, so every step manages its own photos."""
 
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt5.QtWidgets import QMenu, QPushButton
+from PyQt5.QtWidgets import QMenu
 
 from meteor_align.i18n import tr
-from .widgets import label, set_action_height
+from .widgets import WrappedButton, label, set_action_height
 
 
 class PhotoTools(QObject):
@@ -17,7 +17,7 @@ class PhotoTools(QObject):
         self.checklist, self.purpose, self.busy = checklist, purpose, False
         self.count = label(role="caption", wrap=True)
         layout.insertWidget(max(0, layout.indexOf(checklist)), self.count)
-        self.add = QPushButton(add_text)
+        self.add = WrappedButton(add_text)
         set_action_height(self.add)
         self.add.clicked.connect(lambda: self.action.emit("add", purpose, ""))
         layout.insertWidget(layout.indexOf(checklist) + 1, self.add)
