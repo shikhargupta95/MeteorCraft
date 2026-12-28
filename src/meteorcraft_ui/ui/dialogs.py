@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QVBoxLayout,
 )
 
@@ -194,11 +194,15 @@ class SolverSettingsDialog(QDialog):
             self._saved_hint_option = tr("沿用已保存的提示：{label}", label=label)
             self.sky_hint.addItem(self._saved_hint_option)
             self.sky_hint.setCurrentIndex(self.sky_hint.count() - 1)
+        completer = QCompleter(self.sky_hint.model(), self.sky_hint)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchContains)
+        self.sky_hint.setCompleter(completer)
         self.sky_hint.currentTextChanged.connect(self._clear_error)
         form.addRow(tr("大致拍摄天区（可选）"), self.sky_hint)
         layout.addLayout(form)
 
-        note = QLabel(tr("不知道拍向哪里也能开始。选择常见天区可缩小搜索范围，定位仍需通过星点验证。"))
+        note = QLabel(tr("不知道拍向哪里也能开始。从列表选择常见天区（也可输入名称，如 m31）可缩小搜索范围，定位仍需通过星点验证。"))
         note.setWordWrap(True)
         note.setProperty("role", "caption")
         layout.addWidget(note)
@@ -296,7 +300,8 @@ class SolverSettingsDialog(QDialog):
                 else:
                     regions = named_regions(text)
                     if not regions:
-                        self._show_error("sky_hint", tr("未收录这个名称。请选择列表中的天区，或选“不知道，自动识别”。"))
+                        self._show_error("sky_hint", tr("未收录“{name}”。可用天区：{names}；也可输入 m31，或选“不知道，自动识别”。",
+                                                        name=text, names="、".join(SKY_LABELS[name] for name in REGIONS)))
                         return
                     hint = hint_settings(text, regions)
         self._result = {**settings, **hint}

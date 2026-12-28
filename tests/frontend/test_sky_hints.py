@@ -34,6 +34,23 @@ class SkyHintTests(unittest.TestCase):
         self.assertEqual(dialog.result(), QDialog.Accepted)
         return dialog.result_settings()
 
+    def test_unknown_name_error_names_the_valid_regions_and_the_typed_text(self):
+        dialog = SolverSettingsDialog(self._settings({}))
+        dialog.sky_hint.setEditText("sirius")
+        dialog._confirm()
+        message = dialog._error.text()
+        self.assertIn("sirius", message)
+        self.assertIn("猎户座", message)
+        self.assertIn("m31", message)
+
+    def test_sky_region_suggests_matches_while_typing(self):
+        dialog = SolverSettingsDialog(self._settings({}))
+        completer = dialog.sky_hint.completer()
+        completer.setCompletionPrefix("银河")
+        shown = [completer.completionModel().index(row, 0).data() for row in range(completer.completionModel().rowCount())]
+        self.assertIn("冬季银河", shown)
+        self.assertIn("银河中心 / 人马座", shown)
+
     def test_automatic_mode_does_not_turn_defaults_into_hint(self):
         old = {"ra_deg": 0, "dec_deg": 0, "hint_search_enabled": True}
         dialog = SolverSettingsDialog(self._settings(old))
