@@ -125,13 +125,6 @@ class ExternalMeteorUiTests(unittest.TestCase):
             self.assertEqual(page.stitch_review_state(), ([], [], [], [], 0))
             source = next(iter(page.sources.values()))
             self.assertEqual(_status(page.frames[source["id"]], source)[0], "已检测 · 无候选 · 未对齐")
-            window.show()
-            page.select(source["id"])
-            self.assertFalse(page.inspector.align_frame.isHidden())
-            self.assertTrue(page.inspector.recheck.isHidden())
-            with patch.object(controller.relative_tools, "solve") as solve:
-                page.inspector.align_frame.click()
-            solve.assert_called_once_with(source["id"], force=True)
         finally:
             controller.recovery._timer.stop()
             controller.reference_actions.sky_masks.stop()
@@ -246,7 +239,6 @@ class ExternalMeteorUiTests(unittest.TestCase):
                          params=[0.]*8, orientation=chart["pose"]), holdout=[])
             trail = [[12,24],[74,24],[74,34],[12,34]]
             with patch("meteor_align.external_panorama.solve", return_value=(model,chart["verification"],chart)), \
-                    patch("meteor_align.meteor_detect.detect", return_value=dict(candidates=[dict(id="trail")])), \
                     patch("meteor_align.stitch_meteor.locate_candidates", return_value=[
                         dict(id="trail", source=trail, target=trail, decision="pending")]), \
                     patch("meteorcraft_ui.relative_tools.show_report"):

@@ -423,7 +423,7 @@ def _detect_for_stitch(source, model, reference, cancelled, signature, fresh=Non
         covered_by_selection(item["source"], polygon) for polygon in polygons)] + manual
 
 
-def _parallel_alignments(sources, ids, record, backend, identity, cancelled, report, force=None):
+def _parallel_alignments(sources, ids, record, backend, identity, cancelled, report):
     """Align the remaining frames against the verified external chart in worker processes.
 
     Mirrors the serial loop's skips so only frames that need a fresh solve are sent. Returns
@@ -443,9 +443,7 @@ def _parallel_alignments(sources, ids, record, backend, identity, cancelled, rep
         if (identity and mode in ("stitch_manual", "stitch_spherical")
                 and stitch_meteor.current_alignment(source, binding, identity)):
             continue
-        if source["id"] != force and _skippable(source) and meteor_detect.is_clear(source):
-            continue  # the loop keeps its mark without a solve
-        jobs.append((source["id"], source["path"], record, _skippable(source) and source["id"] != force))
+        jobs.append((source["id"], source["path"], record, _skippable(source) and not meteor_detect.is_clear(source)))
     processes = performance.workers(parallel_align.JOB_BYTES, limit=len(jobs))
     if processes < 2 or len(jobs) < 2:
         return {}
@@ -459,8 +457,7 @@ def _parallel_alignments(sources, ids, record, backend, identity, cancelled, rep
         return {}
 
 
-def solve(session, captured, group_id, cancelled, progress=None, *, processed_ids=None, counted=None, force=None):
-    """`force` is a frame to align although the detector finds no streak in it, so a missed meteor can be drawn."""
+def solve(session, captured, group_id, cancelled, progress=None, *, processed_ids=None, counted=None):
     from meteor_align.project import spherical_reference
     project = deepcopy(captured[2])
     reference_for(project)
@@ -562,13 +559,13 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 prepared = stitch_meteor.prepare(record, cancelled, report)
             if external and aligned is None and external_panorama.verified_chart(record):
                 aligned = _parallel_alignments(project["sources"][position:], ids, record, backend, identity,
-                                               cancelled, report, force)
+                                               cancelled, report)
             report(tr("与外部全景核对星场 · {name}", name=name) if external else tr("按拼接几何定位 · {name}", name=name))
             try:
                 previous, previous_binding = source.get("stitch_alignment"), source.get("binding")
                 backend.groups.invalidate(source)
                 fresh = found = None
-                if external and _skippable(source) and name != force and name not in (aligned or {}):
+                if external and _skippable(source) and name not in (aligned or {}):
                     clear = meteor_detect.is_clear(source)
                     if not clear:
                         found = meteor_detect.detect(source["path"])

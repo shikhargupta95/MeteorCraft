@@ -316,7 +316,7 @@ class RelativeTools(QtCore.QObject):
         except Exception as error:
             self.window.show_error(str(error))
 
-    def solve(self, source_id, force=False):
+    def solve(self, source_id):
         try:
             captured = self._capture()
             group_id = None
@@ -325,8 +325,7 @@ class RelativeTools(QtCore.QObject):
             processed_ids = []
             self._launch(captured, tr("正在计算相对映射…"),
                          lambda cancelled, progress: actions.solve(self.session, captured, group_id, cancelled, progress,
-                                                                   processed_ids=processed_ids, counted=progress,
-                                                                   force=source_id if force else None),
+                                                                   processed_ids=processed_ids, counted=progress),
                          lambda result: self._solve_result(captured, result, processed_ids))
         except Exception as error:
             self.window.show_error(str(error))
