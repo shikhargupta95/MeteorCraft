@@ -2804,5 +2804,14 @@
  "另一台相机也拍到了这条流星。此标记不会改变勾选；若两条都勾选，合成图中可能出现轻微重影。": "The other camera caught this meteor too. This note does not change your ticks; if both are ticked, the blend may show it slightly doubled.",
  "已有 3 张照片无法在这张外部全景上定位投影，本张已跳过。": "Skipped: 3 photos could not be placed on this uploaded panorama.",
  "按相机记录的焦距拼接（NLST 等对齐困难时选用）": "Stitch with the camera's recorded focal length (for panoramas that are hard to align, such as NLST)",
- "保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。": "Keeps the focal length recorded in the photos so stars sit at their true angles, which helps meteors align. Stitching error rises slightly. Ticking this re-solves the panorama."
+ "保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。": "Keeps the focal length recorded in the photos so stars sit at their true angles, which helps meteors align. Stitching error rises slightly. Ticking this re-solves the panorama.",
+ "请至少选择 6 对分布分散的同名星。": "Pick at least 6 pairs of well-spread matching stars.",
+ "所选同名星无法拟合出可靠的外部全景投影，请重选分散且准确的星点。": "The picked stars do not fit a reliable projection for this external panorama. Pick well-spread, accurately placed stars.",
+ "所选素材星点中有 {v0} 颗不是可识别的星表恒星，请改选更亮的星。": "{v0} of the picked frame stars are not recognised catalog stars. Pick brighter stars.",
+ "依次点击素材和共同底图中的同一颗星，至少选 6 对亮星并分散于重叠星场，用来建立这张外部全景的投影。滚轮缩放，Ctrl＋左键拖动。": "Click the same star in the source image and in the common base image, one after the other. Pick at least 6 bright pairs spread across the overlapping star field to establish this panorama's projection. Scroll to zoom, Ctrl+left-drag to pan.",
+ "已选 {v0} 对，确认后将拟合外部全景投影。": "{v0} pairs selected. The panorama projection will be fitted once you confirm.",
+ "正在由所选星点拟合外部全景投影…": "Fitting the external panorama projection from the picked stars…",
+ "已建立外部全景投影，请重新检查照片并保存工程。": "External panorama projection established. Check the photos again and save the project.",
+ "外部全景上只有 {v0} 个窗口通过星点核对（至少需要 2 个，共尝试 {v1} 个）。": "Only {v0} windows passed the star check on the external panorama (at least 2 are needed; {v1} were tried).",
+ "正在外部全景上逐窗口对星": "Matching stars window by window on the external panorama"
 }

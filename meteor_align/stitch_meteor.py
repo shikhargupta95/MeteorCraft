@@ -13,6 +13,7 @@ from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 
 from . import storage
+from .external_placer import shift as local_shift
 from .desktop_stitch import _Native, _composition_parts, _field_radius, _panorama_fields, _validate_alignment
 from .hugin_geometry import tool
 from .project import signature
@@ -208,6 +209,8 @@ def forward(points, model):
     xy=chart_pixels(rays@np.asarray(photo['orientation']),chart)
     if 'correction' in model:
         xy+=correction_basis(xy,chart)@np.asarray(model['correction'])
+    if 'local' in model:  # star-registered windows (external_placer), full near each centre
+        xy+=local_shift(model['local'],xy)
     return xy
 
 
@@ -460,6 +463,10 @@ def locate_candidates(path, model, reference, cancelled):
     check(cancelled)
     found = detect(path)
     check(cancelled)
+    placed = [None] * len(found["candidates"])
+    if model.get("star_placed"):  # registers stars beside each streak and adds its windows to the model, in place
+        from .external_panorama import place_candidates
+        placed = place_candidates(path, model, reference, [np.asarray(c["polygon"]) for c in found["candidates"]], cancelled)
     outlines = [forward(item["polygon"], model) for item in found["candidates"]]
     with tifffile.TiffFile(reference) as tif:
         width = tif.pages[0].imagewidth
@@ -468,9 +475,12 @@ def locate_candidates(path, model, reference, cancelled):
     predicted = np.array([row["predicted"] for row in model["holdout"]])
     camera = model["camera"]
     candidates = []
-    for item, outline, visible in zip(found["candidates"], outlines, visibility):
+    for item, outline, visible, star in zip(found["candidates"], outlines, visibility, placed):
         points = np.asarray(item["polygon"])
         seen = {key: item[key] for key in ("smear", "blinks") if key in item}
+        if star is not None:
+            seen["star_placed"] = bool(star.accept)
+            seen["star_held_out"] = star.held_out
         if not np.isfinite(outline).all():
             candidates.append(dict(id=item["id"], source=item["polygon"], target=[], local_status=tr("超出投影范围"), **seen))
             continue

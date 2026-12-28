@@ -342,6 +342,27 @@ def manual_result(session, captured, source_id, binding, points, sizes):
     return apply(session, captured, project, {row[0]: row for row in binding[1:]})
 
 
+def needs_seed(project, source):
+    """A spherical external base with no chart, and no anchored group that already places this frame relatively."""
+    from meteor_align.project import spherical_reference
+    record = project.get("meteorcraft_ui", {}).get("selected_reference") or {}
+    return bool(spherical_reference(project) and record.get("flavor") == "external" and not record.get("external_chart")
+                and not any(row["id"] == source.get("group_id") and row.get("anchor_id") for row in project.get("groups", [])))
+
+
+def seed_result(session, captured, source_id, binding, points, cancelled):
+    """The project holding a projection fitted from stars a person matched; the caller applies it."""
+    backend = RelativeBackend(session._backend)
+    project = deepcopy(captured[2])
+    source = source_for(project, source_id)
+    if backend.project.binding(source["path"], reference_for(project)) != binding:
+        raise ValueError(tr("素材或底图已变化，请重新打开人工匹配。"))
+    from meteor_align import external_panorama
+    record = project["meteorcraft_ui"]["selected_reference"]
+    record["external_chart"] = external_panorama.chart_from_pairs(source["path"], record, *points, cancelled)
+    return project, {row[0]: row for row in binding[1:]}
+
+
 def restore_automatic(session, captured, source_id):
     project = deepcopy(captured[2])
     backend = RelativeBackend(session._backend)

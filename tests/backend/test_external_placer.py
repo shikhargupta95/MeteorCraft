@@ -54,6 +54,32 @@ class StarRegistration(unittest.TestCase):
         self.assertFalse(found.accept)
         self.assertEqual(found.why, "sparse panorama")
 
+    def test_stored_window_reproduces_the_fit_near_the_centre_and_fades_far_away(self):
+        pano, strength = sky(1)
+        frame = rough_frame(pano, strength, shift=np.array([-150., 90.]))
+        found = placer.place(frame, CENTRE, pano, strength)
+        windows = [found.window()]
+        near = CENTRE + [[0, 0], [300, -200], [-400, 100]]
+        np.testing.assert_allclose(near + placer.shift(windows, near), found.map(near), atol=1e-6)
+        far = CENTRE + [[1500, 0], [0, -2000]]
+        np.testing.assert_allclose(placer.shift(windows, far), 0, atol=1e-9)
+
+    def test_scaled_panorama_gives_the_same_placement(self):
+        pano, strength = sky(1)
+        frame = rough_frame(pano, strength, shift=np.array([-150., 90.]))
+        full = placer.place(frame, CENTRE, pano, strength)
+        half = placer.place(frame / 2, CENTRE / 2, pano / 2, strength, scale=.5)
+        self.assertTrue(half.accept)
+        probe = CENTRE + [[100, 50], [-200, 150]]
+        np.testing.assert_allclose(half.map(probe / 2) * 2, full.map(probe), atol=3)
+
+    def test_held_pairs_are_stars_the_fit_never_used(self):
+        pano, strength = sky(1)
+        frame = rough_frame(pano, strength, shift=np.array([-150., 90.]))
+        rows, target, where = placer.place(frame, CENTRE, pano, strength).held_pairs
+        self.assertTrue((rows % 4 == 0).all())
+        self.assertLess(np.linalg.norm(target - where, axis=1).max(), placer.HOLDOUT_TOL)
+
     def test_find_stars_orders_by_strength(self):
         image = np.zeros((200, 200), np.uint8)
         for (x, y), v in (((50, 50), 255), ((150, 120), 120)):

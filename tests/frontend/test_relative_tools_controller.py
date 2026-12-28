@@ -164,6 +164,7 @@ class JobTests(Base):
         dialog.exec_.return_value = W.QDialog.Accepted
         dialog.adopt.isEnabled.return_value = True
         self.patched(stitch_meteor, "geometry", return_value=("chart", None, []))
+        self.actions.needs_seed.return_value = False
         self.tools.edit_stars("a")
         self.settle()
         self.actions.manual_result.assert_called_once()
@@ -175,6 +176,22 @@ class JobTests(Base):
         self.actions.source_for.side_effect = KeyError("a")
         self.tools.edit_stars("a")
         self.assertEqual(self.errors(), ["'a'"])
+
+    def test_star_dialog_seeds_an_external_panorama_that_has_no_chart(self):
+        dialog = self.patched(relative_tools, "StarPairsDialog")
+        dialog.return_value.exec_.return_value = W.QDialog.Accepted
+        dialog.return_value.adopt.isEnabled.return_value = True
+        dialog.return_value.binding, dialog.return_value.points = "binding", [[[1, 2]], [[3, 4]]]
+        self.backend.images.return_value = "images"
+        self.actions.needs_seed.return_value = True
+        self.actions.seed_result.return_value = ("project", "deps")
+        self.tools.edit_stars("a")
+        self.settle()
+        self.assertTrue(dialog.call_args.kwargs["seed"])
+        self.actions.manual_result.assert_not_called()
+        self.assertEqual(self.actions.seed_result.call_args.args[2:5], ("a", "binding", [[[1, 2]], [[3, 4]]]))
+        self.actions.apply.assert_called_once_with(self.session, self.captured, "project", "deps")
+        self.assertEqual(self.status(), "已建立外部全景投影，请重新检查照片并保存工程。")
 
     def test_formal_pair_export(self):
         folder = self.patched(W.QFileDialog, "getExistingDirectory", return_value="")

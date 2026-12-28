@@ -97,8 +97,12 @@ def resized_model(original, size):
     model = deepcopy(original)
     chart = model["chart"]
     model["chart"] = resize_chart(chart, size)
+    k = size[0]/chart["size"][0]
     if "correction" in model:
-        model["correction"] = (np.asarray(model["correction"])*size[0]/chart["size"][0]).tolist()
+        model["correction"] = (np.asarray(model["correction"])*k).tolist()
+    for window in model.get("local", ()):  # chart pixels scale linearly, and so do the displacements
+        window.update(centre=(np.asarray(window["centre"])*k).tolist(), scale=window["scale"]*k,
+                      delta=(np.asarray(window["delta"])*k).tolist())
     return model
 
 

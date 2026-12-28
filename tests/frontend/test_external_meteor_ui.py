@@ -80,6 +80,30 @@ class ExternalMeteorUiTests(unittest.TestCase):
             window.deleteLater()
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
+    def test_seeded_chart_is_kept_once_applied_and_ends_the_need_to_seed(self):
+        self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
+        frame = self.folder / "frame.tif"
+        tifffile.imwrite(frame, np.full((96, 96, 3), 1200, np.uint16), photometric="rgb", iccprofile=self.profile)
+        self.session.apply_material_import(self.session.scan_materials([frame]), "meteor", self.session.material_token)
+        captured = relative_tools.capture(self.session)
+        source = relative_tools.source_for(captured[2], relative_tools.capture(self.session)[2]["sources"][0]["id"])
+        self.assertTrue(relative_tools.needs_seed(captured[2], source))
+        binding = relative_tools.RelativeBackend(self.session._backend).project.binding(
+            source["path"], relative_tools.reference_for(captured[2]))
+        chart = chart_for(self.record, 4)
+        with patch("meteor_align.external_panorama.chart_from_pairs", return_value=chart) as seeded:
+            result = relative_tools.seed_result(self.session, captured, source["id"], binding, [[[1, 2]], [[3, 4]]],
+                                                lambda: False)
+        self.assertEqual(seeded.call_args.args[2:4], ([[1, 2]], [[3, 4]]))
+        self.assertNotIn("external_chart", relative_tools.capture(self.session)[2]["meteorcraft_ui"]["selected_reference"])
+        with self.session.edit():
+            self.assertTrue(relative_tools.apply(self.session, captured, *result))
+        after = relative_tools.capture(self.session)[2]
+        self.assertEqual(after["meteorcraft_ui"]["selected_reference"]["external_chart"], chart)
+        self.assertFalse(relative_tools.needs_seed(after, source))
+        anchored = {**captured[2], "groups": [{"id": source.get("group_id"), "anchor_id": source["id"]}]}
+        self.assertFalse(relative_tools.needs_seed(anchored, source))
+
     def test_gives_up_on_a_panorama_after_three_failed_fits(self):
         self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
         frames = [self.folder / f"frame{index}.tif" for index in range(5)]

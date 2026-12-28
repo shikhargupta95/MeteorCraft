@@ -235,6 +235,20 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
         model = dict(camera=self.photo, chart=chart)
         np.testing.assert_allclose(forward(self.points, model), expected, atol=.45)
 
+    def test_seeded_chart_grows_from_a_few_user_matched_stars(self):
+        with TemporaryDirectory() as folder:
+            record, expected = self.make_record(folder, 4)
+            targets, _ = external_peaks(record["image"], lambda: False, limit=2500)
+        size = np.asarray(record["size"], float)
+        pick = self.seeds[:8]
+        chart = panorama.seeded_chart(size, self.world[pick], expected[pick], targets, self.world, self.mag, self.hip, (4,))
+        self.assertTrue(chart["seeded"])
+        np.testing.assert_allclose(forward(self.points, dict(camera=self.photo, chart=chart)), expected, atol=.45)
+        with self.assertRaisesRegex(ValueError, "至少选择 6 对"):
+            panorama.seeded_chart(size, self.world[pick[:5]], expected[pick[:5]], targets, self.world, self.mag, self.hip, (4,))
+        with self.assertRaisesRegex(ValueError, "无法拟合"):
+            panorama.seeded_chart(size, self.world[pick], expected[np.roll(pick, 3)], targets, self.world, self.mag, self.hip, (4,))
+
     def test_too_few_stars_or_an_unrelated_sky_give_no_projection(self):
         size = np.array([960, 960])
         ids = np.arange(len(self.points))
@@ -310,3 +324,75 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
         self.assertIsNone(panorama._checked_photo_chart(record, model, unrelated, self.world, self.hip))
         self.assertIsNone(panorama._checked_photo_chart({**record, "size": [1, 1]}, model, pixels,
                                                         self.world, self.hip))
+
+    def saved_chart(self, record, chart, **flags):
+        return {**record, "external_chart": json.loads(json.dumps({**chart, **flags}))}
+
+    def test_mode_decides_when_stars_replace_the_catalog_check(self):
+        sentinel = ({"star_placed": True}, {"holdout_stars": 9, "holdout_p95_px": 1.})
+        with TemporaryDirectory() as folder:
+            record, _ = self.make_record(folder, 4)
+            _, _, chart = self.solve(record)
+            seeded, plain = self.saved_chart(record, chart, seeded=True), self.saved_chart(record, chart)
+            for mode, saved, fails, expect in (("auto", plain, True, ValueError), ("catalog", seeded, True, ValueError),
+                                               ("auto", seeded, True, sentinel), ("auto", seeded, False, None),
+                                               ("stars", plain, False, sentinel)):
+                with self.subTest(mode=mode, seeded=saved is seeded, catalog_fails=fails), \
+                        patch.object(panorama, "stars_frame", return_value=sentinel) as stars:
+                    saved = {**saved, "external_align_mode": mode}
+                    if fails:
+                        failing = patch.object(panorama, "verify_frame", side_effect=ValueError("rejected"))
+                    else:
+                        failing = patch.object(panorama, "verify_frame", wraps=panorama.verify_frame)
+                    with failing as strict:
+                        if expect is ValueError:
+                            with self.assertRaises(ValueError):
+                                self.solve(saved)
+                            stars.assert_not_called()
+                        else:
+                            model, quality, _ = self.solve(saved)
+                            self.assertEqual(stars.called, expect is not None)
+                            self.assertEqual(strict.called, mode != "stars")
+                            if expect is None:
+                                self.assertNotIn("star_placed", model)
+
+    def test_local_windows_shift_forward_and_scale_with_the_chart(self):
+        from meteor_align.stitch_meteor_layer import resized_model
+        with TemporaryDirectory() as folder:
+            record, _ = self.make_record(folder, 4)
+            _, _, chart = self.solve(record)
+        model = dict(camera=self.photo, chart=chart)
+        base = forward(self.points, model)
+        centre = base[0]
+        delta = np.zeros((6, 2))
+        delta[0] = [7, -4]
+        model["local"] = [dict(centre=centre.tolist(), scale=500 * .05, delta=delta.tolist())]
+        moved = forward(self.points, model) - base
+        np.testing.assert_allclose(moved[0], [7, -4], atol=1e-9)
+        np.testing.assert_allclose(moved[np.hypot(*(base - centre).T) > 900 * .05], 0, atol=1e-9)
+        double = [2 * chart["size"][0], 2 * chart["size"][1]]
+        bare = {k: v for k, v in model.items() if k != "local"}
+        np.testing.assert_allclose(forward(self.points, resized_model(model, double)) - forward(self.points, resized_model(bare, double)),
+                                   2 * moved, atol=.5)   # resize_chart's half-pixel convention moves points in the fade zone
+        self.assertEqual(model["local"][0]["scale"], 500 * .05)   # the original is untouched
+
+    def test_candidate_windows_replace_earlier_ones_and_add_their_held_out_stars(self):
+        from meteor_align.external_placer import Placement
+        chart = dict(kind=4, size=[960, 960], scale=640, center=[504, 463], pose=np.eye(3).tolist())
+        model = dict(camera=self.photo, chart=chart, star_placed=True, holdout=[dict(hip=0, source=[1, 1], target=[1, 1], predicted=[1, 1])],
+                     local=[dict(centre=[1, 1], scale=25., delta=np.zeros((6, 2)).tolist()),
+                            dict(centre=[2, 2], scale=25., delta=np.zeros((6, 2)).tolist(), candidate=True)])
+        stars = np.array([[100., 100.], [300., 200.], [500., 300.], [700., 400.]])
+        accepted = Placement(True, "gate", 20, .8, .02, np.zeros((6, 2)), np.array([400., 400.]), .05,
+                             (np.array([0, 2]), np.array([[1., 1.], [2., 2.]]), np.array([[1., 1.], [2., 2.]])))
+        accepted.coef[0], accepted.coef[1], accepted.coef[2] = [400, 400], [25, 0], [0, 25]
+        polygons = [np.array([[10., 10.], [20., 20.]])]
+        with patch.object(panorama, "_frame_stars", return_value=(stars, np.array([920, 660]))), \
+                patch.object(panorama, "_pano_stars", return_value=(stars, np.ones(4))), \
+                patch.object(panorama, "place", return_value=accepted), \
+                patch.object(panorama, "forward", side_effect=lambda xy, m: np.asarray(xy, float) + 1):
+            for _ in range(2):
+                placed = panorama.place_candidates("frame.tif", model, "pano.tif", polygons, lambda: False)
+        self.assertEqual(placed, [accepted])
+        self.assertEqual([bool(w.get("candidate")) for w in model["local"]], [False, True])
+        self.assertEqual([bool(r.get("candidate")) for r in model["holdout"]], [False, True, True])
