@@ -357,7 +357,7 @@ class ThemeUiTests(unittest.TestCase):
         page._toggle_external()
         buttons = (page.adopt_button, page.skip_ha, page.export_adopt, page.export_base, page.switch_canvas)
         self.assertEqual([button.text() for button in buttons],
-                         ["下一步：Hα（可选）", "跳过 Hα，前往流星", "采用底图并前往导出", "导出底图…", "使用素材拼接底图"])
+                         ["下一步：Hα（可选）", "跳过 Hα，前往流星", "采用底图并前往导出", "导出底图…", "使用应用拼接的底图"])
         self.assertEqual(page.step.text(), "已采用外部全景")
         self.assertEqual(page.hint.text(), "adopted.tiff")
 

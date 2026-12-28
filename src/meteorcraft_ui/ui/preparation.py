@@ -459,7 +459,7 @@ class PanoramaPreparation(QtCore.QObject):
         if switch_layout.indexOf(self.switch_canvas) < 0:
             switch_layout.addWidget(self.switch_canvas)
         self.switch_canvas.setVisible(bool(self._external_key))
-        self.switch_canvas.setText(tr("使用素材拼接底图") if external else tr("查看已采用的外部全景"))
+        self.switch_canvas.setText(tr("使用应用拼接的底图") if external else tr("查看已采用的外部全景"))
         self.switch_canvas.setEnabled(not busy)
         self.mode_card.setVisible(not external)
         self.photos_card.setVisible(not external)

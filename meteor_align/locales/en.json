@@ -290,7 +290,7 @@
  "使用当前构图已有的接缝，从原片补绘可见区域。": "Use the seams already in the current composition to repaint the visible area from the originals.",
  "使用手动指定的投影。": "Using the manually specified projection.",
  "使用本机 GPU 计算天空概率图；设备不可用时自动使用 CPU。": "Use this computer's GPU to compute the sky probability map; falls back to the CPU if no device is available.",
- "使用素材拼接底图": "Use Stitched Base",
+ "使用应用拼接的底图": "Use App-Stitched Base",
  "使用顶部连通天空候选，仍需独立星表验证": "Using top-connected sky candidates; independent catalog validation is still required",
  "依次点击素材和共同底图中的同一颗星，至少选 8 对并分散于重叠星场。滚轮缩放，Ctrl＋左键拖动。这里的误差只衡量相对匹配。": "Click the same star in the source image and in the common base image, one after the other. Pick at least 8 pairs spread across the overlapping star field. Scroll to zoom, Ctrl+left-drag to pan. The error shown here only measures the relative match.",
  "保存位置": "Save location",
