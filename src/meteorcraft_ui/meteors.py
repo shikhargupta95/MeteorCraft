@@ -177,7 +177,9 @@ class MeteorController(QtCore.QObject):
         self._change(self.session.set_manual_selection_parameters, source_id, patch)
 
     def start(self, kind):
-        if self.controller.busy:
+        if self.controller.busy:  # e.g. an auto-snapshot: tell the page, or it stays "working" with no job
+            self.window.set_meteor_task_result({"kind": kind, "state": "failed",
+                                               "message": tr("正在保存或载入，请稍后再试。")})
             return
         self.generation += 1
         self.pending = None
