@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QVBoxLayout,
 )
 
@@ -175,8 +175,6 @@ class SolverSettingsDialog(QDialog):
         for key, name, low, high in self._LENS_FIELDS:
             self._add_field(form, key, name, f"{low}–{high}", value=settings.get(key))
         self.sky_hint = QComboBox()
-        self.sky_hint.setEditable(True)
-        self.sky_hint.setInsertPolicy(QComboBox.NoInsert)
         self.sky_hint.setAccessibleName(tr("大致拍摄天区"))
         self.sky_hint.addItem(SKY_LABELS[UNKNOWN_SKY])
         self.sky_hint.addItems([SKY_LABELS[name] for name in REGIONS])
@@ -194,15 +192,11 @@ class SolverSettingsDialog(QDialog):
             self._saved_hint_option = tr("沿用已保存的提示：{label}", label=label)
             self.sky_hint.addItem(self._saved_hint_option)
             self.sky_hint.setCurrentIndex(self.sky_hint.count() - 1)
-        completer = QCompleter(self.sky_hint.model(), self.sky_hint)
-        completer.setCaseSensitivity(Qt.CaseInsensitive)
-        completer.setFilterMode(Qt.MatchContains)
-        self.sky_hint.setCompleter(completer)
         self.sky_hint.currentTextChanged.connect(self._clear_error)
         form.addRow(tr("大致拍摄天区（可选）"), self.sky_hint)
         layout.addLayout(form)
 
-        note = QLabel(tr("不知道拍向哪里也能开始。从列表选择常见天区（也可输入名称，如 m31）可缩小搜索范围，定位仍需通过星点验证。"))
+        note = QLabel(tr("不知道拍向哪里也能开始。从列表选择常见天区可缩小搜索范围，定位仍需通过星点验证。"))
         note.setWordWrap(True)
         note.setProperty("role", "caption")
         layout.addWidget(note)

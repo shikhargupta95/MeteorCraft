@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import QApplication, QDialog
 
 from meteorcraft_ui.backend.preparation import PreparationBackend
 from meteorcraft_ui.qt_runtime import prepare_qt
-from meteorcraft_ui.sky_hints import UNKNOWN_SKY
+from meteorcraft_ui.sky_hints import SKY_LABELS, UNKNOWN_SKY
 from meteorcraft_ui.ui.dialogs import SolverSettingsDialog
 
 
@@ -34,22 +34,9 @@ class SkyHintTests(unittest.TestCase):
         self.assertEqual(dialog.result(), QDialog.Accepted)
         return dialog.result_settings()
 
-    def test_unknown_name_error_names_the_valid_regions_and_the_typed_text(self):
+    def test_sky_region_is_a_dropdown_so_an_unlisted_name_cannot_be_typed(self):
         dialog = SolverSettingsDialog(self._settings({}))
-        dialog.sky_hint.setEditText("sirius")
-        dialog._confirm()
-        message = dialog._error.text()
-        self.assertIn("sirius", message)
-        self.assertIn("猎户座", message)
-        self.assertIn("m31", message)
-
-    def test_sky_region_suggests_matches_while_typing(self):
-        dialog = SolverSettingsDialog(self._settings({}))
-        completer = dialog.sky_hint.completer()
-        completer.setCompletionPrefix("银河")
-        shown = [completer.completionModel().index(row, 0).data() for row in range(completer.completionModel().rowCount())]
-        self.assertIn("冬季银河", shown)
-        self.assertIn("银河中心 / 人马座", shown)
+        self.assertFalse(dialog.sky_hint.isEditable())
 
     def test_automatic_mode_does_not_turn_defaults_into_hint(self):
         old = {"ra_deg": 0, "dec_deg": 0, "hint_search_enabled": True}
@@ -101,15 +88,11 @@ class SkyHintTests(unittest.TestCase):
         self.assertEqual(len(result["hint_regions"]), 4)
         self.assertEqual(result["hint_regions"][0], [84, 0])
 
-    def test_alias_and_unknown_typed_name(self):
+    def test_listed_m31_region_is_picked_from_the_list(self):
         dialog = SolverSettingsDialog(self._settings({}))
-        dialog.sky_hint.setEditText("东方")
-        dialog._confirm()
-        self.assertEqual(dialog.result_settings(), {})
-        self.assertFalse(dialog._error.isHidden())
-        dialog.sky_hint.setEditText("m31")
+        dialog.sky_hint.setCurrentIndex(dialog.sky_hint.findText(SKY_LABELS["M31 / 仙女座"]))
         result = self._settings({}, self._confirm(dialog))
-        self.assertEqual(result["sky_hint"], "m31")
+        self.assertEqual(result["sky_hint"], "M31 / 仙女座")
         self.assertEqual(result["hint_regions"], [[11, 41]])
 
     def test_explicit_advanced_coordinates_can_use_zero_origin(self):

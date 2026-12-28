@@ -205,7 +205,7 @@
  "不支持的内部底图投影": "Unsupported internal base image projection",
  "不支持的投影": "Unsupported projection",
  "不支持的项目格式或版本": "Unsupported project format or version",
- "不知道拍向哪里也能开始。从列表选择常见天区（也可输入名称，如 m31）可缩小搜索范围，定位仍需通过星点验证。": "You can start without knowing where the camera pointed. Picking a common sky region from the list (or typing a name such as m31) narrows the search; the result must still be verified against the stars.",
+ "不知道拍向哪里也能开始。从列表选择常见天区可缩小搜索范围，定位仍需通过星点验证。": "You can start without knowing where the camera pointed. Choosing a common sky region from the list narrows the search; the result must still be verified against the stars.",
  "不知道，自动识别": "Don't Know, Detect Automatically",
  "不足 30 颗拟合星或 12 颗保留星，不发布模型": "Fewer than 30 fit stars or 12 held-out stars; the model is not published",
  "不足两张重叠素材": "Fewer than two overlapping source images",
