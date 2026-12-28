@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from .edit_history import EditHistory, tracked
@@ -14,6 +15,7 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
+from .. import trace
 from ..backend.materials import Cancelled, Progress
 from ..backend.preparation import MODES, ROLES, inputs_current, mapping, panorama_mode
 from ..backend.project import ProjectBackend
@@ -135,6 +137,19 @@ def _last_page(project: dict) -> str:
     return page if page in _PAGES else _DEFAULT_PAGE
 
 
+def _caller():
+    """'file:line function' of the nearest caller outside this module, for the trace."""
+    try:
+        frame = sys._getframe(1)
+        here = frame.f_code.co_filename
+        while frame.f_code.co_filename == here:
+            frame = frame.f_back
+        code = frame.f_code
+        return "%s:%d %s" % (os.path.basename(code.co_filename), frame.f_lineno, code.co_name)
+    except Exception:
+        return "?"
+
+
 def snapshot_copy(value):
     """Copy a JSON-shaped project document ~2x faster than copy.deepcopy (no memo; other types fall back)."""
     kind = type(value)
@@ -218,6 +233,7 @@ class ProjectSession:
 
     @property
     def project(self) -> dict | None:
+        trace.event("session.project", caller=_caller())
         with self._mutex:
             active = self._active
             if active is None:
@@ -228,7 +244,8 @@ class ProjectSession:
             if review_for(project):
                 project = check_saved_meteors(project, active.path, self._backend)
                 project = with_review(project, {**review_for(project), **review_status(project, self._backend)})
-            snapshot = snapshot_copy(project)
+            with trace.scope("session.snapshot_copy"):  # not inside snapshot_copy: it recurses per node
+                snapshot = snapshot_copy(project)
             if active.dirty and isinstance(snapshot.get(_METADATA, {}), dict):
                 return _write_last_page(snapshot, active.last_page)
             return snapshot
@@ -245,7 +262,7 @@ class ProjectSession:
 
     @contextmanager
     def edit(self, *, importing=False):
-        with self._mutex:
+        with trace.scope("session.edit", importing=importing), self._mutex:
             active = self._active
             if active is None:
                 yield
@@ -264,7 +281,7 @@ class ProjectSession:
             return bool(self._active and self._active.history.future)
 
     def history_step(self, *, redo=False, busy=False):
-        with self._mutex:
+        with trace.scope("session.history_step", redo=redo, busy=busy), self._mutex:
             active = self._active
             if not active or busy or not active.history.move(active, redo):
                 return False
@@ -323,7 +340,7 @@ class ProjectSession:
             return dict(source_path=str(active.path), session_id=fence.session_id, _fence=fence)
 
     def capture_recovery_snapshot(self):
-        with self._mutex:
+        with trace.scope("session.capture_recovery_snapshot"), self._mutex:
             active = self._active
             revision = self.recovery_revision
             if revision is None:
@@ -1348,7 +1365,7 @@ class ProjectSession:
                 raise ProjectError(tr("无法打开项目：{error}", error=error)) from error
 
     def save(self) -> None:
-        with self._mutex:
+        with trace.scope("session.save"), self._mutex:
             active = self._active
             if active is None:
                 raise ProjectError(tr("请先打开或新建项目。"))
