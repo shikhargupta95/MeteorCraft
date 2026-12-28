@@ -68,7 +68,7 @@ class Base(unittest.TestCase):
 
 class JobTests(Base):
     def test_solve_reports_progress_and_the_result(self):
-        def solve(session, captured, group, cancelled, progress, processed_ids, counted):
+        def solve(session, captured, group, cancelled, progress, processed_ids, counted, force):
             progress("匹配中", 1, 2)
             processed_ids.append("a")
             return self.project, {}, [("a", "完成")]
@@ -79,6 +79,7 @@ class JobTests(Base):
         self.settle()
         self.assertFalse(self.controller.busy)
         self.assertEqual(self.actions.solve.call_args.args[2], "g")
+        self.assertIsNone(self.actions.solve.call_args.kwargs["force"])
         self.window._meteors.select.assert_called_once_with("a")
         self.assertIn("a · 完成", self.report.call_args.args[2])
         self.assertEqual(self.status(), "相对匹配已结束，请检查结果并保存工程。")

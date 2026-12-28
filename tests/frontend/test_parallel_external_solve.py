@@ -11,7 +11,7 @@ from meteorcraft_ui.application import relative_tools
 
 
 class ParallelExternalSolveTests(unittest.TestCase):
-    def run_solve(self, folder, saved_chart, camera_chart=False, streakless=(), drawn=(), pool_clear=()):
+    def run_solve(self, folder, saved_chart, camera_chart=False, streakless=(), drawn=(), pool_clear=(), marked=(), force=None):
         folder = Path(folder)
         image = folder / "base.tif"
         image.write_bytes(b"base")
@@ -48,10 +48,11 @@ class ParallelExternalSolveTests(unittest.TestCase):
               patch.object(external_panorama, "solve", return_value=({"chart": chart}, metrics, chart)) as serial,
               patch.object(stitch_meteor, "locate_candidates", return_value=[dict(id="serial")]) as locate,
               patch.object(meteor_detect, "detect", side_effect=detect),
+              patch.object(meteor_detect, "is_clear", side_effect=lambda source: source["id"] in marked),
               patch.object(performance, "workers", return_value=4),
               patch.object(parallel_align, "align", side_effect=align)):
             updated, _, outcomes = relative_tools.solve(SimpleNamespace(_backend=backend), (None, None, project),
-                                                        None, lambda: False)
+                                                        None, lambda: False, force=force)
         sources = {row["id"]: row for row in updated["sources"]}
         return sources, outcomes, pooled, [call.args[0] for call in serial.call_args_list], locate.call_count, paths
 
@@ -79,6 +80,17 @@ class ParallelExternalSolveTests(unittest.TestCase):
             self.assertNotIn("error", sources[name])
         self.assertEqual(dict(outcomes)["d"], "无流星候选 · 无需对齐")
         self.assertEqual([c["id"] for c in sources["b"]["stitch_alignment"]["candidates"]], ["pooled"])
+
+    def test_a_marked_frame_stays_out_of_the_pool_unless_forced(self):
+        with TemporaryDirectory() as folder:
+            sources, _, pooled, serial, _, paths = self.run_solve(folder, True, marked=("d",))
+        self.assertEqual((pooled, serial), (["a", "b", "c"], [str(paths["a"])]))  # no solve for "d", as in the loop
+        self.assertNotIn("stitch_alignment", sources["d"])
+        with TemporaryDirectory() as folder:
+            sources, _, pooled, serial, _, paths = self.run_solve(folder, True, marked=("d",), force="d")
+        self.assertEqual(pooled, ["a", "b", "c", "d"])
+        self.assertEqual(self.skippable["d"], False)
+        self.assertNotIn("no_candidates", sources["d"])
 
     def test_a_frame_the_user_drew_on_is_always_aligned(self):
         with TemporaryDirectory() as folder:
