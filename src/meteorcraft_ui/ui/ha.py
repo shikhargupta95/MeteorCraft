@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import (
 
 from . import ha_jobs
 from .ha_strip import HaStrip
+from .last_folder import SOURCE, remember, start_folder
 from .materials import detail_group
 from .motion import highlight, reduced_motion, reveal
 from .ha_view import HaCanvas, ManualPairsDialog, image_point, qimage
@@ -959,10 +960,12 @@ class HaPage(QWidget):
             self._use_preview("base")
 
     def _start_path(self):
-        return str(self._project.parent) if self._project else ""
+        return start_folder(SOURCE, self._project.parent if self._project else "")
 
     def _add_layers(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr("批量加入 Hα TIFF"), self._start_path(), TIFF_FILTER)
+        if paths:
+            remember(SOURCE, paths[0])
         self._import_layers(paths)
 
     def _import_layers(self, paths):
@@ -1149,6 +1152,7 @@ class HaPage(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, tr("选择与固定底图同尺寸的遮罩 TIFF"),
                                               self._start_path(), TIFF_FILTER)
         if path:
+            remember(SOURCE, path)
             self._set_setting("mask_path", str(Path(path).resolve()))
 
     def _base_job(self, message, operation, callback, *, base=None, partial=False):
