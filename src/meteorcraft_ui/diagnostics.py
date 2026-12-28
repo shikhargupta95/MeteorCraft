@@ -68,6 +68,9 @@ def capture_uncaught():
     if os.environ.get("METEOR_CACHE_ROOT"):
         try:
             faults = _native_faults()
+            from . import trace_qt  # every QThread and pool job starts a traced run
+
+            trace_qt.install()
         except (OSError, ValueError):
             pass
 

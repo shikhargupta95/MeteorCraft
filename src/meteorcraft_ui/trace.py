@@ -17,7 +17,7 @@ LIMIT = 8_000_000  # bytes; past this the file is rotated to trace.prev.log
 _lock = threading.Lock()
 _ids = itertools.count(1)
 _local = threading.local()
-_state = {"fd": None, "dir": None, "size": 0, "seq": 0, "t0": 0.0}
+_state = {"fd": None, "dir": None, "size": 0, "seq": 0, "t0": 0.0, "last": None, "repeats": 0}
 
 
 def start(directory):
@@ -30,7 +30,7 @@ def start(directory):
             os.replace(log, previous)
         # append-only, unbuffered: each line is one write that reaches the OS before the next statement runs
         _state.update(fd=os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644), dir=directory,
-                      size=0, seq=0, t0=time.monotonic())
+                      size=0, seq=0, t0=time.monotonic(), last=None, repeats=0)
         event("start", pid=os.getpid())
     except OSError:
         _state["fd"] = None
@@ -73,12 +73,20 @@ def event(name, **fields):
     if _state["fd"] is None:
         return
     try:
+        body = "%s %s %s %s" % (threading.current_thread().name, current() or "-", name,
+                                " ".join("%s=%s" % (key, _text(value)) for key, value in fields.items()))
         with _lock:
+            if body == _state["last"]:  # a polled call repeats the same line: count it, do not flood the file
+                _state["repeats"] += 1
+                return
+            now = (time.monotonic() - _state["t0"]) * 1000
+            lines = []
+            if _state["repeats"]:
+                lines.append("-  %.3f (previous line repeated %d more times)\n" % (now, _state["repeats"]))
             _state["seq"] += 1
-            line = "%d %.3f %s %s %s %s\n" % (
-                _state["seq"], (time.monotonic() - _state["t0"]) * 1000, threading.current_thread().name,
-                current() or "-", name, " ".join("%s=%s" % (key, _text(value)) for key, value in fields.items()))
-            data = line.encode("utf-8", "replace")
+            lines.append("%d %.3f %s\n" % (_state["seq"], now, body))
+            _state["last"], _state["repeats"] = body, 0
+            data = "".join(lines).encode("utf-8", "replace")
             os.write(_state["fd"], data)
             _state["size"] += len(data)
             rotate = _state["size"] > LIMIT

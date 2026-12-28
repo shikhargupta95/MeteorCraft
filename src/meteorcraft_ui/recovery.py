@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
 
+from . import trace
 from .application.processing_tasks import ProcessingThread
 from .application.project_package import package_path
 from .ui.recovery import RecoveryDialog
@@ -80,6 +81,7 @@ class RecoveryController(QtCore.QObject):
             self._recorded_revision = revision
             self._failed_revision = None
 
+    @trace.traced
     def _start(self, action, callback, *, loading=False, capturing=False):
         if self.controller.busy:
             return False

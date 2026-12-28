@@ -783,7 +783,7 @@ def run(session: ProjectSession, project: Path | None = None) -> int:
     from threading import Thread
     from meteor_align.formal_workspace import recover_workspaces
 
-    Thread(target=recover_workspaces, name="panorama-workspace-recovery", daemon=True).start()
+    Thread(target=trace.traced(recover_workspaces), name="panorama-workspace-recovery", daemon=True).start()
     app = create_application()
     app.setApplicationName("MeteorCraft")
     from . import __version__

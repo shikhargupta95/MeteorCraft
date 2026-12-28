@@ -65,6 +65,14 @@ class TraceTest(unittest.TestCase):
         self.assertTrue((Path(self.dir.name) / "trace.prev.log").is_file())
         self.assertLess(len(self.lines()), 40)
 
+    def test_a_polled_line_is_counted_not_repeated(self):
+        for _ in range(5):
+            trace.event("poll", state="idle")
+        trace.event("other")
+        text = "\n".join(self.lines())
+        self.assertEqual(text.count("poll state=idle"), 1)
+        self.assertIn("previous line repeated 4 more times", text)
+
     def test_without_start_nothing_breaks(self):
         trace.stop()
         trace.event("ignored")

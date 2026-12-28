@@ -140,8 +140,7 @@ class SkyMasks(QtCore.QObject):
         self.page.sky_retry_button.setVisible(failed)
         self.page.sky_actions.setVisible(failed)
 
-    @trace.traced
-    def refresh(self):
+    def refresh(self):  # polled every 500 ms while busy: only its project read is recorded, not a scope
         project = self.session.project or {}
         meta = project.get("meteorcraft_ui", {})
         base = meta.get("selected_reference") or {}
