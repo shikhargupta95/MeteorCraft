@@ -2813,5 +2813,10 @@
  "正在由所选星点拟合外部全景投影…": "Fitting the external panorama projection from the picked stars…",
  "已建立外部全景投影，请重新检查照片并保存工程。": "External panorama projection established. Check the photos again and save the project.",
  "外部全景上只有 {v0} 个窗口通过星点核对（至少需要 2 个，共尝试 {v1} 个）。": "Only {v0} windows passed the star check on the external panorama (at least 2 are needed; {v1} were tried).",
- "正在外部全景上逐窗口对星": "Matching stars window by window on the external panorama"
+ "正在外部全景上逐窗口对星": "Matching stars window by window on the external panorama",
+ "外部全景对星方式": "Meteor placement on external panorama",
+ "自动（默认）": "Automatic (default)",
+ "仅用星表核对": "Catalog check only",
+ "始终逐窗口对星": "Always match stars window by window",
+ "只有外部全景底图可以选择对星方式。": "Only an external panorama base has a placement mode."
 }
