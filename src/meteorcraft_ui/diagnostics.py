@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 import traceback
 
+from . import trace as recorder
+
 
 def record(category, error, trace=None):
     if not os.environ.get("METEOR_CACHE_ROOT"):
@@ -43,12 +45,17 @@ def stage(source, message):
 
 def _native_faults():
     """Python's fault trace goes to faults.log for the whole run; a trace left by a crash is moved into the
-    software log at the next start, so native crashes show which Python code they were in."""
+    software log at the next start, so native crashes show which Python code they were in, together with the
+    flight recorder's last events from that run."""
     from meteor_align.storage import logs_dir
 
     path = logs_dir() / "faults.log"
+    recorder.start(path.parent)  # first: this renames the previous run's trace.log to trace.prev.log
     if path.is_file() and path.stat().st_size:
         record(tr("原生崩溃"), path.read_text(encoding="utf-8", errors="replace")[-7000:])
+        tail = recorder.previous_tail(path.parent, 80)
+        if tail:  # its own record, so the length cap of one cannot cut into the other
+            record(tr("原生崩溃"), "last events before the crash:\n" + tail[-7000:])
     stream = path.open("w", encoding="utf-8")
     faulthandler.enable(stream, all_threads=True)
     return stream
@@ -77,3 +84,4 @@ def capture_uncaught():
         if faults is not None:
             faulthandler.disable()
             faults.close()
+            recorder.stop()

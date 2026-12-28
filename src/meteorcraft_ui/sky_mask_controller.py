@@ -7,6 +7,7 @@ from time import perf_counter, sleep
 from PyQt5 import QtCore, QtWidgets
 
 from .calibration_actions import CalibrationThread
+from . import trace
 from .ui.task_progress import TaskProgress
 
 
@@ -121,6 +122,8 @@ class SkyMasks(QtCore.QObject):
         else:
             self.foreground.clear()
 
+    @QtCore.pyqtSlot()
+    @trace.traced
     def retry(self):
         key = self.current_key()
         if self.failed != key or self.worker or self.controller.busy:
@@ -137,6 +140,7 @@ class SkyMasks(QtCore.QObject):
         self.page.sky_retry_button.setVisible(failed)
         self.page.sky_actions.setVisible(failed)
 
+    @trace.traced
     def refresh(self):
         project = self.session.project or {}
         meta = project.get("meteorcraft_ui", {})
@@ -221,6 +225,7 @@ class SkyMasks(QtCore.QObject):
         self.worker.start(QtCore.QThread.LowPriority)
         self.update_overlay()
 
+    @trace.traced
     def finished(self):
         worker = self.worker
         if worker is None or self.sender() is not worker:

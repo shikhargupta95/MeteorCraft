@@ -9,6 +9,7 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
 from .manual import scene_point, source_point
+from .. import trace
 from .motion import highlight
 from .panorama import ImageView
 from .theme import TOKENS
@@ -269,6 +270,7 @@ class _RegionPreview(W.QWidget):
         self._job.finished.connect(self._finished)
         self._job.start()
 
+    @trace.traced
     def _finished(self):
         job = self.sender()
         if job is not self._job:

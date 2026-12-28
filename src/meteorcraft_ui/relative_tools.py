@@ -9,6 +9,7 @@ from threading import Event, Lock
 from PyQt5 import QtCore, QtWidgets as W
 
 from .application import relative_tools as actions
+from . import trace
 from .backend.relative_tools import RelativeBackend, check_dependencies
 from .calibration_actions import CalibrationThread
 from .ui.calibration_actions import show_report
@@ -90,6 +91,7 @@ class RelativeTools(QtCore.QObject):
         self.window.set_processing_state(True, message=tr("正在停止，等待当前相对处理步骤结束…"), stopping=True)
 
     @QtCore.pyqtSlot()
+    @trace.traced
     def _finished(self):
         worker = self.worker
         if worker is None or self.sender() is not worker:
@@ -328,6 +330,7 @@ class RelativeTools(QtCore.QObject):
         except Exception as error:
             self.window.show_error(str(error))
 
+    @trace.traced
     def _solve_result(self, captured, result, processed_ids):
         project, dependencies, outcomes = result
         actions.apply(self.session, captured, project, dependencies)
