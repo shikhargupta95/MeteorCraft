@@ -64,9 +64,11 @@ class ThreadTests(Base):
         for operation, expected in ((lambda c: 5, (5, "")),
                                     (lambda c: (_ for _ in ()).throw(InterruptedError()), (None, "")),
                                     (lambda c: (_ for _ in ()).throw(OSError("读")), (None, "读"))):
-            job = ha_jobs.LivePreview(operation, self.folder)
+            relay = ha_jobs.LiveResult()
+            job = ha_jobs.LivePreview(operation, self.folder, relay)
+            self.assertIs(job.result, relay)  # the runnable must not own a QObject (it is freed on a pool thread)
             seen = []
-            job.result.finished.connect(lambda cancel, images, error: seen.append((images, error)))
+            relay.finished.connect(lambda cancel, images, error: seen.append((images, error)))
             job.run()
             self.assertEqual(seen, [expected])
 
