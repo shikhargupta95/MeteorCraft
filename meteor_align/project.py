@@ -151,6 +151,10 @@ def load_project_data(data, directory):
             matrix = np.asarray(item['matrix'], dtype=float)
             if matrix.shape != (3, 3) or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-12:
                 raise ValueError(tr('对齐矩阵无效'))
+        if item.get('no_candidates') is not None:
+            from .meteor_detect import is_clear
+            if not is_clear(item):
+                item.pop('no_candidates')  # the photo, the detector or the user's selection changed
         if item.get("stitch_migration_error") and item.get("stitch_alignment"):
             item.update(status="待处理", error=item["stitch_migration_error"])
             continue  # Retain source-space review evidence until this frame is repaired.

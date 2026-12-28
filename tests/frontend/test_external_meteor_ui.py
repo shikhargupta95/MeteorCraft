@@ -13,11 +13,12 @@ from PIL import ImageCms
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
 
-from meteor_align import auto_target_sky, external_panorama, target_sky
+from meteor_align import auto_target_sky, external_panorama, meteor_detect, target_sky
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import reference_actions, relative_tools
 from meteorcraft_ui.application.session import ProjectSession
 from meteorcraft_ui.qt_runtime import prepare_qt
+from meteorcraft_ui.ui.meteors import _status
 from meteorcraft_ui.ui.relative_tools import StitchReviewDialog
 from meteorcraft_ui.ui.window import MainWindow
 from tests.tempcache import cache_root
@@ -88,6 +89,7 @@ class ExternalMeteorUiTests(unittest.TestCase):
                              iccprofile=self.profile)
         self.session.apply_material_import(self.session.scan_materials(frames), "meteor", self.session.material_token)
         with patch("meteor_align.external_panorama.camera_chart", return_value=None), \
+                patch("meteor_align.meteor_detect.detect", return_value=dict(candidates=[dict(id="streak")])), \
                 patch("meteor_align.external_panorama.solve",
                       side_effect=external_panorama.NoProjection("no fit")) as solve:
             project, _, outcomes = relative_tools.solve(self.session, relative_tools.capture(self.session),
@@ -97,6 +99,39 @@ class ExternalMeteorUiTests(unittest.TestCase):
         errors = [source["error"] for source in project["sources"]]
         self.assertEqual(errors[:3], ["no fit"] * 3)
         self.assertTrue(all("3" in error for error in errors[3:]), errors)
+
+    def test_frames_without_streaks_are_not_aligned_and_are_not_waiting_for_it(self):
+        self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
+        frames = [self.folder / f"frame{index}.tif" for index in range(3)]
+        for index, path in enumerate(frames):
+            tifffile.imwrite(path, np.full((96, 96, 3), 1200 + index, np.uint16), photometric="rgb",
+                             iccprofile=self.profile)
+        self.session.apply_material_import(self.session.scan_materials(frames), "meteor", self.session.material_token)
+        with patch("meteor_align.external_panorama.camera_chart", return_value=None), \
+                patch("meteor_align.external_panorama.solve") as solve:
+            project, deps, outcomes = relative_tools.solve(self.session, relative_tools.capture(self.session),
+                                                           None, lambda: False)
+        solve.assert_not_called()
+        self.assertEqual([text for _, text in outcomes], ["无流星候选 · 无需对齐"] * 3)
+        self.assertTrue(all(meteor_detect.is_clear(source) and "error" not in source and "stitch_alignment" not in source
+                            for source in project["sources"]))
+        self.assertEqual(project["meteorcraft_ui"]["meteor_radiant"]["base"], self.record["image_signature"])
+        relative_tools.apply(self.session, relative_tools.capture(self.session), project, deps)
+        window = MainWindow()
+        controller = ProjectController(self.session, window)
+        try:
+            page = window._meteors
+            controller._refresh()
+            self.assertEqual(page.stitch_review_state(), ([], [], [], [], 0))
+            source = next(iter(page.sources.values()))
+            self.assertEqual(_status(page.frames[source["id"]], source)[0], "已检测 · 无候选 · 未对齐")
+        finally:
+            controller.recovery._timer.stop()
+            controller.reference_actions.sky_masks.stop()
+            window.allow_close = True
+            window.close()
+            window.deleteLater()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
     def test_ai_mask_route_alpha_and_manual_binding(self):
         record = self.record
