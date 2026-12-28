@@ -17,6 +17,7 @@ from .ui.item_hover import HoverMenu
 from .ui.motion import highlight
 from .ui.theme import apply_theme
 from .ui.appearance import saved_theme
+from .ui.last_folder import PROJECT, SOURCE, remember, start_folder
 from .ui.frames_prompt import MeteorFramesDialog
 from .ui.window import MainWindow, _collect_dropped_tiffs
 from .ui.language import create_application
@@ -236,9 +237,10 @@ class ProjectController(QtCore.QObject):
             return
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
             self.window, {"base": tr("导入底图照片"), "ha": tr("导入 Hα 照片"), "meteor": tr("导入流星照片")}[purpose],
-            str(self.session.path.parent), tr("TIFF 照片 (*.tif *.tiff)"),
+            start_folder(SOURCE, self.session.path.parent), tr("TIFF 照片 (*.tif *.tiff)"),
         )
         if paths:
+            remember(SOURCE, paths[0])
             self.import_materials(paths, purpose)
 
     @QtCore.pyqtSlot()
@@ -624,12 +626,13 @@ class ProjectController(QtCore.QObject):
         if not self._may_leave():
             return
         token = self._take_recovery_retirement()
-        folder = str(self.session.path.parent) if self.session.path else str(Path.home() / "Pictures")
+        folder = start_folder(PROJECT, self.session.path.parent if self.session.path else Path.home() / "Pictures")
         dialog = NewProjectDialog(self.window, default_directory=folder)
 
         def create(name: str, directory: str) -> None:
             try:
                 self.session.create(name, directory)
+                remember(PROJECT, directory)
                 self._first_save = (self.session.path if name == tr("未命名项目") and Path(directory) == Path(folder) else None)
             except ProjectError as error:
                 dialog.set_error(str(error))
@@ -646,9 +649,10 @@ class ProjectController(QtCore.QObject):
         self.recovery.choose_open()
 
     def choose_project_file(self) -> None:
-        folder = str(self.session.path.parent) if self.session.path else str(Path.home() / "Pictures")
+        folder = start_folder(PROJECT, self.session.path.parent if self.session.path else Path.home() / "Pictures")
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self.window, tr("打开项目"), folder, tr("MeteorCraft 工程 (*.mcproj)"))
         if path:
+            remember(PROJECT, path)
             self.open_project(path)
 
     def open_project(self, path: str | Path) -> bool:
@@ -735,7 +739,8 @@ class ProjectController(QtCore.QObject):
     def choose_meteor_folder(self) -> None:
         if self.busy or self.session.path is None:
             return
-        folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择流星照片文件夹"), str(self.session.path.parent))
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择流星照片文件夹"), start_folder(SOURCE, self.session.path.parent))
+        remember(SOURCE, folder)
         files = _collect_dropped_tiffs([Path(folder)]) if folder else []
         if files:
             self.import_materials(files, "meteor")

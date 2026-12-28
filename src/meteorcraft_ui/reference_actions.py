@@ -10,6 +10,7 @@ from .application.session import ProjectError
 from .backend.preparation import mapping
 from .calibration_actions import CalibrationThread
 from .ui.item_hover import HoverMenu
+from .ui.last_folder import SOURCE, remember, start_folder
 from .ui.panorama import PanoramaCanvas
 
 
@@ -379,8 +380,9 @@ class ReferenceActions(QtCore.QObject):
         if captured is None:
             return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self.window, tr("选择底图 TIFF（全景或单张照片）"), str(captured[1].parent), "TIFF (*.tif *.tiff)")
+            self.window, tr("选择底图 TIFF（全景或单张照片）"), start_folder(SOURCE, captured[1].parent), "TIFF (*.tif *.tiff)")
         if path:
+            remember(SOURCE, path)
             self._start(captured, tr("正在核对外部共同底图…"),
                         lambda cancelled: actions.inspect_image(self.session, path),
                         lambda record: self._apply(captured, record))
@@ -430,8 +432,9 @@ class ReferenceActions(QtCore.QObject):
         if captured is None or not self._external_reference(captured[2]):
             return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self.window, tr("选择共同底图 Pixel↔ICRS 模型 v3"), str(captured[1].parent), "JSON (*.json)")
+            self.window, tr("选择共同底图 Pixel↔ICRS 模型 v3"), start_folder(SOURCE, captured[1].parent), "JSON (*.json)")
         if path:
+            remember(SOURCE, path)
             self._start(captured, tr("正在核对共同底图天球模型…"),
                         lambda cancelled: actions.inspect_model(self.session, captured, path),
                         lambda result: self._confirm(captured, *result))
