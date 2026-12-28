@@ -258,6 +258,7 @@
  "任务已结束，但记录未保存：{error}": "The task ended, but its record was not saved: {error}",
  "任务总进度": "Overall task progress",
  "任务期间流星素材已变化，请重试。": "The meteor source images changed during the task. Try again.",
+ "正在保存或载入，请稍后再试。": "Saving or loading is in progress. Try again in a moment.",
  "任务未启动，请检查当前工程和素材状态。": "The task did not start. Check the current project and source images.",
  "任务未完成。": "The task did not finish.",
  "任务没有返回结果。": "The task returned no result.",
