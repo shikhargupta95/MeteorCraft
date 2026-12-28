@@ -1,6 +1,7 @@
 """Background work for the fixed-canvas Hα workspace."""
 
 from meteor_align.i18n import tr
+import logging
 from pathlib import Path
 from threading import Event
 
@@ -10,6 +11,9 @@ from PyQt5.QtCore import QObject, QRunnable, QThread, pyqtSignal
 from ..application.ha import project_signature
 from ..backend.ha_output import (_composition_options, _sampling_model, check_source, compose,
                                  export_layers, file_signature, resolve_base)
+
+
+log = logging.getLogger(__name__)
 
 
 class HaJob(QThread):
@@ -35,23 +39,25 @@ class HaJob(QThread):
         except InterruptedError:
             self.cancel.set()
         except Exception as error:
+            log.warning("Hα job failed", exc_info=True)
             self.error = str(error) or type(error).__name__
         finally:
             scratch_directory.reset(token)
 
 
-class _LiveResult(QObject):
+class LiveResult(QObject):
+    """Long-lived signal relay owned by the UI thread; a pool-thread QRunnable must never own a QObject."""
     finished = pyqtSignal(object, object, str)
 
 
 class LivePreview(QRunnable):
     """A replaceable render that leaves the active slider gesture interactive."""
-    def __init__(self, operation, files_dir):
+    def __init__(self, operation, files_dir, result):
         super().__init__()
         self.operation = operation
         self.files_dir = files_dir
         self.cancel = Event()
-        self.result = _LiveResult()
+        self.result = result
 
     def run(self):
         from meteor_align.ha_image import scratch_directory
@@ -62,6 +68,7 @@ class LivePreview(QRunnable):
         except InterruptedError:
             self.result.finished.emit(self.cancel, None, "")
         except Exception as error:
+            log.warning("Hα live preview failed", exc_info=True)
             self.result.finished.emit(self.cancel, None, str(error) or type(error).__name__)
         finally:
             scratch_directory.reset(token)
@@ -141,6 +148,7 @@ def register_layers(base_path, record, layers, cancelled, report, *, expected_ba
         except Exception as error:
             if cancelled():
                 break
+            log.warning("Hα layer %s failed to register", layer.get("path"), exc_info=True)
             update.update(status="failed", error=str(error) or type(error).__name__)
         check_base()
         updates.append(update)

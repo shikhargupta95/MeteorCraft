@@ -154,15 +154,16 @@ def _thumbnail_images(path, cancelled):
     return image(signal[..., None] * red), image(signal[..., None] * muted)
 
 
-class _ThumbnailResult(QObject):
+class ThumbnailResult(QObject):
+    """Long-lived signal relay owned by the UI thread; a pool-thread QRunnable must never own a QObject."""
     finished = pyqtSignal(object, object)
 
 
 class _ThumbnailRead(QRunnable):
-    def __init__(self, key, cancelled, stopped):
+    def __init__(self, key, cancelled, stopped, result):
         super().__init__()
         self.key = key
-        self.result = _ThumbnailResult()
+        self.result = result
         self.cancelled = cancelled
         self.stopped = stopped
 
@@ -197,6 +198,8 @@ class ThumbnailLoader(QObject):
         self._active = None
         self._stopped = Event()
         self.destroyed.connect(self._stopped.set)
+        self._result = ThumbnailResult(self)
+        self._result.finished.connect(self._finished, Qt.QueuedConnection)
 
     def get(self, key):
         if key in self._cache:
@@ -231,9 +234,7 @@ class ThumbnailLoader(QObject):
         key = self._pending.pop(0)
         cancel = Event()
         self._active = key, cancel
-        reader = _ThumbnailRead(key, cancel, self._stopped)
-        reader.result.finished.connect(self._finished, Qt.QueuedConnection)
-        QThreadPool.globalInstance().start(reader)
+        QThreadPool.globalInstance().start(_ThumbnailRead(key, cancel, self._stopped, self._result))
 
     @pyqtSlot(object, object)
     def _finished(self, key, images):

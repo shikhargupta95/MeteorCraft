@@ -289,6 +289,8 @@ class HaPage(QWidget):
         self._live_pool = QThreadPool(self)
         self._live_pool.setMaxThreadCount(1)
         self._live_cancel = None
+        self._live_result = ha_jobs.LiveResult(self)
+        self._live_result.finished.connect(self._live_preview_ready, Qt.QueuedConnection)
         self._build()
         self._sync()
 
@@ -1086,9 +1088,8 @@ class HaPage(QWidget):
             result = ha_jobs.render_preview(path, layers, settings, cancelled, record=record, want_detail=want_detail)
             return view, layers, result
 
-        job = ha_jobs.LivePreview(render, files_dir)
+        job = ha_jobs.LivePreview(render, files_dir, self._live_result)
         self._live_cancel = job.cancel
-        job.result.finished.connect(self._live_preview_ready, Qt.QueuedConnection)
         self._live_pool.start(job)
 
     def _cancel_live_preview(self):
