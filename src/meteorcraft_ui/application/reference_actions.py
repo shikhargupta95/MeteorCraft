@@ -210,7 +210,7 @@ def apply(session, captured, record, model=None):
                 return False
             if (record["flavor"] == previous.get("flavor") == "external" and model is None
                     and previous.get("external_chart") and {key: value for key, value in previous.items()
-                                                           if key != "external_chart"} == record):
+                                                           if key not in ("external_chart", "external_align_mode")} == record):
                 # Re-selecting the same file keeps its verified chart and all reviewed trails.
                 return False
             if (record["flavor"] == previous.get("flavor") == "desktop_stitch"
@@ -234,6 +234,33 @@ def apply(session, captured, record, model=None):
                                   if key != "clipped_confirmation"}
         active.changed()
         return True
+
+def set_align_mode(session, captured, mode):
+    """How an external panorama places meteors: auto (default), catalog (never by stars) or stars (always).
+
+    The mode is part of the base identity, so photos aligned under another mode are re-aligned."""
+    if mode not in ("auto", "catalog", "stars"):
+        raise ValueError(mode)
+    with session._mutex:
+        active = _check_current(session, captured)
+        if mapping(mapping(active.loaded.get(META)).get(FIELD)).get("flavor") != "external":
+            raise ProjectError(tr("只有外部全景底图可以选择对星方式。"))
+
+        def update(project):
+            metadata = dict(mapping(project.get(META)))
+            record = {key: value for key, value in mapping(metadata.get(FIELD)).items() if key != "external_align_mode"}
+            if mode != "auto":
+                record["external_align_mode"] = mode
+            metadata[FIELD] = record
+            return {**project, META: metadata}
+
+        if update(active.loaded) == active.loaded:
+            return False
+        active.original, active.loaded = update(active.original), update(active.loaded)
+        active.meteor_token = object()
+        active.changed()
+        return True
+
 
 def apply_internal_update(session, captured, new, sources, *, verified_inputs=()):
     """Publish a verified migration atomically, keeping original project paths intact."""

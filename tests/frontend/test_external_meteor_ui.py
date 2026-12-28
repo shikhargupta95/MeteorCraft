@@ -104,6 +104,22 @@ class ExternalMeteorUiTests(unittest.TestCase):
         anchored = {**captured[2], "groups": [{"id": source.get("group_id"), "anchor_id": source["id"]}]}
         self.assertFalse(relative_tools.needs_seed(anchored, source))
 
+    def test_align_mode_is_kept_on_the_base_and_makes_earlier_alignments_stale(self):
+        from meteor_align.stitch_meteor import base_identity
+        self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
+        field = lambda: relative_tools.capture(self.session)[2]["meteorcraft_ui"]["selected_reference"]
+        default = base_identity(field(), None, [])
+        self.assertEqual(default, base_identity(self.record, None, []))   # no key written for auto: old projects stay current
+        self.assertTrue(reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "stars"))
+        self.assertEqual(field()["external_align_mode"], "stars")
+        self.assertNotEqual(base_identity(field(), None, []), default)
+        self.assertFalse(reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "stars"))
+        with self.assertRaises(ValueError):
+            reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "sometimes")
+        self.assertTrue(reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "auto"))
+        self.assertNotIn("external_align_mode", field())
+        self.assertEqual(base_identity(field(), None, []), default)
+
     def test_gives_up_on_a_panorama_after_three_failed_fits(self):
         self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
         frames = [self.folder / f"frame{index}.tif" for index in range(5)]
@@ -173,7 +189,7 @@ class ExternalMeteorUiTests(unittest.TestCase):
                 ))
                 self.assertTrue(page.reference_button.isHidden())
                 self.assertEqual({action.text() for action in actions.menu.actions()}, {
-                    "重新进行星点对齐", "查看共同底图…", "导入共同底图天球模型…",
+                    "重新进行星点对齐", "查看共同底图…", "导入共同底图天球模型…", "外部全景对星方式",
                 })
                 self.assertTrue(page.canvas.go_panorama.isVisible())
                 page.canvas.go_panorama.click()

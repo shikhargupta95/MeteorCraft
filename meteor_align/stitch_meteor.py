@@ -75,7 +75,8 @@ def _check_signatures(deps):
 
 
 def base_identity(record, chart, deps):
-    return {"image": record["image_signature"], "chart": chart, "geometry": deps}
+    mode = record.get("external_align_mode")   # absent = auto, so projects saved before this key keep their alignment
+    return {"image": record["image_signature"], "chart": chart, "geometry": deps, **({"align_mode": mode} if mode else {})}
 
 
 def all_stitch_candidates_rejected(row):

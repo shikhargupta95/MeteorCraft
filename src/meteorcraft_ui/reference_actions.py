@@ -47,6 +47,13 @@ class ReferenceActions(QtCore.QObject):
         self.align = self.menu.addAction(tr("重新进行星点对齐"), lambda: controller.relative_tools.solve(None))
         self.model = self.menu.addAction(tr("导入共同底图天球模型…"), self.choose_model)
         self.view = self.menu.addAction(tr("查看共同底图…"), self.view_reference)
+        self.modes, self._mode_actions = self.menu.addMenu(tr("外部全景对星方式")), {}
+        group = QtWidgets.QActionGroup(self.modes)
+        for key, label in (("auto", tr("自动（默认）")), ("catalog", tr("仅用星表核对")), ("stars", tr("始终逐窗口对星"))):
+            action = self._mode_actions[key] = self.modes.addAction(label)
+            action.setCheckable(True)
+            group.addAction(action)
+            action.triggered.connect(lambda _, key=key: self.set_align_mode(key))
         self.menu.aboutToShow.connect(self._update_menu)
         self._update_key = None
         self._dismissed_key = None
@@ -201,6 +208,21 @@ class ReferenceActions(QtCore.QObject):
         available = self._external_reference(project) is not None
         self.model.setEnabled(available)
         self.view.setEnabled(available)
+        self.modes.setEnabled(selected.get("flavor") == "external")
+        self._mode_actions[selected.get("external_align_mode", "auto")].setChecked(True)
+
+    def set_align_mode(self, mode):
+        captured = self._capture()
+        if captured is None:
+            return
+        try:
+            changed = actions.set_align_mode(self.session, captured, mode)
+        except (ProjectError, ValueError) as error:
+            self.window.show_error(str(error))
+            return
+        if changed:
+            self.controller._refresh()
+            self.window.show_error("")
 
     def _capture(self):
         if self.controller.busy or self.session.path is None or self.window._meteors.block_manual_draft():
