@@ -64,6 +64,19 @@ class LoadTests(unittest.TestCase):
         self.assertNotIn('matrix', item)
         self.assertEqual('待对齐', item['status'])
 
+    def test_a_no_streaks_mark_lasts_until_the_photo_the_detector_or_a_drawn_selection_changes(self):
+        from meteor_align import meteor_detect
+        mark = lambda **extra: dict(id='a', path='a.tif', no_candidates=dict(
+            signature=store.signature(self.folder / 'a.tif'), version=meteor_detect.VERSION), **extra)
+        self.assertIn('no_candidates', self.load(mark())['sources'][0])
+        self.assertNotIn('no_candidates', self.load(mark(polygons=[SQUARE]))['sources'][0])
+        item = mark()
+        item['no_candidates']['version'] = 'older'
+        self.assertNotIn('no_candidates', self.load(item)['sources'][0])
+        stale = mark()
+        (self.folder / 'a.tif').write_bytes(b'edited')
+        self.assertNotIn('no_candidates', self.load(stale)['sources'][0])
+
     def test_unapproved_manual_calibration_and_a_missing_anchor_are_not_reused(self):
         reference = self.folder / 'base.tif'
         self.assertFalse(store.reusable(self.aligned(calibration=dict(mode='manual')), reference))

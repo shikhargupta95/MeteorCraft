@@ -972,6 +972,8 @@
  "已核验 TIFF。": "TIFF verified.",
  "已检查": "Checked",
  "已检测 · 无候选": "Detected · No Candidates",
+ "已检测 · 无候选 · 未对齐": "Detected · No Candidates · Not Aligned",
+ "无流星候选 · 无需对齐": "No meteor candidates · alignment not needed",
  "已求解的全景覆盖角度无效。": "The solved panorama coverage angle is invalid.",
  "已求解素材的投影覆盖范围无效。": "The projection coverage of the solved source images is invalid.",
  "已清理 {v0:,} 个文件 · {v1:,} 字节。": "Files deleted: {v0:,} · {v1:,} bytes.",

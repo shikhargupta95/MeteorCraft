@@ -5,12 +5,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from meteor_align import external_panorama, groups, parallel_align, performance, project as project_files, stitch_meteor
+from meteor_align import (external_panorama, groups, meteor_detect, parallel_align, performance, project as project_files,
+                          stitch_meteor)
 from meteorcraft_ui.application import relative_tools
 
 
 class ParallelExternalSolveTests(unittest.TestCase):
-    def run_solve(self, folder, saved_chart, camera_chart=False):
+    def run_solve(self, folder, saved_chart, camera_chart=False, streakless=(), drawn=(), pool_clear=()):
         folder = Path(folder)
         image = folder / "base.tif"
         image.write_bytes(b"base")
@@ -22,22 +23,31 @@ class ParallelExternalSolveTests(unittest.TestCase):
         if saved_chart:
             record["external_chart"] = chart
         project = dict(reference=str(image), meteorcraft_ui={"selected_reference": record},
-                       sources=[dict(id=name, path=str(path)) for name, path in paths.items()])
+                       sources=[dict(id=name, path=str(path), polygons=[[[0, 0], [1, 0], [1, 1]]] if name in drawn else [])
+                                for name, path in paths.items()])
         backend = SimpleNamespace(project=project_files, groups=groups, enabled=lambda *_: True)
         metrics = {"holdout_stars": 5, "holdout_p95_px": .5}
         pooled = []
+        self.skippable = {}
 
         def align(jobs, processes, check, done):
-            pooled.extend(key for key, _, _ in jobs)
+            pooled.extend(job[0] for job in jobs)
+            self.skippable = {job[0]: job[3] for job in jobs}
             done(len(jobs))
             return {"b": (({"chart": chart}, metrics, [dict(id="pooled")]), None),
-                    "c": (None, "too few shared stars")}  # "d" missing: the loop solves it serially
+                    "c": (None, "too few shared stars"),  # "d" missing: the loop solves it serially
+                    **{name: ({"no_candidates": dict(signature=[name], version="v")}, None) for name in pool_clear}}
+
+        def detect(path):
+            name = Path(path).stem
+            return dict(candidates=[] if name in streakless else [dict(id="streak")], input_signature=[name])
 
         with (patch.object(relative_tools, "RelativeBackend", return_value=backend),
               patch.object(external_panorama, "verified_chart", side_effect=lambda r: r.get("external_chart")),
               patch.object(external_panorama, "camera_chart", return_value=chart if camera_chart else None),
               patch.object(external_panorama, "solve", return_value=({"chart": chart}, metrics, chart)) as serial,
               patch.object(stitch_meteor, "locate_candidates", return_value=[dict(id="serial")]) as locate,
+              patch.object(meteor_detect, "detect", side_effect=detect),
               patch.object(performance, "workers", return_value=4),
               patch.object(parallel_align, "align", side_effect=align)):
             updated, _, outcomes = relative_tools.solve(SimpleNamespace(_backend=backend), (None, None, project),
@@ -56,6 +66,28 @@ class ParallelExternalSolveTests(unittest.TestCase):
         self.assertEqual(sources["c"]["error"], "too few shared stars")
         self.assertNotIn("stitch_alignment", sources["c"])
         self.assertEqual([name for name, _ in outcomes], ["a", "b", "c", "d"])
+
+    def test_a_frame_with_no_streaks_is_marked_instead_of_aligned(self):
+        with TemporaryDirectory() as folder:
+            sources, outcomes, pooled, serial, located, paths = self.run_solve(
+                folder, saved_chart=True, streakless=("d",), pool_clear=("a",))
+        self.assertEqual(serial, [])  # "a" was cleared by the pool, "d" by the detector before any solve
+        self.assertEqual(sources["a"]["no_candidates"], dict(signature=["a"], version="v"))
+        self.assertEqual(sources["d"]["no_candidates"], dict(signature=["d"], version=meteor_detect.VERSION))
+        for name in "ad":
+            self.assertNotIn("stitch_alignment", sources[name])
+            self.assertNotIn("error", sources[name])
+        self.assertEqual(dict(outcomes)["d"], "无流星候选 · 无需对齐")
+        self.assertEqual([c["id"] for c in sources["b"]["stitch_alignment"]["candidates"]], ["pooled"])
+
+    def test_a_frame_the_user_drew_on_is_always_aligned(self):
+        with TemporaryDirectory() as folder:
+            with patch.object(relative_tools, "_detect_for_stitch", return_value=[]):  # the drawn selection is not under test
+                sources, _, _, serial, _, paths = self.run_solve(folder, True, streakless=("a", "d"), drawn=("d",))
+        self.assertEqual(self.skippable, dict(a=True, b=True, c=True, d=False))
+        self.assertEqual(serial, [str(paths["d"])])  # "a" is marked in the loop, the drawn "d" is solved
+        self.assertIn("no_candidates", sources["a"])
+        self.assertNotIn("no_candidates", sources["d"])
 
     def test_first_frame_settles_the_chart_before_the_pool_starts(self):
         with TemporaryDirectory() as folder:
