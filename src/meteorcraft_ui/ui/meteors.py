@@ -842,7 +842,8 @@ class MeteorPage(QWidget):
         self.sky_retry_button = QPushButton(tr("重试生成遮罩"))
         self.sky_retry_button.hide()
         self.sky_whole_button = QPushButton(tr("整幅图像作为天空"))
-        self.sky_import_button = QPushButton(tr("导入天空遮罩…"))
+        self.sky_import_button = QPushButton(tr("导入天空遮罩…（即将推出）"))
+        self.sky_import_button.setEnabled(False)  # shortcut: toolbar import already works; wire this one when it is promoted
         toolbar.addWidget(self.sky_mask_button)
         self.import_button = _button(tr("导入流星照片"), self.import_requested.emit)
         self.compact_action = _button("", self.primary_action, role="primary")

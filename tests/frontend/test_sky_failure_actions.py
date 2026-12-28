@@ -29,6 +29,10 @@ class SkyFailureActionsTest(unittest.TestCase):
             self.assertFalse(page.sky_actions.isHidden())
             for button in (page.sky_whole_button, page.sky_import_button, page.sky_retry_button):
                 self.assertFalse(button.isHidden())
+            self.assertFalse(page.sky_import_button.isEnabled())
+            self.assertIn("即将推出", page.sky_import_button.text())
+            controller.reference_actions._set_busy(False)
+            self.assertFalse(page.sky_import_button.isEnabled())
             controller.recovery._timer.stop()
             window.allow_close = True
             window.close()

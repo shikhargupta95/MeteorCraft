@@ -56,7 +56,6 @@ class ReferenceActions(QtCore.QObject):
         page.switch_base_button.clicked.connect(self._switch_base)
         page.keep_base_button.clicked.connect(self._keep_base)
         page.sky_mask_button.clicked.connect(self._import_sky_mask)
-        page.sky_import_button.clicked.connect(self._import_sky_mask)
         page.sky_whole_button.clicked.connect(self._whole_sky_mask)
         page.stitch_review_requested.connect(lambda source_id, candidate_id: self.controller.relative_tools.review_stitch(source_id, candidate_id))
         page.alignment_requested.connect(lambda: self.controller.relative_tools.solve(None))
@@ -181,7 +180,6 @@ class ReferenceActions(QtCore.QObject):
         self.window._meteors.sky_mask_button.setEnabled(not busy)
         self.window._meteors.sky_retry_button.setEnabled(not busy)
         self.window._meteors.sky_whole_button.setEnabled(not busy)
-        self.window._meteors.sky_import_button.setEnabled(not busy)
         self._update_menu()
         self.button.setEnabled(not busy and self.session.path is not None
                                and any(action.isEnabled() for action in self.menu.actions()))
