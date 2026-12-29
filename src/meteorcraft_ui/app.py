@@ -793,6 +793,8 @@ def run(session: ProjectSession, project: Path | None = None) -> int:
     controller = ProjectController(session, window)
     app.aboutToQuit.connect(session.close)
     window.show()
-    if project is not None:
-        QtCore.QTimer.singleShot(0, lambda: controller.open_project(project))
+    from .reopen import Reopen
+    reopen = Reopen(controller)
+    if reopen.crashed or project is not None:
+        QtCore.QTimer.singleShot(0, lambda: reopen.start() or project is None or controller.open_project(project))
     return app.exec_()

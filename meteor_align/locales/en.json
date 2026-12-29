@@ -2812,5 +2812,7 @@
  "处理器核心": "Processor cores",
  "仅能效核": "Efficiency only",
  "全部核心": "All cores",
- "自动：软件在能效核上运行，繁重计算在性能核上的独立进程中运行，崩溃后自动重试。\n仅能效核：较慢，最稳定。\n全部核心：由系统分配，在部分电脑上可能崩溃，风险自负。": "Auto: the app runs on efficiency cores. Star matching and alignment run on performance cores in separate processes and are retried after a crash.\nEfficiency only: slower, most stable.\nAll cores: Windows decides. This may crash on some PCs; use at your own risk."
+ "自动：软件在能效核上运行，繁重计算在性能核上的独立进程中运行，崩溃后自动重试。\n仅能效核：较慢，最稳定。\n全部核心：由系统分配，在部分电脑上可能崩溃，风险自负。": "Auto: the app runs on efficiency cores. Star matching and alignment run on performance cores in separate processes and are retried after a crash.\nEfficiency only: slower, most stable.\nAll cores: Windows decides. This may crash on some PCs; use at your own risk.",
+ "软件意外退出后已重新打开，未保存的修改已恢复到新工程：{name}": "MeteorCraft closed unexpectedly and was reopened. Your unsaved changes were restored to a new project: {name}",
+ "软件意外退出后已重新打开工程。崩溃时正在进行的操作需重新开始。": "MeteorCraft closed unexpectedly and reopened your project. Start the operation that was running again."
 }
