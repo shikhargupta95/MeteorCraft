@@ -172,7 +172,10 @@ class _ExternalPreview(QtCore.QRunnable):
         except Exception as exc:
             error = str(exc)
         if not self.cancel.is_set():
-            self.signals.loaded.emit(self, image, error)
+            try:
+                self.signals.loaded.emit(self, image, error)
+            except RuntimeError:  # the app closed during the load; an error leaving run() would abort the process
+                pass
 
 
 class PanoramaPreparation(QtCore.QObject):
