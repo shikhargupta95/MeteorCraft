@@ -2,12 +2,18 @@
 
 from meteor_align.i18n import tr
 from pathlib import Path
+from time import monotonic
 
 from PyQt5 import QtCore, QtWidgets
 
 from .application.processing_tasks import ProcessingThread
 from .application.project_package import package_path
 from .ui.recovery import RecoveryDialog
+
+
+# A snapshot of a large project takes many seconds and blocks other edits, so it waits for a pause.
+PAUSE_SECONDS = 10
+LONGEST_WAIT_SECONDS = 120
 
 
 def _available_recovery_path(source: Path) -> Path:
@@ -33,10 +39,11 @@ class RecoveryController(QtCore.QObject):
         self.capturing = False
         self._recorded_revision = None
         self._failed_revision = None
+        self._waiting = None  # (revision, when it was made, when the first unsaved change was made)
         self._retirements = []
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(2500)
-        self._timer.timeout.connect(self._tick)
+        self._timer.timeout.connect(self._poll)
         self._timer.start()
         self._availability_timer = QtCore.QTimer(self)
         self._availability_timer.setInterval(300)
@@ -56,6 +63,20 @@ class RecoveryController(QtCore.QObject):
     def running(self):
         return self._worker is not None
 
+    def _poll(self):
+        if self._retirements or self._settled(monotonic()):
+            self._tick()
+
+    def _settled(self, now):
+        revision = self.session.recovery_revision
+        if revision is None or revision in (self._recorded_revision, self._failed_revision):
+            self._waiting = None
+            return False
+        if self._waiting is None or self._waiting[0] != revision:
+            self._waiting = revision, now, self._waiting[2] if self._waiting else now
+        _, changed, first = self._waiting
+        return now - changed >= PAUSE_SECONDS or now - first >= LONGEST_WAIT_SECONDS
+
     def _tick(self):
         if self.controller.busy or self.controller.tasks.running or QtWidgets.QApplication.activeModalWidget():
             return
@@ -65,6 +86,7 @@ class RecoveryController(QtCore.QObject):
             return
         revision = self.session.recovery_revision
         if revision is not None and revision not in (self._recorded_revision, self._failed_revision):
+            self._waiting = None
             self._start(self._capture, lambda value, error: self._captured(revision, value, error),
                         capturing=True)
 
@@ -114,6 +136,7 @@ class RecoveryController(QtCore.QObject):
             worker.deleteLater()
             if was_capturing:
                 self.controller.stitching.flush_mode()
+                self.controller.relative_tools.flush_choices()
             QtCore.QTimer.singleShot(0, self.controller.meteors.flush)
             QtCore.QTimer.singleShot(0, self.controller.exports.flush)
             self.finished.emit()

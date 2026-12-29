@@ -12,6 +12,7 @@ from .manual import validate_polygon
 from .preparation import changed_purposes
 from .project_package import read_document
 from .recovery import project_signature
+from .project_copy import snapshot_copy
 from .session import ProjectError
 from .regional_model_validation import validate_import
 
@@ -21,7 +22,7 @@ def capture(session):
         active = session._active
         if active is None:
             raise ProjectError(tr("请先打开或新建工程。"))
-        return active.material_token, active.path, deepcopy(active.loaded)
+        return active.material_token, active.path, snapshot_copy(active.loaded)
 
 
 def _check_current(session, captured):

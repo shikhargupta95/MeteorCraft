@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -22,6 +23,7 @@ class Controller(QtCore.QObject):
     def __init__(self):
         super().__init__()
         self.session, self.window, self.processing = MagicMock(), MagicMock(), MagicMock()
+        self.recovery = SimpleNamespace(capturing=False)
         self.busy = False
         self._refresh = MagicMock()
 
@@ -129,6 +131,25 @@ class JobTests(Base):
         self.actions.apply.assert_called_once_with(self.session, self.captured, "project", "deps")
         self.tools.select_candidate("a", "c", False)
         self.actions.set_candidate_selected.assert_called_once_with(self.session, self.captured, "a", "c", False)
+
+    def test_choices_made_during_a_snapshot_show_at_once_and_apply_after_it(self):
+        row = {"id": "c", "status": "accepted"}
+        self.window._meteors.frames = {"a": {"candidates": [row, {"id": "d", "status": "pending"}]}}
+        self.controller.busy = self.controller.recovery.capturing = True
+        for source_id, candidate_id, selected in (("a", "c", False), ("a", "d", True), ("a", "c", True), ("a", "c", False)):
+            self.tools.select_candidate(source_id, candidate_id, selected)
+        self.assertEqual(row["status"], "rejected")
+        self.assertEqual(self.errors(), [])
+        self.actions.set_candidate_selected.assert_not_called()
+        self.controller.busy = self.controller.recovery.capturing = False
+        self.actions.set_candidate_selected.side_effect = [ProjectError("轨迹已变化"), None]
+        self.tools.flush_choices()
+        self.assertEqual([call.args[2:] for call in self.actions.set_candidate_selected.call_args_list],
+                         [("a", "c", False), ("a", "d", True)])
+        self.controller._refresh.assert_called_once_with()
+        self.assertEqual(self.errors(), ["轨迹已变化"])
+        self.tools.flush_choices()
+        self.controller._refresh.assert_called_once_with()
 
     def test_preview_shows_the_dialog(self):
         self.actions.preview.return_value = ("pixels", ["a"], {})

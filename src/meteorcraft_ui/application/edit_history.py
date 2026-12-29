@@ -7,6 +7,8 @@ from functools import wraps
 import hashlib
 import json
 
+from .project_copy import snapshot_copy
+
 
 _MISSING = object()
 
@@ -42,7 +44,7 @@ class EditHistory:
         if self.recording:
             yield
             return
-        before = deepcopy([active.original, active.loaded])
+        before = snapshot_copy([active.original, active.loaded])
         self.recording = True
         try:
             yield
@@ -70,7 +72,7 @@ class EditHistory:
         if not source:
             return False
         reference, changes, _ = source[-1]
-        documents = deepcopy([active.original, active.loaded])
+        documents = snapshot_copy([active.original, active.loaded])
         if reference != reference_key(active.loaded):
             raise ValueError(tr("工程底图已更换，无法恢复旧底图上的编辑。"))
         try:

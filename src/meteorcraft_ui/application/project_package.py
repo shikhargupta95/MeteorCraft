@@ -14,6 +14,7 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from .. import __version__
 from .ha import remap_bindings as remap_ha_bindings
 from .package_checkpoint import CheckpointKeys
+from .project_copy import json_text
 
 
 _MANIFEST = {"format": "meteorcraft-project", "format_version": 1, "app_version": __version__}
@@ -63,7 +64,7 @@ def _register_path(paths, name, directory):
 
 
 def _json_bytes(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+    return json_text(value).encode("utf-8")
 
 
 def _map(value, path_value):

@@ -16,6 +16,7 @@ from threading import RLock
 from uuid import uuid4
 
 from ..backend.project import ProjectBackend
+from .project_copy import json_text
 from .project_lock import ProjectInUseError, ProjectLock
 from .project_package import read_document, read_package, write_package
 
@@ -60,8 +61,7 @@ def project_signature(path):
 
 
 def _checksum(value):
-    data = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(data.encode("ascii")).hexdigest()
+    return hashlib.sha256(json_text(value, canonical=True).encode("ascii")).hexdigest()
 
 
 def _plain(path, directory=False):
@@ -167,7 +167,7 @@ class RecoveryStore:
     def _write_slot(self, path, record):
         data = {key: value for key, value in record.items() if key != "checksum"}
         value = {**data, "checksum": _checksum(data)}
-        self._save(_plain(path), value)
+        self._save(_plain(path), value, encode=json_text)
         return value
 
     def _payload(self, row):
@@ -222,13 +222,13 @@ class RecoveryStore:
                     self._validate(row)
                     if project_signature(source) != snapshot["baseline"]:
                         raise ValueError(tr("原工程已变化，保留上次有效恢复资料。"))
-                    saved = self._write_slot(path, row)
+                    self._save(_plain(path), row, encode=json_text)  # already checksummed and validated above
                 except BaseException:
                     self._remove_payload(row)
                     raise
                 if last:
                     self._remove_payload(last)
-                return self._metadata(saved, False, tr("已记录未保存工程快照。"))
+                return self._metadata(row, False, tr("已记录未保存工程快照。"))
 
     def _metadata(self, row, can_restore, message):
         source = Path(row["source_path"])

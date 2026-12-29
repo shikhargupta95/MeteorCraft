@@ -32,6 +32,7 @@ from .preparation import (
     KINDS, changed_purposes, merge_processing,
     processing_inputs, processing_snapshot, role_changes,
 )
+from .project_copy import snapshot_copy
 from .project_lock import ProjectInUseError, ProjectLock
 from .project_package import package_path, read_package, require_package_path, stage_package
 from .recovery import RecoveryStore, SnapshotFence, project_signature, resolve_input_paths
@@ -133,20 +134,6 @@ def _last_page(project: dict) -> str:
     metadata = project.get(_METADATA)
     page = metadata.get("last_page") if isinstance(metadata, dict) else None
     return page if page in _PAGES else _DEFAULT_PAGE
-
-
-def snapshot_copy(value):
-    """Copy a JSON-shaped project document ~2x faster than copy.deepcopy (no memo; other types fall back)."""
-    kind = type(value)
-    if kind is dict:
-        return {key: snapshot_copy(item) for key, item in value.items()}
-    if kind is list:
-        return [snapshot_copy(item) for item in value]
-    if kind in (str, int, float, bool, type(None)):
-        return value
-    if kind is tuple:
-        return tuple(snapshot_copy(item) for item in value)
-    return copy.deepcopy(value)
 
 
 def _write_last_page(project: dict, page: str) -> dict:
@@ -328,7 +315,7 @@ class ProjectSession:
             revision = self.recovery_revision
             if revision is None:
                 return None
-            document = copy.deepcopy(_write_last_page(active.original, active.last_page))
+            document = snapshot_copy(_write_last_page(active.original, active.last_page))
             return {**self.recovery_retirement(), "revision": revision[1], "baseline": active.signature,
                     "document": document, "_files_dir": active.files_dir}
 
@@ -940,9 +927,11 @@ class ProjectSession:
         return input_snapshot(project, active.path, self._backend, active.export_settings["route"], active.export_settings)
 
     @staticmethod
-    def _export_key(settings, snapshot):
-        data = json.dumps([settings, snapshot], sort_keys=True, ensure_ascii=True, separators=(",", ":"))
-        return hashlib.sha256(data.encode("ascii")).hexdigest()
+    def _export_keys(snapshot, *settings):
+        """One key per settings value; the snapshot can be 40 MB, so it is encoded once."""
+        encode = json.JSONEncoder(sort_keys=True, separators=(",", ":")).encode
+        data = encode(snapshot)
+        return [hashlib.sha256(f"[{encode(value)},{data}]".encode("ascii")).hexdigest() for value in settings]
 
     @property
     def export_status(self) -> dict:
@@ -951,9 +940,7 @@ class ProjectSession:
             settings = active.export_settings if active else DEFAULT_SETTINGS
             route = settings["route"]
             snapshot = self._export_snapshot(active) if active else {}
-            key = self._export_key(settings, snapshot)
-            preview_options = {"route": route}
-            preview_key = self._export_key(preview_options, snapshot)
+            key, preview_key = self._export_keys(snapshot, settings, {"route": route})
             status = dict(**settings, status="idle", can_inspect=active is not None, can_preview=False,
                           can_export=False, message=tr("正在等待检查导出输入。") if active else tr("请先打开或新建项目。"),
                           items=output_items(route, meteor_layer_only=settings["meteor_layer_only"]),
@@ -1040,10 +1027,10 @@ class ProjectSession:
         if (any(request.get(key) != snapshot.get(key) for key in snapshot.keys() | {"ha"})
                 or (deps and not signatures_current(deps, self._backend.signature))):
             return unfinished(stale)
-        key = self._export_key(active.export_settings, snapshot)
+        key, preview_key = self._export_keys(snapshot, active.export_settings, {"route": active.export_settings["route"]})
         if "inspection" in result and active.export_settings == request["export_settings"]:
             active.export_inspection = dict(key=key, dependencies=deps, report=copy.deepcopy(result["inspection"]),
-                                            preview_key=self._export_key({"route":active.export_settings["route"]},snapshot))
+                                            preview_key=preview_key)
         if result["state"] != "completed":
             return unfinished(summary)
         if kind == "export_preview":

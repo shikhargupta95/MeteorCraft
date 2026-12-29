@@ -68,7 +68,7 @@ def _json_io_path(path):
     return Path(extended + absolute)
 
 
-def save_project(path, project):
+def save_project(path, project, encode=None):
     """同目录临时文件替换，避免半份 JSON 覆盖原项目。"""
     path = _json_io_path(Path(path))
     # Use a bounded name independent of the destination length and reserve it
@@ -77,7 +77,10 @@ def save_project(path, project):
     stream = temp.open('x', encoding='utf-8')
     try:
         with stream:
-            json.dump(project, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            if encode:
+                stream.write(encode(project))
+            else:
+                json.dump(project, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
         # Readers, antivirus or another writer can hold the old destination open for a second or two.
