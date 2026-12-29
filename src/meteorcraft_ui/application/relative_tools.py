@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from .calibration_actions import _check_current, capture, check_current
 from .preparation import PURPOSES, changed_purposes, role_changes
+from .project_copy import snapshot_copy
 from .session import ProjectError
 from ..backend.relative_tools import RelativeBackend, check_dependencies
 
@@ -109,7 +110,7 @@ def apply(session, captured, project, signatures=None):
 
 def set_candidate_selected(session, captured, source_id, candidate_id, selected):
     """The user's own choice; later radiant runs leave it alone."""
-    project = deepcopy(captured[2])
+    project = snapshot_copy(captured[2])
     source = source_for(project, source_id)
     candidates = (source.get("stitch_alignment") or {}).get("candidates") or ()
     candidate = next((item for item in candidates if item["id"] == candidate_id), None)
@@ -182,7 +183,7 @@ def set_radiant(session, captured, changes):
     `changes` replaces "user" (a typed [RA, Dec]; None returns to automatic) or "prefer" (the antipode pick).
     """
     from meteor_align import stitch_meteor
-    project = deepcopy(captured[2])
+    project = snapshot_copy(captured[2])
     record = project["meteorcraft_ui"]["selected_reference"]
     chart, _, geometry_deps = stitch_meteor.geometry(record)
     identity = stitch_meteor.base_identity(record, chart, geometry_deps)
@@ -201,7 +202,7 @@ def set_radiant(session, captured, changes):
 def set_radiant_tick(session, captured, index, ticked):
     """Select or drop one listed radiant's members, without solving again."""
     from meteor_align import meteor_radiant, stitch_meteor
-    project = deepcopy(captured[2])
+    project = snapshot_copy(captured[2])
     record = project["meteorcraft_ui"]["selected_reference"]
     stored = _stored_radiant(project, record)
     if not 0 <= index < len(stored.get("radiants") or ()):

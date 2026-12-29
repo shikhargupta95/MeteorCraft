@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from ..backend.preparation import mapping, material_role, panorama_mode
+from .project_copy import snapshot_copy
 from .manual import FIELDS as MANUAL_FIELDS, SIGNATURE_FIELD as MANUAL_SIGNATURE
 
 
@@ -20,7 +21,7 @@ _RESULT_FIELDS = {
 
 
 def processing_snapshot(project, backend, purpose, mode):
-    snapshot = copy.deepcopy(project)
+    snapshot = snapshot_copy(project)
     snapshot["sources"] = [
         source for source in snapshot["sources"] if backend.enabled(source, purpose)
     ]
