@@ -10,16 +10,15 @@ from .recovery import _available_recovery_path
 from .watch import REOPEN, SESSION
 
 
-class Reopen(QtCore.QObject):
+class Reopen:
     def __init__(self, controller):
-        super().__init__(controller)
         self.controller = controller
         self.file = Path(os.environ[SESSION]) if os.environ.get(SESSION) else None
         self.crashed = os.environ.pop(REOPEN, None) is not None
         self._written = None
         if self.file is None:
             return
-        self._timer = QtCore.QTimer(self)
+        self._timer = QtCore.QTimer()
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._note)
         if not self.crashed:
