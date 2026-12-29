@@ -249,6 +249,19 @@ class ExternalPanoramaMeteorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "无法拟合"):
             panorama.seeded_chart(size, self.world[pick], expected[np.roll(pick, 3)], targets, self.world, self.mag, self.hip, (4,))
 
+    def test_seeded_chart_is_a_rough_start_that_the_saved_chart_check_still_accepts(self):
+        with TemporaryDirectory() as folder:
+            record, expected = self.make_record(folder, 4)
+            _, _, chart = self.solve(record)
+        unit = max(.7, max(chart["size"]) / 1600)
+        rough = {**chart, "seeded": True, "image_signature": record["image_signature"],
+                 "verification": dict(training_stars=8, holdout_stars=6, holdout_median_px=2 * unit, holdout_p95_px=6 * unit)}
+        self.assertIsNotNone(panorama.verified_chart({**record, "external_chart": rough}))
+        strict = {**rough, "seeded": False}
+        self.assertIsNone(panorama.verified_chart({**record, "external_chart": strict}))
+        wild = {**rough, "verification": dict(rough["verification"], holdout_p95_px=9 * unit)}
+        self.assertIsNone(panorama.verified_chart({**record, "external_chart": wild}))
+
     def test_too_few_stars_or_an_unrelated_sky_give_no_projection(self):
         size = np.array([960, 960])
         ids = np.arange(len(self.points))

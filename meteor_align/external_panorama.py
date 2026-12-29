@@ -62,8 +62,9 @@ def verified_chart(record):
                 or not np.allclose(pose @ pose.T, np.eye(3), atol=1e-6)
                 or center.shape != (2,) or not np.isfinite(center).all()
                 or not np.isfinite(chart["scale"]) or chart["scale"] <= 0
-                or quality["training_stars"] < 12 or quality["holdout_stars"] < 5
-                or not 0 <= quality["holdout_median_px"] <= quality["holdout_p95_px"] <= 3 * _unit(size)):
+                or quality["training_stars"] < (6 if chart.get("seeded") else 12) or quality["holdout_stars"] < 5
+                # a seeded chart is a rough start for star registration, not a verified projection
+                or not 0 <= quality["holdout_median_px"] <= quality["holdout_p95_px"] <= (8 if chart.get("seeded") else 3) * _unit(size)):
             return None
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
@@ -627,13 +628,13 @@ def seeded_chart(size, world, pixels, targets, catalog, mag, hip, kinds=(5, 2, 1
     """Chart from a few user-matched stars: fit each family, grow on catalog stars, keep the best held-out one.
 
     Unlike discover() this trusts the seed, so growth uses wide radii on every peak (ICE/PTGui stars rank low).
-    The result is only a rough chart (it can be 100+ px off away from the seed stars); `stars_frame` refines it.
+    The result is only a rough chart (it can be 100+ px off away from the seed stars), judged by how well it
+    reproduces the picks; `stars_frame` refines it and is what verifies a frame.
     """
     size, unit = np.asarray(size, dtype=float), _unit(size)
     if len(world) < 6:
         raise ValueError(tr("请至少选择 6 对分布分散的同名星。"))
     tree, train = cKDTree(targets), hip % 4 != 0
-    held = np.flatnonzero(~train & (mag < 4.8))
     best = None
     for kind in kinds:
         chart, used = _fit(kind, size, world, pixels), set()
@@ -644,13 +645,12 @@ def seeded_chart(size, world, pixels, targets, catalog, mag, hip, kinds=(5, 2, 1
                 break
             used.update(j)
             chart = _fit(kind, size, catalog[ids[i]], targets[j], chart)
-        else:
-            free = np.array([k for k in range(len(targets)) if k not in used])
-            h, j, d = _pairs(chart, catalog[held], targets[free], cKDTree(targets[free]), 2.6 * unit)
-            if len(h) >= 8 and (best is None or np.median(d) < best[0]):
-                chart.update(fit_peak_indices=sorted(map(int, used)), verification=_quality(len(used), d), seeded=True)
-                best = np.median(d), chart
-    if best is None or best[0] > 1.55 * unit:
+        # the picks are the only independent evidence: how far the finished chart leaves them from where they were clicked
+        miss = np.linalg.norm(chart_pixels(world, chart) - pixels, axis=1)
+        if np.isfinite(miss).all() and (best is None or np.median(miss) < best[0]):
+            chart.update(fit_peak_indices=sorted(map(int, used)), verification=_quality(len(world) + len(used), miss), seeded=True)
+            best = np.median(miss), chart
+    if best is None or best[0] > 3 * unit:
         raise ValueError(tr("所选同名星无法拟合出可靠的外部全景投影，请重选分散且准确的星点。"))
     return best[1]
 
