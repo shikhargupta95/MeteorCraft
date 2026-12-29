@@ -133,6 +133,15 @@ def render_windows_icon(svg, ico):
         raise ValueError(f"Empty Windows icon: {ico}")
 
 
+def check_hugin(hugin, tools):
+    """The folder is not in git, so a new checkout has none; an installer without Hugin cannot stitch."""
+    missing = sorted(tool for tool in tools if not (hugin / "Hugin/bin" / f"{tool}.exe").is_file())
+    if not any((hugin / "System64").glob("*.dll")):
+        missing.append("System64/*.dll")
+    if missing:
+        raise ValueError(f"Hugin is incomplete in {hugin}: {', '.join(missing)}")
+
+
 def freeze(destination, rc=None, beta=None):
     if rc and beta:
         raise ValueError("A build is either a beta or a release candidate, not both")
@@ -211,6 +220,7 @@ def freeze(destination, rc=None, beta=None):
             raise ValueError(f"Hugin file differs from upstream: {source.name}")
         copy(source, dest)
     tools = set("autooptimiser checkpto cpclean cpfind enblend hugin_executor linefind nona pano_modify pano_trafo pto_gen celeste_standalone icpfind vig_optimize".split())
+    check_hugin(hugin, tools)
     for source in (hugin / "Hugin").rglob("*"):
         rel = source.relative_to(hugin / "Hugin")
         if not source.is_file():
