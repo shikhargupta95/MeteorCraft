@@ -27,6 +27,7 @@ from .exports import ExportController
 from .stitching import StitchController
 from .tasks import TaskController
 from .settings import SettingsController
+from .core_offer import CoreOffer
 from .recovery import RecoveryController
 from .reference_actions import install as install_reference_actions
 from .reference_calibration import install as install_reference_calibration
@@ -88,6 +89,7 @@ class ProjectController(QtCore.QObject):
         self.stitching = StitchController(self)
         self.settings = SettingsController(self)
         self.recovery = RecoveryController(self)
+        self.core_offer = CoreOffer(self)
         table = self.window._materials.table
         table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         table.customContextMenuRequested.connect(self._material_menu)
@@ -791,6 +793,8 @@ def run(session: ProjectSession, project: Path | None = None) -> int:
     controller = ProjectController(session, window)
     app.aboutToQuit.connect(session.close)
     window.show()
-    if project is not None:
-        QtCore.QTimer.singleShot(0, lambda: controller.open_project(project))
+    from .reopen import Reopen
+    reopen = Reopen(controller)
+    if reopen.crashed or project is not None:
+        QtCore.QTimer.singleShot(0, lambda: reopen.start() or project is None or controller.open_project(project))
     return app.exec_()

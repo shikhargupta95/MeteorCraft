@@ -121,9 +121,8 @@ class ParallelStarsTest(unittest.TestCase):
         with patch.object(parallel_stars, '_reader', None), \
              patch.object(parallel_stars.threading, 'Thread') as thread:
             parallel_stars._init(self.paths, os.getpid())
-            index, catalogue = parallel_stars._detect(1, None)
+            catalogue = parallel_stars._detect(1, None)
         thread.assert_called_once_with(target=parallel_stars._watch, args=(os.getpid(),), daemon=True)
-        self.assertEqual(index, 1)
         self.assertGreater(len(catalogue.xy), 100)
         self.assertFalse(parallel_stars._parent_gone(os.getpid())())
         child = subprocess.Popen([sys.executable, '-c', 'pass'])

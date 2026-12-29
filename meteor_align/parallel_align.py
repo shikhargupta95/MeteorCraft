@@ -1,19 +1,18 @@
 """Align meteor frames to an external base in several processes: plate solve, base check, candidates.
 
-Same process discipline as parallel_stars: spawn, a Windows job object, a parent watchdog, and
-PoolFailed for any pool-level failure so the caller can go serial. The base chart must already be
-verified, so every worker aligns against the same chart.
+worker_pool replaces crashed workers and keeps finished frames; PoolFailed means processes cannot run
+here, so the caller can go serial. The base chart must already be verified, so every worker aligns
+against the same chart.
 """
 import logging
-import multiprocessing
 import os
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from contextlib import contextmanager, nullcontext
-from types import SimpleNamespace
+from contextlib import contextmanager
 
-from .parallel_stars import PoolFailed, _watch
+from . import worker_pool
+from .parallel_stars import _watch
+from .worker_pool import PoolFailed
 
 JOB_BYTES = 1300 * 1024**2  # measured peak working set ~1.21 GB per frame (24 MP, CPU sky)
 _THREAD_LIMITS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
@@ -28,15 +27,15 @@ def _init(parent):
     sky_segment._gpu_failed = True  # one process owns the GPU; workers segment sky on the CPU
 
 
-def _align(key, path, record):
+def _align(path, record):
     from . import external_panorama, stitch_meteor
     never = lambda: False
     try:
         model, metrics, _ = external_panorama.solve(path, record, never, lambda _: None)
         candidates = stitch_meteor.locate_candidates(path, model, record["image"], never)
     except (ValueError, OSError) as error:
-        return key, None, str(error)
-    return key, (model, metrics, candidates), None
+        return None, str(error)
+    return (model, metrics, candidates), None
 
 
 @contextmanager
@@ -59,49 +58,14 @@ def align(jobs, processes, check=lambda: None, done=lambda count: None):
 
     `check` raises to cancel; that is never wrapped. `done(count)` reports progress in the parent.
     """
-    from .desktop_stitch import _WindowsJob
-    result, procs, ok, cancelled = {}, [], False, []
     log, started = logging.getLogger(__name__), time.perf_counter()
     try:
-        with (_WindowsJob() if os.name == "nt" else nullcontext()) as job:
-            with _single_threaded_children():
-                pool = ProcessPoolExecutor(processes, mp_context=multiprocessing.get_context("spawn"),
-                                           initializer=_init, initargs=(os.getpid(),))
-                pending = {pool.submit(_align, *row) for row in jobs}
-                # shortcut: _processes is private; spawn starts every worker on the first submit.
-                procs = list(pool._processes.values())
-            try:
-                if job:
-                    for p in procs:
-                        job.assign(SimpleNamespace(pid=p.pid, poll=lambda p=p: None if p.is_alive() else 0))
-                while pending:
-                    try:
-                        check()
-                    except BaseException:
-                        cancelled.append(True)
-                        raise
-                    finished, pending = wait(pending, timeout=.25, return_when=FIRST_COMPLETED)
-                    for future in finished:
-                        key, value, reason = future.result()
-                        result[key] = value, reason
-                    if finished:
-                        done(len(result))
-                ok = True
-            finally:
-                if not ok:
-                    for p in procs:
-                        p.kill()
-                pool.shutdown(wait=True, cancel_futures=True)
-    except PoolFailed:
-        raise
-    except Exception as error:
-        import cv2
-        if not cancelled and (isinstance(error, (OSError, RuntimeError, ValueError, ImportError, MemoryError, cv2.error))
-                              or type(error).__name__ == "BrokenProcessPool"):
-            reason = f"{error} (worker exit codes {[p.exitcode for p in procs]})"
-            log.info("meteor alignment pool failed after %.1fs, %d processes, %d jobs; going serial: %s",
-                     time.perf_counter() - started, processes, len(jobs), reason)
-            raise PoolFailed(reason) from error
+        with _single_threaded_children():
+            result = worker_pool.run([(key, _align, (path, record)) for key, path, record in jobs], processes,
+                                     _init, (os.getpid(),), check, done, suspect=lambda value: value[0] is None)
+    except PoolFailed as error:
+        log.info("meteor alignment pool failed after %.1fs, %d processes, %d jobs; going serial: %s",
+                 time.perf_counter() - started, processes, len(jobs), error)
         raise
     log.info("meteor alignment pool: %d processes, %d jobs, %.1fs", processes, len(jobs), time.perf_counter() - started)
     return result

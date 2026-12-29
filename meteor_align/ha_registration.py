@@ -13,7 +13,7 @@ import numpy as np
 import tifffile
 from scipy.spatial import cKDTree
 
-from . import analysis_cache, stitch_meteor
+from . import analysis_cache, cores, stitch_meteor
 from .centroids import native_star_tile
 from .image_input import validate_page
 from .performance import workers
@@ -53,12 +53,12 @@ def prepare_target(base_path, stitch_record=None, cancelled=lambda: False):
     return target
 
 
-def _parallel_tiles(tiles, count, cancelled):
+def _parallel_tiles(tiles, count, cancelled, mask=None):
     """Bound live tile copies and keep raster order independent of completion order."""
     chunks = []
     pending = {}
     try:
-        pool = ProcessPoolExecutor(max_workers=count)
+        pool = ProcessPoolExecutor(max_workers=count, **(dict(initializer=cores.pin, initargs=(mask,)) if mask else {}))
     except OSError:
         return None
     with pool:
@@ -99,11 +99,16 @@ def _catalog(pixels, cancelled, limit):
     count = workers(bytes_per_job=256*1024**2, limit=6) if tile_count >= 16 else 1
     chunks = None
     if count > 1:
-        try:
-            chunks = _parallel_tiles(tiles(), count, cancelled)
-        except BrokenProcessPool:
-            # Restricted or low-resource Windows sessions can deny process creation.
-            check(cancelled)
+        for mask, _ in cores.attempts():
+            try:
+                chunks = _parallel_tiles(tiles(), count, cancelled, mask)
+                break
+            except Exception as error:
+                # A crashed worker is replaced. Restricted or low-resource Windows sessions can deny
+                # process creation and end up serial. Any error on a fast core is checked on another.
+                check(cancelled)
+                if not isinstance(error, BrokenProcessPool) and not cores.is_fast(mask):
+                    raise
     if chunks is None:
         chunks = [native_star_tile(*tile) for tile in tiles()]
     check(cancelled)

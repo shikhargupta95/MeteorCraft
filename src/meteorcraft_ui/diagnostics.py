@@ -32,6 +32,7 @@ def record(category, error, trace=None):
 
 
 _last_stage = [None]
+native_crash_last_run = False
 
 
 def stage(source, message):
@@ -48,7 +49,10 @@ def _native_faults():
 
     path = logs_dir() / "faults.log"
     if path.is_file() and path.stat().st_size:
-        record(tr("原生崩溃"), path.read_text(encoding="utf-8", errors="replace")[-7000:])
+        text = path.read_text(encoding="utf-8", errors="replace")
+        global native_crash_last_run
+        native_crash_last_run = "access violation" in text  # the log also holds system errors that were handled
+        record(tr("原生崩溃"), text[-7000:])
     stream = path.open("w", encoding="utf-8")
     faulthandler.enable(stream, all_threads=True)
     return stream

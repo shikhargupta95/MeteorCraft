@@ -69,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
             cache_root = ROOT / ".cache"
         os.environ["METEOR_CONFIG_HOME"] = str(config_home)
         os.environ["METEOR_CACHE_ROOT"] = str(cache_root)
+        if not args.check:
+            from meteor_align import cores
+            cores.pin_app()
         from meteor_align.i18n import saved_language
         if language := saved_language(config_home):
             os.environ["METEOR_LANG"] = language

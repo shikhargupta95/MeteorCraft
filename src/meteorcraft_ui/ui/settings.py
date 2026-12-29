@@ -292,6 +292,16 @@ class SettingsPage(QWidget):
         self.star_processes.setToolTip(tr("省资源模式下只使用 1 个进程。"))
         self.star_processes.currentIndexChanged.connect(self._changed)
         form.addRow(_field_label(tr("星点检测进程数")), self.star_processes)
+        self.core_label = _field_label(tr("处理器核心"))
+        self.core_use = QComboBox()
+        self.core_use.setObjectName("settingsValue")
+        self.core_use.setAccessibleName(tr("处理器核心"))
+        for text, value in ((tr("自动（推荐）"), "split"), (tr("仅能效核"), "efficiency"), (tr("全部核心"), "all")):
+            self.core_use.addItem(text, value)
+        self.core_use.setToolTip(tr("自动：软件在能效核上运行，繁重计算在性能核上的独立进程中运行，崩溃后自动重试。\n"
+                                    "仅能效核：较慢，最稳定。\n全部核心：由系统分配，在部分电脑上可能崩溃，风险自负。"))
+        self.core_use.currentIndexChanged.connect(self._changed)
+        form.addRow(self.core_label, self.core_use)
         self.star_limit = label("—", "numeric")
         self.star_limit.setToolTip(tr("本机核心数，以及按当前可用内存可同时运行的进程数"))
         form.addRow(_field_label(tr("本机并行上限")), self.star_limit)
@@ -382,12 +392,13 @@ class SettingsPage(QWidget):
             "star_processes": self.star_processes.currentData(),
             "gpu_sky": self.gpu_sky.isChecked(),
             "diagnostic_logging": self.diagnostic_logging.isChecked(),
+            "core_use": self.core_use.currentData(),
             "cache_mb": self.storage["cache"].limit.value(),
             "logs_mb": self.storage["logs"].limit.value(),
         }
 
     def set_settings(self, record, preserve_draft=False):
-        record = {"gpu_sky": True, "star_processes": "auto", "diagnostic_logging": False, **record}
+        record = {"gpu_sky": True, "star_processes": "auto", "diagnostic_logging": False, "core_use": "split", **record}
         current = self.values()
         draft = {key: current[key] for key, value in self._saved.items() if current[key] != value}
         self._saved = {key: record[key] for key in current}
@@ -398,6 +409,9 @@ class SettingsPage(QWidget):
         self.modes[self._mode].setChecked(True)
         self.gpu_sky.setChecked(values["gpu_sky"])
         self.diagnostic_logging.setChecked(values["diagnostic_logging"])
+        self.core_use.setCurrentIndex(self.core_use.findData(values["core_use"]))
+        for item in (self.core_label, self.core_use):
+            item.setVisible(bool(record.get("mixed_cores")))
         # workers() leaves one core free; keep an oversized saved value so loading never looks edited.
         self.workers.setRange(1, max(record["cores"] - 1, values["max_workers"], 1))
         self.workers.setValue(values["max_workers"])
@@ -454,6 +468,7 @@ class SettingsPage(QWidget):
         self.workers.setVisible(custom)
         self.workers.setEnabled(loaded and not busy and custom)
         self.star_processes.setEnabled(loaded and not busy and self._mode != "eco")
+        self.core_use.setEnabled(loaded and not busy)
         for card in self.storage.values():
             card.set_access(loaded, busy)
             card.calculate.setEnabled(loaded and not self._worker_busy and not self._project_busy)

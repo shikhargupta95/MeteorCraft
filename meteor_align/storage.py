@@ -22,10 +22,10 @@ MIB = 1024 ** 2
 CACHE_FOLDERS = {"cache": "backend", "logs": "backend-logs"}
 DEFAULT_CACHE_MB = (PROJECT_CACHE_LIMIT + MIB - 1) // MIB
 REPARSE_POINT = 0x400
-EDITABLE_SETTINGS = frozenset(("performance_mode", "max_workers", "star_processes", "gpu_sky", "wheel_detail", "press_loupe", "diagnostic_logging", "cache_mb", "logs_mb"))
+EDITABLE_SETTINGS = frozenset(("performance_mode", "max_workers", "star_processes", "gpu_sky", "wheel_detail", "press_loupe", "diagnostic_logging", "core_use", "cache_mb", "logs_mb"))
 _DEFAULT_SETTINGS = dict(cache_mb=DEFAULT_CACHE_MB, logs_mb=200, performance_mode="auto", max_workers=4, star_processes="auto",
                          gpu_sky=True, wheel_detail=True, press_loupe=True,
-                         diagnostic_logging=False)
+                         diagnostic_logging=False, core_use="split")
 
 
 class CacheSpaceError(ValueError):
@@ -81,6 +81,8 @@ def _validate_config(value, *, legacy=False):
         raise ValueError(tr("GPU 天空分割设置必须为布尔值。"))
     if type(value["diagnostic_logging"]) is not bool:
         raise ValueError(tr("详细运行记录设置必须为布尔值。"))
+    if value["core_use"] not in ("split", "efficiency", "all"):
+        raise ValueError(tr("未知处理器核心设置。"))
     if value["performance_mode"] not in ("auto", "eco", "custom"):
         raise ValueError(tr("未知性能模式。"))
     if type(value["max_workers"]) is not int or value["max_workers"] < 1:
