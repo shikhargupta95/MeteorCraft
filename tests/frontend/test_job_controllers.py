@@ -21,7 +21,7 @@ class Controller(QtCore.QObject):
     def __init__(self):
         super().__init__()
         self.session, self.window = MagicMock(), MagicMock()
-        for name in ("processing", "tasks", "meteors", "exports", "stitching"):
+        for name in ("processing", "tasks", "meteors", "exports", "stitching", "relative_tools"):
             setattr(self, name, MagicMock())
         self.tasks.running = False
         self.window._meteors.block_manual_draft.return_value = False
@@ -300,6 +300,22 @@ class RecoveryTests(Base):
         self.assertEqual(self.store.write.call_count, 2)
         self.assertIn("自动快照未保存", self.shown()[-1])
         self.controller.stitching.flush_mode.assert_called()
+
+    def test_snapshot_waits_for_a_pause_but_not_forever(self):
+        settled = self.recovery._settled
+        self.session.recovery_revision = 1
+        self.assertFalse(settled(0))
+        self.assertFalse(settled(9))
+        self.assertTrue(settled(10))
+        for second in range(0, 120, 5):  # a change every five seconds
+            self.session.recovery_revision += 1
+            self.assertFalse(settled(second), second)
+        self.session.recovery_revision += 1
+        self.assertTrue(settled(120))
+        self.recovery._recorded_revision = self.session.recovery_revision
+        self.assertFalse(settled(500))
+        self.session.recovery_revision += 1
+        self.assertFalse(settled(501))
 
     def test_retirements_are_queued_while_busy(self):
         done = []

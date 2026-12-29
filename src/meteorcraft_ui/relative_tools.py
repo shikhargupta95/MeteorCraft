@@ -36,6 +36,7 @@ class RelativeTools(QtCore.QObject):
         self.page = self.window._materials
         self.worker = None
         self._dialog_cancelled = None
+        self._pending_choices = {}
         self.window.cancel_processing_requested.connect(self.cancel)
 
     def _capture(self):
@@ -231,11 +232,31 @@ class RelativeTools(QtCore.QObject):
             self.window.show_error(str(error))
 
     def select_candidate(self, source_id, candidate_id, selected):
+        if self.controller.recovery.capturing:  # an automatic snapshot is being saved; apply the choice after it
+            self._pending_choices[source_id, candidate_id] = selected
+            for item in self.window._meteors.frames.get(source_id, {}).get("candidates", []):
+                if item.get("id") == candidate_id:
+                    item["status"] = "accepted" if selected else "rejected"
+            return
         try:
             actions.set_candidate_selected(self.session, self._capture(), source_id, candidate_id, selected)
             self.controller._refresh()
         except Exception as error:
             self.window.show_error(str(error))
+
+    def flush_choices(self):
+        choices, self._pending_choices = self._pending_choices, {}
+        if not choices:
+            return
+        message = ""
+        for (source_id, candidate_id), selected in choices.items():
+            try:
+                actions.set_candidate_selected(self.session, self._capture(), source_id, candidate_id, selected)
+            except Exception as error:
+                message = str(error)
+        self.controller._refresh()
+        if message:
+            self.window.show_error(message)
 
     def _formal_pair(self):
         from meteor_align.formal_meteor_export import export_pair, plan_export
