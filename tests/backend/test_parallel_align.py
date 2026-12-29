@@ -32,7 +32,7 @@ class ParallelAlignTests(unittest.TestCase):
             parallel_align.align([("a", "a.tif", record), ("b", "b.tif", record)], 2, check)
 
     def test_pool_failure_logs_the_reason_for_going_serial(self):
-        with patch.object(parallel_align, "ProcessPoolExecutor", side_effect=OSError("no more processes")), \
+        with patch.object(parallel_align.worker_pool, "ProcessPoolExecutor", side_effect=OSError("no more processes")), \
                 self.assertLogs("meteor_align.parallel_align", "INFO") as logs, \
                 self.assertRaises(parallel_align.PoolFailed):
             parallel_align.align([("a", "a.tif", {}), ("b", "b.tif", {})], 2)

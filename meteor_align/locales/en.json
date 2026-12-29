@@ -2804,5 +2804,13 @@
  "另一台相机也拍到了这条流星。此标记不会改变勾选；若两条都勾选，合成图中可能出现轻微重影。": "The other camera caught this meteor too. This note does not change your ticks; if both are ticked, the blend may show it slightly doubled.",
  "已有 3 张照片无法在这张外部全景上定位投影，本张已跳过。": "Skipped: 3 photos could not be placed on this uploaded panorama.",
  "按相机记录的焦距拼接（NLST 等对齐困难时选用）": "Stitch with the camera's recorded focal length (for panoramas that are hard to align, such as NLST)",
- "保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。": "Keeps the focal length recorded in the photos so stars sit at their true angles, which helps meteors align. Stitching error rises slightly. Ticking this re-solves the panorama."
+ "保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。": "Keeps the focal length recorded in the photos so stars sit at their true angles, which helps meteors align. Stitching error rises slightly. Ticking this re-solves the panorama.",
+ "未知处理器核心设置。": "Unknown processor core setting.",
+ "工作进程反复崩溃，任务已停止，软件和工程不受影响。": "Worker processes kept crashing, so the task was stopped. The app and your project are not affected.",
+ "改用能效核？": "Use efficiency cores only?",
+ "性能核上的处理多次崩溃，或软件上次运行时崩溃。\n\n仅使用能效核处理速度较慢，但可能避免再次崩溃。可随时在“设置 › 性能”中改回。": "Work on the performance cores crashed repeatedly, or the app crashed last time.\n\nUsing only the efficiency cores is slower but may prevent more crashes. You can change this at any time in Settings › Performance.",
+ "处理器核心": "Processor cores",
+ "仅能效核": "Efficiency only",
+ "全部核心": "All cores",
+ "自动：软件在能效核上运行，繁重计算在性能核上的独立进程中运行，崩溃后自动重试。\n仅能效核：较慢，最稳定。\n全部核心：由系统分配，在部分电脑上可能崩溃，风险自负。": "Auto: the app runs on efficiency cores. Star matching and alignment run on performance cores in separate processes and are retried after a crash.\nEfficiency only: slower, most stable.\nAll cores: Windows decides. This may crash on some PCs; use at your own risk."
 }
