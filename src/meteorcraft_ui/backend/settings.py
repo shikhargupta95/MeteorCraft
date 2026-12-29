@@ -10,9 +10,10 @@ from .project import ProjectBackend
 class SettingsBackend:
     def __init__(self, backend_root: Path | str):
         backend = ProjectBackend(backend_root)
-        modules = backend._verified_imports(("storage", "performance"))
+        modules = backend._verified_imports(("storage", "performance", "cores"))
         self.storage = modules["storage"]
         self.performance = modules["performance"]
+        self.processor = modules["cores"]
 
     def _describe(self, value):
         return {**{key: value[key] for key in self.storage.EDITABLE_SETTINGS},
@@ -21,7 +22,8 @@ class SettingsBackend:
                 "cache_limit_bytes": self.storage.PROJECT_CACHE_LIMIT,
                 "cache_limit_mib": self.storage.DEFAULT_CACHE_MB,
                 "effective_workers": self.performance.workers(), "cores": self.performance.machine_limits()[0],
-                "star_choices": self.performance.star_choices(), "busy": self.storage.is_busy()}
+                "star_choices": self.performance.star_choices(), "busy": self.storage.is_busy(),
+                "mixed_cores": self.processor.layout() is not None}
 
     def load(self):
         return self._describe(self.storage.config())
@@ -29,7 +31,10 @@ class SettingsBackend:
     def save(self, patch):
         if not isinstance(patch, dict) or set(patch) - self.storage.EDITABLE_SETTINGS:
             raise ValueError(tr("无法识别或修改该设置。"))
-        return self._describe(self.storage.save_config(patch))
+        saved = self.storage.save_config(patch)
+        if "core_use" in patch:
+            self.processor.pin_app()
+        return self._describe(saved)
 
     def diagnostic_log(self, destination):
         if Path(destination).resolve().is_relative_to(self.storage.logs_dir()):
