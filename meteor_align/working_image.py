@@ -46,20 +46,22 @@ def prepare_working_image(source, destination):
         if not np.array_equal(check.asarray(),data.astype(np.uint16)*257):raise ValueError(tr('工作副本像素核对失败'))
     return record
 
+# Capture fields with self-contained values. Maker notes, thumbnails,
+# and other source-file offsets cannot be copied into a different TIFF.
+CAPTURE_TAGS = (
+    33434, 33437, 34850, 34855, 34864, 34865, 34866, 34867,
+    36864, 36867, 36868, 36880, 36881, 36882, 37121, 37377, 37378,
+    37379, 37380, 37381, 37382, 37383, 37384, 37385, 37386, 37520,
+    37521, 37522, 40962, 40963, 41483, 41484, 41486, 41487, 41488,
+    41492, 41493, 41495, 41728, 41729, 41730, 41985, 41986, 41987,
+    41988, 41989, 41990, 41991, 41992, 41993, 41994, 41996, 42016,
+    42032, 42033, 42034, 42035, 42036, 42037,
+)
+
+
 def _capture_exif(source):
     from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
-    # Keep capture fields with self-contained values. Maker notes, thumbnails,
-    # and other source-file offsets cannot be copied into a different TIFF.
-    capture_tags = (
-        33434, 33437, 34850, 34855, 34864, 34865, 34866, 34867,
-        36864, 36867, 36868, 36880, 36881, 36882, 37121, 37377, 37378,
-        37379, 37380, 37381, 37382, 37383, 37384, 37385, 37386, 37520,
-        37521, 37522, 40962, 40963, 41483, 41484, 41486, 41487, 41488,
-        41492, 41493, 41495, 41728, 41729, 41730, 41985, 41986, 41987,
-        41988, 41989, 41990, 41991, 41992, 41993, 41994, 41996, 42016,
-        42032, 42033, 42034, 42035, 42036, 42037,
-    )
     dest_exif = ImageFileDirectory_v2(group=34665)
     with Image.open(source) as image:
         headers = image.getexif()
@@ -68,7 +70,7 @@ def _capture_exif(source):
             original = ImageFileDirectory_v2(image.fp.read(8), group=34665)
             image.fp.seek(headers[34665])
             original.load(image.fp)
-            for code in capture_tags:
+            for code in CAPTURE_TAGS:
                 if code in original:
                     dest_exif.tagtype[code] = original.tagtype[code]
                     dest_exif[code] = original[code]
@@ -76,7 +78,7 @@ def _capture_exif(source):
     return dest_exif
 
 
-def _write_srgb_tiff(stream, data, profile, tags, exif, record):
+def _write_srgb_tiff(stream, data, profile, tags, exif, record, **options):
     import struct
 
     # tifffile reserves ExifTag for its reader. Write an adjacent placeholder,
@@ -85,7 +87,7 @@ def _write_srgb_tiff(stream, data, profile, tags, exif, record):
     tifffile.imwrite(stream, data, byteorder='<', photometric='rgb', metadata=None,
                      extrasamples='unassalpha' if data.shape[2] == 4 else (),
                      iccprofile=profile, description=json.dumps(record, ensure_ascii=True),
-                     extratags=[*tags, (placeholder, 'I', 1, 0, False)])
+                     extratags=[*tags, (placeholder, 'I', 1, 0, False)], **options)
     stream.seek(0)
     with tifffile.TiffFile(stream) as image:
         tag = image.pages[0].tags[placeholder]
