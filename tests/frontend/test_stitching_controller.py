@@ -121,6 +121,18 @@ class PreviewTests(Harness):
         self.stitch.refresh(self.session.project)
         self.assertEqual(box.isChecked(), raw_workspace.fix_shadows())
 
+    def test_quick_solver_box_turns_the_solver_off(self):
+        from meteor_align import fast_geometry
+        self.run_preview()
+        box = self.window._panorama.quick_solver_box
+        self.addCleanup(fast_geometry.set_disabled, fast_geometry.disabled())
+        self.assertFalse(box.isHidden())
+        box.click()
+        self.assertEqual(fast_geometry.disabled(), box.isChecked())
+        with patch.object(fast_geometry, "disabled", return_value=True), patch.object(fast_geometry, "_read") as read:
+            self.assertFalse(fast_geometry.solve("unused.pto", "unused.pto"))
+        read.assert_not_called()
+
     def test_failed_render_reports_error_and_keeps_nothing(self):
         def broken(*args, **kwargs):
             raise RuntimeError("匹配失败")

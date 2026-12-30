@@ -515,6 +515,8 @@
  "原片精配": "Source-image fine matching",
 "重置拼接": "Reset stitch",
 "重置拼接…": "Reset stitch…",
+"停用快速解算器": "Turn off the quick solver",
+"改用 Hugin 原有解算，大型拼接会慢很多。对下一次解算生效；当前全景请点击“重置拼接…”。": "Use Hugin's original solver instead; large panoramas become much slower. Applies to the next solve; for the current one, click Reset stitch….",
 "只影响之后显影的 RAW 照片；当前照片请点击“重置拼接…”。": "Applies to raw photos developed from now on. For the current ones, click Reset stitch….",
 "正在重新显影…": "Developing again…",
 "从 RAW 重新显影，丢弃已保存的解和预览，从头拼接。": "Develop again from the raws, discard the saved solve and previews, and stitch from the start.",

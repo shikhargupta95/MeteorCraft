@@ -3,16 +3,32 @@
 autooptimiser rebuilds every residual for every unknown, on one core. A control point only depends on its two
 photos and the lens, so large sets are solved here instead, in the same PTO form autooptimiser -a writes.
 """
+import json
 import re
 from pathlib import Path
 
 import numpy as np
+
+from . import storage
+from .project import save_project
 
 # Below this (control points x photos) Hugin needs well under a minute, so small projects stay on its path.
 _MINIMUM_WORK = 1_000_000
 # shortcut: always v b d e, which is what autooptimiser -a chose on the measured set; it may add a and c elsewhere.
 _LENS = (0, 2, 4, 5)  # indices into v a b c d e
 _WORST_RMS = 10.  # panorama units on Hugin's 3000 px canvas (about 1 degree); measured sets give 3-4
+
+
+def disabled():
+    """True when the user turned this solver off, leaving every solve to Hugin."""
+    try:
+        return json.loads((storage.settings_home() / 'fast-solver.json').read_text('utf-8')).get('disabled') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def set_disabled(value):
+    save_project(storage.settings_home() / 'fast-solver.json', {'disabled': bool(value)})
 
 
 def _value(row, key):
@@ -177,6 +193,8 @@ def solve(project, output, check=lambda: None):
     The variable lines name what autooptimiser -a would have freed, so ``autooptimiser -n`` can polish the
     result once the preset switch is off.
     """
+    if disabled():
+        return False
     try:
         read = _read(project)
         if read is None:
