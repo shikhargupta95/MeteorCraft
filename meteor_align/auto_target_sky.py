@@ -127,6 +127,14 @@ def _log_odds(p, limit):
     return np.log(p/(1-p))
 
 
+def _bulk(region):
+    """The parts of a region too wide to be an edge, a branch or a pole."""
+    size = max(3, min(region.shape)//50) | 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    core = cv2.morphologyEx(region.astype(np.uint8), cv2.MORPH_OPEN, kernel)
+    return region & (cv2.dilate(core, kernel) > 0)
+
+
 def _separate(rgb, valid, probability, peak, low, views, cancelled, *, radial=False):
     lab = cv2.cvtColor(rgb,cv2.COLOR_RGB2LAB)
     sky = valid&(views>0)&(probability>.90)&(peak>.97)
@@ -163,6 +171,9 @@ def _separate(rgb, valid, probability, peak, low, views, cancelled, *, radial=Fa
     # uncertain flag records that this recovery lacked enough semantic votes.
     recovery = valid&(views>0)&(p_color>.90)&(density>1e-5)&(estimate>.8)
     cut |= recovery
+    # Colour refines the model's edges; it must not turn a whole area of confident
+    # sky into ground (horizon glow is ground-coloured).
+    cut |= _bulk(sky & ~cut)
     edge = cv2.morphologyEx(cut.astype(np.uint8),cv2.MORPH_GRADIENT,np.ones((5,5),np.uint8))>0
     coverage_edge = cv2.morphologyEx(valid.astype(np.uint8),cv2.MORPH_GRADIENT,np.ones((5,5),np.uint8))>0
     disagreement = (peak-low>.55)&(views>1)

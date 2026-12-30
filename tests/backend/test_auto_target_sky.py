@@ -84,6 +84,18 @@ class TestAutoSky(unittest.TestCase):
         self.assertGreater(float(prob[8,80]),.99)
         self.assertLess(float(prob[76,80]),.01)
 
+    def test_ground_coloured_glow_in_confident_sky_stays_sky(self):
+        rgb = np.full((300,400,3), [100,135,163], np.uint8)
+        rgb[200:] = [121,68,24]
+        rgb[140:180,240:360] = [121,68,24]   # horizon glow the colour of the ground
+        rgb[20:200,80:83] = [121,68,24]      # a pole the model cannot see
+        p = np.full((300,400), .999, np.float32)
+        p[200:] = .001
+        valid = np.ones(p.shape, bool)
+        matte, _ = module._separate(rgb,valid,p,p,p,np.ones(p.shape,np.uint8),lambda:False)
+        self.assertTrue((matte[145:175,250:350] == 255).all())
+        self.assertTrue((matte[60:180,81] == 0).all())
+
     def test_no_reliable_seeds_is_an_explicit_failure(self):
         rgb,valid,p = sample()
         with self.assertRaisesRegex(ValueError,'没有足够一致的天空'):
