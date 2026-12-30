@@ -183,13 +183,30 @@ def _equivalent_mm(tags):
     return focal if math.isfinite(focal) and focal > 0 else None
 
 
-def _camera_trials(w, h, square, equivalent):
+def _physical_mm(tags):
+    try:
+        exif = tags.valueof(34665, {})
+        value = exif.get('FocalLength') if isinstance(exif, dict) else None
+        if value is None:
+            value = tags.valueof(37386)
+        if isinstance(value, tuple):
+            value = value[0] / value[1]
+        focal = float(value)
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError, OSError):
+        return None
+    return focal if math.isfinite(focal) and focal > 0 else None
+
+
+def _camera_trials(w, h, square, equivalent, physical=None):
     legacy = [('equidistant',w*.8/np.pi), ('rectilinear',w*20/36)]
     if not square:
         legacy.reverse()
     legacy += [('rectilinear',w*14/36), ('rectilinear',w*35/36), ('equidistant',w/np.pi)]
     if equivalent is None:
-        return legacy
+        # Canon bodies often record no equivalent. Try the lens on a full-frame sensor before guessing.
+        if physical is None or square:
+            return legacy
+        return list(dict.fromkeys([('rectilinear', max(w, h) * physical / 36), *legacy]))
 
     # Use diagonal angles so the same EXIF hint works in either orientation.
     diagonal = math.hypot(w, h)
@@ -220,12 +237,13 @@ def solve_photo(path, cancelled, *, measurements=None):
         page = tif.pages[0]
         h,w = page.imagelength, page.imagewidth
         equivalent = _equivalent_mm(page.tags)
+        physical = _physical_mm(page.tags)
     square = min(w,h)/max(w,h)>.94
     points,size = (peaks(path, sky_disk=(.495,.49,.34) if square else None, upper=not square)
                    if measurements is None else measurements)
     if len(points) < 12:
         raise ValueError(tr("素材可辨星点不足，请在重叠天空补选同名星。"))
-    trials = _camera_trials(w, h, square, equivalent)
+    trials = _camera_trials(w, h, square, equivalent, physical)
     catalog = engine().star_table[:,2:5].astype(float)
     tree = cKDTree(catalog)
     hold = engine().star_catalog_IDs.reshape(-1)%4==0
