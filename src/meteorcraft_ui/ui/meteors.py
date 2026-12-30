@@ -1346,13 +1346,13 @@ class MeteorPage(QWidget):
             return tr("检查下一条待确认"), hint, lambda: self._check_stitch_candidate(*target)
         if missing:
             return tr("对齐星点并检测流星"), hint, self.alignment_requested.emit
-        if failed:
+        if failed and not kept:  # with meteors kept, failures must not hide the way to export
             return tr("重试失败照片"), hint, self.alignment_requested.emit
         if migration:
             return tr("需处理旧底图定位"), hint + tr(" · 可切回原底图以保留原定位。"), None
         if not kept:
             return tr("返回检查流星选区"), tr("流星检查已完成 · 整组未保留流星，没有可导出的流星。"), self._return_to_stitch_review
-        hint = tr("流星检查已完成 · 已保留 {kept} 条", kept=kept)
+        hint = " · ".join(filter(None, (tr("流星检查已完成 · 已保留 {kept} 条", kept=kept), hint)))
         if self.view == "composite":
             image, record = self._preview
             if self.composite_mask_ready and not self.composite_mask_ready():
