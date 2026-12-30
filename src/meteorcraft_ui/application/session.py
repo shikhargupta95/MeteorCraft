@@ -441,15 +441,33 @@ class ProjectSession:
                 active.changed()
             return summary
 
-    @tracked
     def set_material_enabled(self, source_id: str, purpose: str, enabled: bool) -> None:
+        self.set_materials_enabled([source_id], purpose, enabled)
+
+    @tracked
+    def set_materials_enabled(self, source_ids, purpose: str, enabled: bool) -> None:
+        """Change the participation of several photos as one edit; all of them or none."""
         if purpose not in (*_MATERIAL_PURPOSES, "ha"):
             raise ProjectError(tr("无法识别素材用途。"))
         with self._mutex:
-            active, index, source = self._find_material(source_id)
-            if not self._backend.belongs(source, purpose):
-                raise ProjectError(tr("该照片尚未设为此用途。"))
-            self._update_material(active, index, source, {f"{purpose}_enabled": bool(enabled)})
+            active = self._active
+            if active is None:
+                raise ProjectError(tr("请先打开或新建项目。"))
+            rows = {item["id"]: (index, item) for index, item in enumerate(active.loaded["sources"])}
+            original, loaded = list(active.original["sources"]), list(active.loaded["sources"])
+            changed = False
+            for source_id in source_ids:
+                if source_id not in rows:
+                    raise ProjectError(tr("找不到所选素材。"))
+                index, source = rows[source_id]
+                if not self._backend.belongs(source, purpose):
+                    raise ProjectError(tr("该照片尚未设为此用途。"))
+                if bool(self._backend.enabled(source, purpose)) != bool(enabled):
+                    changes = {f"{purpose}_enabled": bool(enabled)}
+                    original[index], loaded[index] = {**original[index], **changes}, {**source, **changes}
+                    changed = True
+            if changed:
+                self._replace_material_sources(active, original, loaded, {purpose})
 
     @tracked
     def set_material_usage(self, source_id: str, usage: str) -> None:

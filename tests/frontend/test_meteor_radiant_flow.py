@@ -465,12 +465,12 @@ class PageTests(WindowFlow):
         self.controller.busy = False
 
     def test_a_disabled_frame_stays_listed_and_can_come_back(self):
-        frame = self.item(self.lists.frames, "f00")
-        self.assertIn("P95 2.5 px", frame.text())
-        frame.setCheckState(QtCore.Qt.Unchecked)
+        frame = self.lists.frames.topLevelItem(0).child(0)
+        self.assertIn("P95 2.5 px", frame.text(0))
+        frame.setCheckState(0, QtCore.Qt.Unchecked)
         self.assertEqual(self.lists.frames.count(), 10)
         self.assertEqual(self.lists.candidates.count(), 9)
-        self.item(self.lists.frames, "f00").setCheckState(QtCore.Qt.Checked)
+        frame.setCheckState(0, QtCore.Qt.Checked)
         self.assertEqual(self.lists.candidates.count(), 10)
         self.assertEqual(self.candidates()["f00.tif"]["decision"], "accepted")
 

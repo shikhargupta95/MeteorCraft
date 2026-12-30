@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import QDoubleSpinBox, QGridLayout, QPushButton, QVBoxLayou
 from meteor_align.duplicate_meteors import same_meteors
 from meteor_align.i18n import tr
 from meteor_align.radiant import MIN_INLIERS
-from .checklist import CheckList
+from .checklist import CheckList, PhotoTree
 from .photo_card import PhotoTools
 from .materials import detail_group
 from .radiant_list import RadiantList
@@ -186,7 +186,7 @@ class MeteorLists(QWidget):
         radiant.addWidget(self.not_meteors)
         outer.addWidget(self.radiant_card)
         self.frames_card, frames = detail_group(tr("流星照片"))
-        self.frames = CheckList(tr("流星照片"))
+        self.frames = PhotoTree(tr("流星照片"))
         frames.addWidget(self.frames)
         self.frame_tools = PhotoTools(frames, self.frames, "meteor", tr("添加流星照片…"))
         self.retry = QPushButton(tr("重试失败照片"))
@@ -196,6 +196,8 @@ class MeteorLists(QWidget):
         for checklist in (self.candidates, self.not_meteors):
             checklist.toggled.connect(lambda key, checked: self.candidate_toggled.emit(*key.split("\n", 1), checked))
         self.frames.toggled.connect(self.frame_toggled)
+        self.frames.folder_toggled.connect(
+            lambda ids, on: self.frame_tools.action.emit("tick" if on else "untick", "meteor", ids))
         self.retry.clicked.connect(self.retry_requested)
 
     def refresh(self, selected, photos, radiant):
@@ -220,6 +222,7 @@ class MeteorLists(QWidget):
         self.use_antipode.setVisible(bool(record.get("antipode")))
         self.automatic.setVisible(bool(record.get("user")))
         self.radiant_card.setVisible(bool(rows or others or radiant))
-        self.frames.set_rows(frame_rows(photos))
+        self.frames.set_rows(frame_rows(photos), {
+            key: str(PureWindowsPath(source.get("path", "")).parent) for key, source in photos.items()})
         self.frames_card.setVisible(bool(photos))
         self.retry.setVisible(any(_failed(source) for source in selected.values()))
