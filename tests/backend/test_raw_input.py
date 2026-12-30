@@ -57,6 +57,12 @@ class RawInputTest(unittest.TestCase):
         broken.write_bytes(b"not a raw")
         short = self.root / "short.dng"
         short.write_bytes(first.read_bytes()[:-500])
+        with self.assertRaisesRegex(ValueError, "Adobe DNG Converter"):
+            raw_input.raw_info(broken)
+        with patch.object(raw_input, "_converter", return_value="converter.exe"):
+            with self.assertRaises(ValueError) as refused:
+                raw_input.raw_info(broken)
+        self.assertNotIn("Adobe", str(refused.exception))  # it is installed already
         seen = []
         rows = raw_input.develop([first, broken, second, short], self.out,
                                  progress=lambda *row: seen.append(row[:2]))

@@ -110,8 +110,8 @@ def _metadata(path):
 
 def _truncated(path):
     """A TIFF-based raw whose image data runs past the end: LibRaw fills the missing part without an error."""
-    size = os.path.getsize(path)
     try:
+        size = os.path.getsize(path)
         with open(path, "rb") as stream:
             if stream.read(2) not in (b"II", b"MM"):
                 return False  # CR3: LibRaw reports it
@@ -131,7 +131,7 @@ def _truncated(path):
                 if directory.next:
                     pending.append(directory.next)
     except (OSError, KeyError, TypeError, ValueError, SyntaxError, struct.error):
-        return True
+        pass  # a layout this cannot walk is not proof of truncation: LibRaw decides
     return False
 
 
@@ -149,9 +149,11 @@ def _high_efficiency(path):
 
 
 def _no_converter(high_efficiency):
-    if high_efficiency:
+    if high_efficiency and not _converter():
         return tr("不支持此 NEF 的压缩方式（尼康高效压缩 High Efficiency）。安装 Adobe DNG Converter 或在“设置”中启用后，"
                   "MeteorCraft 会自动使用它；也可自行转为无损 DNG（不加镜头校正），或改用无损压缩拍摄。")
+    if _converter():
+        return tr("无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。")
     return tr("无法显影此文件：压缩方式不受支持，或文件已损坏。安装 Adobe DNG Converter 或在“设置”中启用后，"
               "MeteorCraft 会自动使用它；也可自行转为无损 DNG（不加镜头校正）或导出为 TIFF。")
 

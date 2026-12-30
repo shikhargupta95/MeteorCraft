@@ -2836,5 +2836,6 @@
  "内存不足，无法显影此文件。": "Not enough memory to develop this file.",
  "无法写入显影结果：{v0}": "Could not write the developed photo: {v0}",
  "显影进程异常退出，未能显影此文件。": "The developing process ended unexpectedly, so this file was not developed.",
- "正在显影 RAW 照片 {v0}/{v1}": "Developing raw photos {v0}/{v1}"
+ "正在显影 RAW 照片 {v0}/{v1}": "Developing raw photos {v0}/{v1}",
+ "无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。": "This file cannot be developed: it is damaged, or LibRaw does not know this format. You can try converting it to a lossless DNG without lens corrections, or export a TIFF."
 }
