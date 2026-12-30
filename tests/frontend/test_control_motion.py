@@ -1,11 +1,12 @@
 """Check visible intermediate frames and the static reduced-motion route."""
+import gc
 import os
 import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QEvent, Qt
+from PyQt5.QtCore import QEvent, Qt, QVariantAnimation
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QButtonGroup, QDialogButtonBox, QHBoxLayout, QPushButton, QWidget
 
@@ -159,6 +160,18 @@ class ControlMotionTests(unittest.TestCase):
             dll.user32.SystemParametersInfoW.side_effect = OSError
             motion._preference_expires = 0.0
             self.assertTrue(motion.reduced_motion())
+
+    def test_qt_created_button_keeps_one_surface_after_garbage_collection(self):
+        choices = QDialogButtonBox(QDialogButtonBox.Ok)
+        self.layout.addWidget(choices)
+        for _ in range(3):
+            self.host.show()
+            self.app.processEvents()
+            gc.collect()
+            button = choices.button(QDialogButtonBox.Ok)
+            self.assertTrue(hasattr(button, "_motion_surface"))
+            self.assertEqual(len(button.findChildren(QVariantAnimation)), 1)
+            self.host.hide()
 
     def test_dialog_button_box_feedback_preserves_accepted_signal(self):
         choices = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
