@@ -129,7 +129,7 @@ def moving_objects(trails, *, window=80.):
         rows.append((trail["id"], trail["time"], trail["exposure"], start, end,
                      normal / np.linalg.norm(normal), _angle(start, end), (start + end) / np.linalg.norm(start + end)))
     rows.sort(key=lambda row: row[1])
-    found = set()
+    found, steps = set(), {}  # steps: {id: [(later id, speed, moved from, to)]}
     for index, (key, time, exposure, start, end, normal, length, middle) in enumerate(rows):
         for other, later, _, first, last, plane, size, centre in rows[index + 1:]:
             gap = later - time
@@ -139,6 +139,18 @@ def moving_objects(trails, *, window=80.):
                 continue
             off = max(abs(normal @ first), abs(normal @ last), abs(plane @ start), abs(plane @ end))
             expected = (length + size) / 2 / exposure * gap
-            if off <= np.sin(np.deg2rad(.4)) and abs(_angle(middle, centre) / expected - 1) <= .2:
+            if off > np.sin(np.deg2rad(.4)):
+                continue
+            ratio = _angle(middle, centre) / expected
+            if abs(ratio - 1) <= .2:
                 found.update((key, other))
+            # An outline pads a short streak, so it moves less than its length says. Accept that only
+            # when a third frame shows the same speed in the same direction.
+            if .5 <= ratio <= 1.25:
+                steps.setdefault(key, []).append((other, _angle(middle, centre) / gap, centre - middle))
+    for key, links in steps.items():
+        for other, speed, motion in links:
+            for third, again, onward in steps.get(other, ()):
+                if abs(again / speed - 1) <= .1 and motion @ onward > 0:
+                    found.update((key, other, third))
     return found
