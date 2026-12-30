@@ -71,6 +71,10 @@ def preview(raw, limit=1600):
         raise ValueError(tr("无法读取 RAW 中的预览图：{v0}", v0=raw)) from error
 
 
+def emptied_message():
+    return tr("这张照片的像素已清除以释放空间。请改为添加原始 RAW 文件。")
+
+
 def allocated(path):
     """Bytes the file takes on the drive, which is less than its size once it is hollow."""
     if os.name != "nt":

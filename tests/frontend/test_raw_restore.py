@@ -19,7 +19,7 @@ from PyQt5 import QtWidgets
 from meteor_align import raw_frames, raw_input
 from meteorcraft_ui import raw_restore
 from meteorcraft_ui.app import ProjectController
-from meteorcraft_ui.application import raw_restore as raw_jobs
+from meteorcraft_ui.application import raw_restore as raw_jobs, reference_actions
 from meteorcraft_ui.application.session import ProjectSession
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui.theme import apply_theme
@@ -249,6 +249,14 @@ class EmptiedPhotoInAProjectTest(unittest.TestCase):
             self.settle(seconds=2)
         self.assertEqual(len(self.errors), 1, self.errors)
         self.assertIn("frame.dng", self.errors[0])
+
+    def test_an_emptied_file_cannot_be_imported_or_adopted_by_its_path(self):
+        raw_frames.hollow(self.path)
+        self.controller.import_materials([self.path], "base")
+        self.settle(seconds=5)
+        self.assertEqual(self.session.project["sources"], [])
+        with self.assertRaisesRegex(ValueError, "RAW"):
+            reference_actions.inspect_image(self.session, self.path)
 
 
 if __name__ == "__main__":
