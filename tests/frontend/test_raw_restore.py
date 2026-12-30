@@ -17,7 +17,7 @@ import tifffile
 from PyQt5 import QtWidgets
 
 from meteor_align import raw_frames, raw_input
-from meteorcraft_ui import raw_restore
+from meteorcraft_ui import raw_restore, stitching
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import raw_restore as raw_jobs, reference_actions
 from meteorcraft_ui.application.session import ProjectSession
@@ -257,6 +257,28 @@ class EmptiedPhotoInAProjectTest(unittest.TestCase):
         self.assertEqual(self.session.project["sources"], [])
         with self.assertRaisesRegex(ValueError, "RAW"):
             reference_actions.inspect_image(self.session, self.path)
+
+    def test_stitching_rebuilds_a_base_photo_emptied_behind_its_back(self):
+        second = tiny_dng(self.raw.with_name("second.dng"), value=6000)
+        other = raw_input.develop([second], Path(self.path).parent)[0]["path"]
+        self.add("base")
+        result = self.session.scan_materials([other])
+        result["items"][0]["original_path"] = str(second)
+        self.session.apply_material_import(result, "base", self.session.material_token)
+        self.session.set_panorama_mode("local")
+        self.controller._refresh()
+        self.settle(seconds=3)
+        for start in (self.controller.stitching.start, lambda: self.controller.stitching.start_export("x", {})):
+            raw_frames.hollow(self.path)  # as a second window of the app would, without this one noticing
+            with patch.object(stitching, "StitchWorker"), patch.object(stitching, "StitchExportWorker"), \
+                    patch.object(self.controller.stitching, "composition", b"saved"), \
+                    patch.object(self.controller.stitching, "refresh"), \
+                    patch.object(stitching, "_signature", return_value=self.controller.stitching.geometry_key[1]):
+                start()
+            self.assertFalse(raw_frames.is_hollow(self.path))
+            self.controller.busy, self.controller.stitching.worker = False, None
+            if self.controller.tasks.running:
+                self.controller.tasks.finish({"state": "cancelled", "message": ""})
 
 
 if __name__ == "__main__":
