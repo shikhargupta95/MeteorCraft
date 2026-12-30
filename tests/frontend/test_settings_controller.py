@@ -12,6 +12,7 @@ from PyQt5.QtCore import QCoreApplication, QEvent, QObject, QTimer
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QPushButton, QTextBrowser
 
+from meteor_align import raw_workspace
 from meteorcraft_ui import settings as settings_module
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.settings import SettingsController
@@ -93,6 +94,21 @@ class SettingsControllerTests(unittest.TestCase):
         self.controller.save({"logs_mb": 130})
         self.settle()
         self.assertEqual(self.messages()[-1], "设置已保存。")
+
+    def test_raw_folder_usage_is_counted_on_the_worker(self):
+        with TemporaryDirectory() as folder, patch.object(self.page.raw_folder, "set_usage") as show, \
+                patch.object(raw_workspace, "working_folder", return_value=Path(folder)):
+            Path(folder, "photo.tif").write_bytes(b"123")
+            self.page.raw_usage_requested.emit()
+            self.assertTrue(self.owner.busy)
+            self.settle()
+        show.assert_called_once_with(3)
+        self.assertFalse(self.owner.busy)
+        with patch.object(raw_workspace, "working_folder", return_value=None), \
+                patch.object(self.page.raw_folder, "refresh") as refresh:
+            self.page.raw_usage_requested.emit()
+        refresh.assert_called_once_with()
+        self.assertIsNone(self.controller._worker)
 
     def test_refresh_waits_for_the_project_task(self):
         self.owner.busy = True

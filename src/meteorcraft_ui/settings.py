@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from meteor_align import raw_workspace
 from meteor_align.i18n import language, save_language, tr
 from meteor_align.storage import settings_home
 from .application.processing_tasks import ProcessingThread
@@ -79,6 +80,7 @@ class SettingsController(QtCore.QObject):
         self.page.language_requested.connect(self._change_language)
         self.page.usage_requested.connect(self.usage)
         self.page.cleanup_requested.connect(self.cleanup)
+        self.page.raw_usage_requested.connect(self.raw_usage)
         self.page.directory_requested.connect(self.open_directory)
         self.page.notices_requested.connect(self.show_notices)
         self.page.export_logs_requested.connect(self.export_logs)
@@ -112,6 +114,7 @@ class SettingsController(QtCore.QObject):
         return self.backend
 
     def refresh(self):
+        self.page.raw_folder.refresh()
         if self.running:
             return
         if self.controller.busy:
@@ -172,6 +175,9 @@ class SettingsController(QtCore.QObject):
                 self.page.set_usage(kind, worker.result)
                 self.page.set_backend_busy(worker.result.get("busy"))
                 self.page.set_message(tr("占用统计已更新。"))
+            elif method == "raw_usage":
+                self.page.raw_folder.set_usage(worker.result)
+                self.page.set_message(tr("占用统计已更新。"))
             elif method == "plan_cleanup":
                 if self._confirm_cleanup(worker.result):
                     return
@@ -196,6 +202,14 @@ class SettingsController(QtCore.QObject):
     def usage(self, kind):
         if kind in ("cache", "logs"):
             self._start("usage", kind, message=tr("正在计算占用…"))
+
+    def raw_usage(self):
+        folder = raw_workspace.working_folder()
+        if folder is None:
+            self.page.raw_folder.refresh()
+            return
+        self._start("raw_usage", message=tr("正在计算占用…"),
+                    action=lambda: raw_workspace.used_bytes(folder))
 
     def cleanup(self, kind):
         if kind in ("cache", "logs"):
