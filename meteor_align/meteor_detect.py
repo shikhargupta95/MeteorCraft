@@ -652,6 +652,20 @@ def _same_ridge(first, second):
     return np.max(np.abs(separation)) <= 2.5 and np.ptp(separation) <= 2.5
 
 
+def _same_ends(first, second):
+    """Two seeds followed to the same trail: both ends meet, a few pixels of jitter apart."""
+    direction = first[-1] - first[0]
+    direction /= np.linalg.norm(direction)
+    normal = np.array([-direction[1], direction[0]])
+    ends = second[[0, -1]]
+    if (ends[1] - ends[0]) @ direction < 0:
+        ends = ends[::-1]
+    offset = ends - first[[0, -1]]
+    across = offset @ normal
+    # Crossing trails also end close together; only near-parallel ones are the same.
+    return np.abs(offset @ direction).max() <= 12. and np.abs(across).max() <= 4. and np.ptp(across) <= 3.
+
+
 def _refine_curves(found, gray, allowed, noise, scale, size):
     refined = []
     for candidate in found:
@@ -686,7 +700,7 @@ def _refine_curves(found, gray, allowed, noise, scale, size):
             normal = np.array([-direction[1], direction[0]])
             if _duplicates(start, end, direction, normal, (item[0] for item in selected)):
                 continue
-        if not any((curved or other_curved) and _same_ridge(ridge, other_ridge)
+        if not any(_same_ends(ridge, other_ridge) or (curved or other_curved) and _same_ridge(ridge, other_ridge)
                    for _, other_ridge, other_curved in selected):
             selected.append((candidate, ridge, curved))
     return [candidate for candidate, _, _ in selected]
