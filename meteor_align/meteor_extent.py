@@ -253,7 +253,8 @@ def along_trail(excess, outline, ring, shape=None):
     weight = cv2.dilate(weight * weight * (3 - 2 * weight), np.ones((3, 3), np.uint8))
     # A star on the trail's wing carries on with the wing: beside the core, allow only what the line has
     # plus noise. The core (at least half the brightest line close by) is left alone, flares included.
-    core = line >= .5 * cv2.dilate(line, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    half = int(np.ceil(np.abs((outline - outline.mean(axis=0)) @ [-axis[1], axis[0]]).max()))
+    core = line >= .5 * cv2.dilate(line, np.ones((2 * half + 1, 2 * half + 1), np.uint8))  # reaches the crest
     limit = np.maximum(line, 0) + spread(gray[ring])[1]
     return np.where(core, weight, weight * np.minimum(1, limit / np.maximum(gray, 1e-9)))[..., None]
 

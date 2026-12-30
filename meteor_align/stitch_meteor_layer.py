@@ -689,7 +689,7 @@ def _render(project, cancelled, *, preview=False, occluded=None, outside=None, i
             before_mask = after_mask = False
             tiles = _resample(polygon,source,model,source_icc,base_icc,transfer,canvas,cancelled,boxes=boxes)
             if stamp is not None:
-                tiles = _kept_tiles(cache, (stamp, repr(polygon), base_icc, transfer), tiles)
+                tiles = _kept_tiles(cache, (stamp, repr(polygon), isinstance(polygon, Outline), base_icc, transfer), tiles)
             for area,alpha,flux in tiles:
                 if np.any(alpha > 0):
                     visible = True
