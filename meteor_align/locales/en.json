@@ -2834,5 +2834,14 @@
  "全部核心": "All cores",
  "自动：软件在能效核上运行，繁重计算在性能核上的独立进程中运行，崩溃后自动重试。\n仅能效核：较慢，最稳定。\n全部核心：由系统分配，在部分电脑上可能崩溃，风险自负。": "Auto: the app runs on efficiency cores. Star matching and alignment run on performance cores in separate processes and are retried after a crash.\nEfficiency only: slower, most stable.\nAll cores: Windows decides. This may crash on some PCs; use at your own risk.",
  "软件意外退出后已重新打开，未保存的修改已恢复到新工程：{name}": "MeteorCraft closed unexpectedly and was reopened. Your unsaved changes were restored to a new project: {name}",
- "软件意外退出后已重新打开工程。崩溃时正在进行的操作需重新开始。": "MeteorCraft closed unexpectedly and reopened your project. Start the operation that was running again."
+ "软件意外退出后已重新打开工程。崩溃时正在进行的操作需重新开始。": "MeteorCraft closed unexpectedly and reopened your project. Start the operation that was running again.",
+ "不支持此 NEF 的压缩方式（尼康高效压缩 High Efficiency）。安装 Adobe DNG Converter 或在“设置”中启用后，MeteorCraft 会自动使用它；也可自行转为无损 DNG（不加镜头校正），或改用无损压缩拍摄。": "This NEF's compression (Nikon High Efficiency) is not supported. Install Adobe DNG Converter or turn it on in Settings and MeteorCraft will use it by itself. You can also convert to a lossless DNG without lens corrections, or shoot Lossless Compressed.",
+ "无法显影此文件：压缩方式不受支持，或文件已损坏。安装 Adobe DNG Converter 或在“设置”中启用后，MeteorCraft 会自动使用它；也可自行转为无损 DNG（不加镜头校正）或导出为 TIFF。": "This file cannot be developed: its compression is not supported or it is damaged. Install Adobe DNG Converter or turn it on in Settings and MeteorCraft will use it by itself. You can also convert it to a lossless DNG without lens corrections, or export a TIFF.",
+ "RAW 文件不完整，可能是复制或下载中断，请重新从相机或备份复制。": "The raw file is incomplete, probably from an interrupted copy or download. Copy it again from the camera or a backup.",
+ "Adobe DNG Converter 无法转换此文件。": "Adobe DNG Converter could not convert this file.",
+ "内存不足，无法显影此文件。": "Not enough memory to develop this file.",
+ "无法写入显影结果：{v0}": "Could not write the developed photo: {v0}",
+ "显影进程异常退出，未能显影此文件。": "The developing process ended unexpectedly, so this file was not developed.",
+ "正在显影 RAW 照片 {v0}/{v1}": "Developing raw photos {v0}/{v1}",
+ "无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。": "This file cannot be developed: it is damaged, or LibRaw does not know this format. You can try converting it to a lossless DNG without lens corrections, or export a TIFF."
 }

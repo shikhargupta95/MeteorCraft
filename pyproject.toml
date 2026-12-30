@@ -11,7 +11,7 @@ dependencies = [
   "numpy==2.2.6", "scipy==1.15.3", "opencv-python-headless==5.0.0.93",
   "PyQt5==5.15.13", "Pillow==12.3.0", "tifffile==2025.5.10",
   "imagecodecs==2025.3.30", "astropy==6.1.7", "sep==1.4.1",
-  "astroalign==2.6.2", "photutils==2.0.2", "tifftools==1.7.0",
+  "astroalign==2.6.2", "photutils==2.0.2", "tifftools==1.7.0", "rawpy==0.27.0",
   "onnxruntime-directml==1.23.0; sys_platform == 'win32'"
 ]
 

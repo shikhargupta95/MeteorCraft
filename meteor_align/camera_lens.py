@@ -9,22 +9,28 @@ from PIL import Image
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 
+from .raw_input import SOFTWARE_PREFIX
 from .stitch_meteor import chart_pixels
 from .stitch_stars import camera_rays, check, monotone, rotation
 
 
 def _camera_tags(path):
-    """[make, model, body serial, lens, focal mm, width, height], unknown ones empty; None if unreadable."""
+    """[make, model, body serial, lens, focal mm, width, height], unknown ones empty; None if unreadable.
+
+    A developed raw has "raw" before the size: its distortion is uncorrected, while another TIFF of the same
+    camera may be lens corrected, so the two never share a lens.
+    """
     try:
         with Image.open(path) as image:
             size, tags = image.size, image.getexif()
             exif = tags.get_ifd(0x8769)
             names = [tags.get(271), tags.get(272), exif.get(42033), exif.get(42036)]
+            raw = ["raw"] if str(tags.get(305) or "").startswith(SOFTWARE_PREFIX) else []
         focal = float(exif.get(37386) or 0)
     except (OSError, KeyError, TypeError, ValueError, ZeroDivisionError, SyntaxError, Image.DecompressionBombError):
         return None
     names = [str(value or "").strip("\0 ") for value in names]
-    return [*names, focal if 0 < focal < float("inf") else "", *size]
+    return [*names, focal if 0 < focal < float("inf") else "", *raw, *size]
 
 
 def camera_key(path):
@@ -39,7 +45,9 @@ def camera_match(path, camera):
     if tags == camera:
         return True
     # A field both sides carry and disagree on; an edited export that dropped fields decides nothing.
-    if tags and any(a and b and a != b for a, b in zip(tags[:5], camera[:5])):
+    # So do a developed raw and any other photo that names a camera.
+    if tags and (any(a and b and a != b for a, b in zip(tags[:5], camera[:5]))
+                 or tags[1] and len(tags) != len(camera)):
         return False
     return None
 

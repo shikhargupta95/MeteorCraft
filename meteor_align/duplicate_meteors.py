@@ -26,6 +26,13 @@ def _time(path):
         return None
 
 
+def _one_camera(first, second):
+    """camera_key also separates a developed raw from the same body's TIFF export; they are still one camera."""
+    if len(first) != len(second):
+        first, second = first[:5], second[:5]
+    return first == second
+
+
 def _line(target):
     """Centre, unit axis and half length of an outline's smallest rectangle."""
     box = cv2.boxPoints(cv2.minAreaRect(np.asarray(target, dtype=np.float32))).astype(float)
@@ -60,7 +67,7 @@ def same_meteors(items, base_width, camera_of=_camera, time_of=_time):
         for j in np.nonzero((np.abs(dot) > PARALLEL) & (low < high) & (across <= base_width * OFFSET))[0]:
             other, other_path = rows[i+1+j][:2]
             cameras = camera_of(path), camera_of(other_path)
-            if None in cameras or cameras[0] == cameras[1]:
+            if None in cameras or _one_camera(*cameras):
                 continue
             times = time_of(path), time_of(other_path)
             if None not in times and abs(times[0] - times[1]) > MAX_SECONDS:
