@@ -62,6 +62,13 @@ class MeteorExtentTests(unittest.TestCase):
         outline = self.outline(trail(glow=5000, brightness=12000))  # sky gradient, land edge or haze
         self.assertFalse(any(getattr(outline, "trail", None) and outline.trail["widths"] or ()))
 
+    def test_level_light_beside_a_bright_trail_is_not_a_glow(self):
+        pixels = trail(brightness=40000).astype(float)
+        y = np.abs(np.arange(pixels.shape[0]) - np.argmax(pixels[:, 300].sum(axis=1)))
+        pixels[y <= 120] += 4000  # a level band either side, as sky between two dark trees looks
+        outline = self.outline(np.clip(pixels, 0, 65535).astype(np.uint16))
+        self.assertLess(np.ptp(np.asarray(outline)[:, 1]), 60)
+
     def test_glow_fades_to_nothing_before_the_edge_without_stars(self):
         pixels = trail(glow=9000, brightness=40000, star=(450, 340))
         outline = self.outline(pixels)
