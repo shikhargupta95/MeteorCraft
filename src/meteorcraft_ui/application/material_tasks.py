@@ -57,7 +57,7 @@ class MaterialScanThread(QtCore.QThread):
             try:
                 usable.append((raw, raw_input.raw_info(raw)))
             except (OSError, ValueError) as error:
-                failed.append({"path": raw, "reason": str(error)})
+                usable.append((raw, error))  # only matters if it still has to be developed
             self.progress.emit(index, len(raws), tr("正在读取 RAW 原片"))
         while not self.cancelled.is_set():
             folder = self.folder
@@ -67,6 +67,8 @@ class MaterialScanThread(QtCore.QThread):
                     return (), {}, failed
                 try:
                     if not raw_input.is_current(raw, folder):
+                        if isinstance(info, Exception):
+                            raise info
                         pending.append(info)
                 except (OSError, ValueError) as error:
                     usable.remove((raw, info))

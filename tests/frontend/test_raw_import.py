@@ -359,6 +359,13 @@ class RawControllerTest(unittest.TestCase):
         self.assertEqual([row["original_path"] for row in self.sources()], raws[1:])
         self.assertIn("locked", self.report())
 
+    def test_a_raw_that_can_no_longer_be_developed_keeps_its_earlier_result(self):
+        raw = Path(self.raw("bad_1.NEF"))  # e.g. Adobe DNG Converter was removed since
+        self.fake.develop([raw], self.fake.folder)
+        self.controller.import_materials([str(raw)], "meteor")
+        self.wait()
+        self.assertEqual([Path(row["original_path"]).name for row in self.session.project["sources"]], [raw.name])
+
     def test_a_failed_development_is_an_import_issue(self):
         raw = self.raw("A.NEF")
         with patch.object(raw_input, "develop", lambda *args: [dict(raw=raw, error="decode failed")]):
