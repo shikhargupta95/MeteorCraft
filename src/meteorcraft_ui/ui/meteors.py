@@ -10,7 +10,7 @@ from pathlib import PureWindowsPath
 from PyQt5.QtCore import QEvent, QSignalBlocker, QTimer, Qt, pyqtSignal
 from PyQt5.QtGui import QContextMenuEvent, QCursor, QImage, QBrush, QColor, QKeySequence, QPen, QPixmap, QPolygonF
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QGridLayout, QHBoxLayout, QMenu, QPushButton,
+    QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QMenu, QPushButton,
     QShortcut, QSizePolicy, QSpinBox, QStackedWidget, QToolTip, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -852,6 +852,10 @@ class MeteorPage(QWidget):
         self.sky_import_button = QPushButton(tr("导入天空遮罩…（即将推出）"))
         self.sky_import_button.setEnabled(False)  # shortcut: toolbar import already works; wire this one when it is promoted
         toolbar.addWidget(self.sky_mask_button)
+        self.cloud_box = QCheckBox(tr("按云层减弱流星"))
+        self.cloud_box.setToolTip(tr("晴朗夜空下若地平线附近的流星变淡，请取消勾选。"))
+        self.cloud_box.hide()
+        toolbar.addWidget(self.cloud_box)
         self.import_button = _button(tr("导入流星照片"), self.import_requested.emit)
         self.compact_action = _button("", self.primary_action, role="primary")
         set_action_height(self.compact_action)
@@ -1201,13 +1205,15 @@ class MeteorPage(QWidget):
         reference = _record(metadata.get("selected_reference"))
         self._base_path = os.path.normcase(str(reference.get("image")))
         self.sky_mask_button.setVisible(self.generated_target)
+        self.cloud_box.setVisible(self.generated_target)
+        self.cloud_box.setChecked(bool(metadata.get("cloud_dimming", True)))
         self.inspector.reference_card.setVisible(bool(self.target_name))
         self.reference_button.setVisible(bool(self.target_name))
         self._project_stamp = (self.review.get("status"), reference,
                                _record(metadata.get("target_sky_mask")).get("digest"),
                                _record(metadata.get("target_sky_mask")).get("uncertain_digest"),
                                _record(_record(metadata.get("target_sky_mask")).get("clouds")).get("digest"))
-        self._ha_effect_stamp = metadata.get("ha_adoption")
+        self._ha_effect_stamp = metadata.get("ha_adoption"), metadata.get("cloud_dimming", True)
         self._composite_stamp = tuple(
             (source_id, source.get("path"), source.get("binding"), source.get("polygons"), source.get("polygons_enabled"),
              source.get("expansion_px"), source.get("feather_px"), source.get("stitch_alignment"))

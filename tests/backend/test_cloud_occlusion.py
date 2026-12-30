@@ -122,6 +122,8 @@ class CloudTests(unittest.TestCase):
             self.assertFalse(result[terrain == 0].any())
             np.testing.assert_array_equal(sky.load_mask(scene), terrain)
             self.assertTrue(sky.clouds_ready(record, new))
+            clear = dict(meteorcraft_ui=dict(meta, cloud_dimming=False))
+            np.testing.assert_array_equal(sky.load_meteor_mask(clear), terrain)
             new["clouds"]["digest"] = "corrupt"
             self.assertFalse(sky.clouds_ready(record, new))
             with self.assertRaisesRegex(ValueError, "损坏"):

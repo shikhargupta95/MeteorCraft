@@ -188,6 +188,7 @@ class ReferenceActions(QtCore.QObject):
         self.window._meteors.switch_base_button.setEnabled(not busy)
         self.window._meteors.keep_base_button.setEnabled(not busy)
         self.window._meteors.sky_mask_button.setEnabled(not busy)
+        self.window._meteors.cloud_box.setEnabled(not busy)
         self.window._meteors.sky_retry_button.setEnabled(not busy)
         self.window._meteors.sky_whole_button.setEnabled(not busy)
         self._update_menu()
