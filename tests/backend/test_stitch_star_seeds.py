@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 import tifffile
 
-from meteor_align.stitch_stars import _camera_trials, _equivalent_mm
+from meteor_align.stitch_stars import _camera_trials, _equivalent_mm, _physical_mm
 
 
 class ExifTags(dict):
@@ -44,6 +44,17 @@ class StitchStarSeedTests(unittest.TestCase):
                     tags = ExifTags({34665: {'FocalLength': (8, 1),
                                              'FocalLengthIn35mmFilm': raw}})
                     self.assertEqual(_camera_trials(6000, 4000, square, _equivalent_mm(tags)), original)
+
+    def test_lens_focal_length_is_tried_first_when_there_is_no_equivalent(self):
+        tags = ExifTags({34665: {'FocalLength': (24, 1)}})
+        self.assertIsNone(_equivalent_mm(tags))
+        self.assertEqual(_physical_mm(tags), 24)
+        for w, h in ((6240, 4160), (4160, 6240)):
+            original = _camera_trials(w, h, False, None)
+            trials = _camera_trials(w, h, False, None, _physical_mm(tags))
+            self.assertEqual(trials, [('rectilinear', 4160.0), *original])
+        self.assertEqual(_camera_trials(4000, 4000, True, None, 24), _camera_trials(4000, 4000, True, None))
+        self.assertIsNone(_physical_mm(ExifTags({34665: {'FocalLength': (0, 0)}})))
 
     def test_ultrawide_seed_comes_from_diagonal_and_preserves_rectilinear_fallback(self):
         for w, h in ((6000, 4000), (3000, 2000), (4000, 6000)):

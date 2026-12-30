@@ -151,6 +151,25 @@ class WorkingFolderDialog(_Dialog):
         super().accept()
 
 
+class ConfirmFreeSpaceDialog(_Dialog):
+    def __init__(self, count, size, parent=None):
+        super().__init__(parent)
+        layout = _dialog_layout(self, tr("释放空间"))
+        for text in (
+            tr("将清除 {count:,} 张未保留流星的照片的像素数据，释放约 {size}。工程中的对齐结果和取舍不变。",
+               count=count, size=gigabytes(size)),
+            tr("再次打开其中的照片时会自动从 RAW 重新显影，每张需要几秒钟。原始 RAW 文件必须保留在原处。"),
+        ):
+            layout.addWidget(label(text, wrap=True))
+        layout.addWidget(label(tr("其他工程可能也在使用这个 RAW 照片文件夹里的同一批照片；如果原始 RAW 以后丢失，这些像素无法找回。"),
+                               role="error", wrap=True))
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(_button(tr("取消"), self.reject, default=True))
+        buttons.addWidget(_button(tr("释放空间"), self.accept, "primary"))
+        layout.addLayout(buttons)
+
+
 class ConfirmSpaceDialog(_Dialog):
     def __init__(self, count, required, folder, parent=None):
         super().__init__(parent)

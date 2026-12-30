@@ -5,7 +5,9 @@ import json
 
 from PyQt5 import QtCore, QtWidgets
 
+from . import raw_restore
 from .application.processing_tasks import ProcessingThread
+from .application.raw_restore import processing_rows
 from .preparation_flow import PreparationFlow
 
 
@@ -35,6 +37,8 @@ class ProcessingController(QtCore.QObject):
 
     def start(self, kind, purpose="base", settings=None, resume_record=None, source_ids=None):
         if self.controller.busy or self.session.path is None:
+            return False
+        if not raw_restore.ensure(self.controller, processing_rows(self.session, kind, purpose, settings, source_ids)):
             return False
         try:
             request = self.session.create_processing_request(kind, purpose=purpose, settings=settings)

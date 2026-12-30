@@ -20,6 +20,7 @@ from .ui.theme import apply_theme
 from .ui.appearance import saved_theme
 from .ui.last_folder import PROJECT, SOURCE, remember, start_folder
 from .ui.frames_prompt import MeteorFramesDialog
+from . import raw_restore
 from .ui import working_folder
 from .ui.materials import is_raw, photo_filters, prefer_tiff
 from .ui.window import MainWindow, _collect_dropped_tiffs
@@ -480,6 +481,9 @@ class ProjectController(QtCore.QObject):
     @QtCore.pyqtSlot(str, str)
     def set_material_usage(self, source_id: str, usage: str) -> None:
         if self.busy:
+            return
+        rows = [row for row in (self.session.project or {}).get("sources", []) if row.get("id") == source_id]
+        if usage != "meteor" and not raw_restore.ensure(self, rows):  # an emptied photo may only stay a meteor frame
             return
         try:
             self.session.set_material_usage(source_id, usage)
