@@ -1,5 +1,5 @@
 """Match proxy control points and refine weak overlaps on original panorama photos."""
-from . import fast_geometry
+from . import fast_geometry, repeated_views
 from .i18n import tr
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -530,6 +530,8 @@ def _prepare_matches(native, paths, project, progress, validate, check, timings)
 def _finish_matches(native, paths, project, progress, validate, check, initial, rows,
                     originals, features, pairs, controls, geometry_job, timings):
     weak, plausible, models = _weak_pairs(native, project, len(paths), controls, image_sizes(rows), check)
+    if (native.folder / 'rough.pto').is_file():
+        repeated_views.check(native.folder / 'rough.pto', paths)
     weak.update(pair for _, pair in plausible)
     weak.update(pair for pair in pairs if pair[1] - pair[0] <= 2 and pair not in controls)
     supplement = _candidate_groups(features, sorted(weak), check, progress, supplement=True)

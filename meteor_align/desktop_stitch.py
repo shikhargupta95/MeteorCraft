@@ -614,6 +614,7 @@ def _alignment(native, paths, reused, progress, *, timings=None, hold_focal=Fals
             pairs += matched
 
         from .panorama_matches import prepare_matches
+        from .repeated_views import RepeatedViews
         import cv2
 
         initial = result.read_bytes()
@@ -636,6 +637,8 @@ def _alignment(native, paths, reused, progress, *, timings=None, hold_focal=Fals
                         retained += sum(np.any(np.all(np.abs(actual - point) < .02, axis=1)) for point in points)
                     timings['faint_star_controls_in_solved_pto'] = int(retained)
                 return result, True
+        except RepeatedViews:
+            raise
         except (ValueError, FileNotFoundError, cv2.error) as error:
             _check_cancelled(native.cancelled)
             # The fallback needs far more memory than this path, so record why it is being taken.
