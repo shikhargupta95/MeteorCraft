@@ -74,13 +74,24 @@ class _OpenProject:
     history: EditHistory = field(default_factory=EditHistory)
     files_dirty: bool = False
     saved_document: dict = field(default_factory=dict)
+    revision: int = 0
+    _snapshot: tuple = (None, -1, None)
 
     def __post_init__(self):
         self.recovery_fence.source_path = str(self.path)
 
     def changed(self):
+        self.revision += 1
         self.recovery_fence.advance()
         self.dirty = True
+
+    def snapshot(self):
+        """A copy of `loaded`, shared by all readers until the next edit. Never modify it."""
+        source, revision, copied = self._snapshot
+        if source is not self.loaded or revision != self.revision:
+            copied = snapshot_copy(self.loaded)
+            self._snapshot = self.loaded, self.revision, copied
+        return copied
 
 
 def _save_as_input_signatures(project: dict, directory: Path) -> dict:
@@ -205,20 +216,20 @@ class ProjectSession:
 
     @property
     def project(self) -> dict | None:
+        """The open project, for reading only: unchanged reads return the same nested objects."""
         with self._mutex:
             active = self._active
             if active is None:
                 return None
             # Revalidate upstream state even before the first meteor detection.
             # This is a presentation snapshot; do not rewrite the saved document.
-            project = active.loaded
+            project = active.snapshot()
             if review_for(project):
                 project = check_saved_meteors(project, active.path, self._backend)
                 project = with_review(project, {**review_for(project), **review_status(project, self._backend)})
-            snapshot = snapshot_copy(project)
-            if active.dirty and isinstance(snapshot.get(_METADATA, {}), dict):
-                return _write_last_page(snapshot, active.last_page)
-            return snapshot
+            if active.dirty and isinstance(project.get(_METADATA, {}), dict):
+                return _write_last_page(project, active.last_page)
+            return project
 
     @property
     def path(self) -> Path | None:
@@ -237,8 +248,11 @@ class ProjectSession:
             if active is None:
                 yield
             else:
-                with active.history.edit(active, importing=importing):
-                    yield
+                try:
+                    with active.history.edit(active, importing=importing):
+                        yield
+                finally:
+                    active.revision += 1  # a failed edit may have changed the document in place
 
     @property
     def can_undo(self):
