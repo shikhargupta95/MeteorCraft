@@ -50,24 +50,29 @@ class MaterialScanThread(QtCore.QThread):
         batch = [str(Path(path).resolve()) if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES else path
                  for path in self.paths]
         raws = [path for path in batch if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES]
-        usable, pending, failed, developed = [], [], [], {}
+        usable, failed, developed = [], [], {}
         for index, raw in enumerate(raws, 1):
             if self.cancelled.is_set():
                 break
             try:
-                info = raw_input.raw_info(raw)
-                if not raw_input.is_current(raw, self.folder):
-                    pending.append(info)
-                usable.append(raw)
+                usable.append((raw, raw_input.raw_info(raw)))
             except (OSError, ValueError) as error:
                 failed.append({"path": raw, "reason": str(error)})
             self.progress.emit(index, len(raws), tr("正在读取 RAW 原片"))
-        if pending and not self.cancelled.is_set():
+        while not self.cancelled.is_set():
+            folder = self.folder
+            pending = [info for raw, info in usable if not raw_input.is_current(raw, folder)]
+            if not pending:
+                break
+            self.space_answered.clear()
             self.space_requested.emit(len(pending), sum(map(raw_input.estimated_bytes, pending)))
             while not self.space_answered.wait(.1) and not self.cancelled.is_set():
                 pass
+            if self.folder == folder:  # else it was changed in the dialog: what is developed there differs
+                break
         if usable and not self.cancelled.is_set():
-            for row in raw_input.develop(usable, self.folder, self.progress.emit, self.cancelled.is_set):
+            for row in raw_input.develop([raw for raw, _ in usable], self.folder,
+                                         self.progress.emit, self.cancelled.is_set):
                 if "error" in row:
                     failed.append({"path": row["raw"], "reason": row["error"]})
                 else:

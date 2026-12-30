@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from meteor_align.i18n import tr
+from meteor_align import raw_workspace
 from datetime import datetime
 import os
 from pathlib import Path
@@ -343,7 +344,10 @@ class ProjectController(QtCore.QObject):
         worker = self.sender()
         confirmed = False
         try:
-            confirmed = working_folder.confirm_space(self.window, count, required, worker.folder)
+            if working_folder.confirm_space(self.window, count, required, worker.folder):
+                folder = raw_workspace.working_folder()  # the dialog can change it
+                if folder is not None:
+                    worker.folder, confirmed = folder, True
         except (OSError, ValueError) as error:
             self.window.show_error(str(error))
         finally:

@@ -13,10 +13,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PIL import ImageCms
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 import tifffile
 
-from meteor_align import final_export, raw_input
+from meteor_align import final_export, raw_input, raw_workspace
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import recovery
 from meteorcraft_ui.application.session import ProjectError, ProjectSession
@@ -224,9 +224,11 @@ class RawControllerTest(unittest.TestCase):
         self.photos.mkdir()
         self.asked = []
         self.answers = dict(folder=self.fake.folder, space=True)
-        for name, answer in (("ensure_working_folder", lambda window: self.answers["folder"]),
-                             ("confirm_space", self.confirm_space)):
-            patcher = patch.object(working_folder, name, answer)
+        for module, name, answer in (
+                (working_folder, "ensure_working_folder", lambda window: self.answers["folder"]),
+                (working_folder, "confirm_space", self.confirm_space),
+                (raw_workspace, "working_folder", lambda: self.answers["folder"])):
+            patcher = patch.object(module, name, answer)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.session = ProjectSession(ROOT)
@@ -289,6 +291,21 @@ class RawControllerTest(unittest.TestCase):
         self.assertEqual([row.get("original_path") for row in self.sources()], [paths[0], None])
         self.assertIn("bad.CR3", self.report())
         self.assertIn("unsupported camera", self.report())
+
+    def test_a_folder_changed_in_the_space_dialog_is_estimated_and_confirmed_again(self):
+        raws = [self.raw("A.NEF"), self.raw("B.NEF")]
+        first, second = self.fake.folder, self.folder / "second"
+        second.mkdir()
+        self.fake.develop(raws[:1], first)  # only the old folder already holds A
+        def choose_another(window, count, required, folder):
+            self.confirm_space(window, count, required, folder)
+            self.answers["folder"] = second
+            return True
+        with patch.object(working_folder, "confirm_space", choose_another):
+            self.controller.import_materials(raws, "meteor")
+            self.wait()
+        self.assertEqual([(count, folder) for count, _, folder, _ in self.asked], [(1, first), (2, second)])
+        self.assertEqual({Path(row["path"]).parent for row in self.sources()}, {second})
 
     def test_current_results_are_not_asked_about_again(self):
         raw = self.raw("A.NEF")
@@ -355,6 +372,18 @@ class RawControllerTest(unittest.TestCase):
         self.controller.import_materials(files, "meteor")
         self.wait()
         self.assertEqual(len(self.sources()), 2)
+
+    def test_dropping_a_raw_with_its_tiff_on_the_base_page_adopts_the_tiff(self):
+        files = [self.raw("A.NEF"), self.tiff("A.tif")]
+        self.window._current_page = "panorama"
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(path) for path in files])
+        event = QtGui.QDropEvent(QtCore.QPointF(), QtCore.Qt.CopyAction, mime,
+                                 QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        with patch.object(self.controller.reference_actions, "adopt_path") as adopt:
+            self.window.dropEvent(event)
+        adopt.assert_called_once_with(files[1])
+        self.assertIn("A.NEF", self.report())
 
     def test_a_raw_base_is_developed_then_adopted_without_becoming_material(self):
         raw = self.raw("base.DNG")
