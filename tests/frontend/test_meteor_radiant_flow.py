@@ -324,8 +324,8 @@ class SameMeteorRowTests(unittest.TestCase):
             "candidates": [{"id": "c", "source": outline, "target": outline, "decision": decision}]}}
             for number, decision in (("2194", "accepted"), ("7001", "rejected"))}
         before = repr(frames)
-        rule = partial(meteor_lists.same_meteors, camera_of={"D:/frames/DSC_2194.tif": 1,
-                       "D:/frames/DSC_7001.tif": 2}.get, time_of=lambda path: None)
+        rule = partial(meteor_lists.same_meteors, camera_of={"D:/frames/DSC_2194.tif": ["A"],
+                       "D:/frames/DSC_7001.tif": ["B"]}.get, time_of=lambda path: None)
         lists = meteor_lists.MeteorLists()
         self.addCleanup(lists.deleteLater)
         with patch.object(meteor_lists, "same_meteors", rule), patch.object(lists.candidates, "set_rows") as shown:

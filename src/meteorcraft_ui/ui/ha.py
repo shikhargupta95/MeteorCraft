@@ -19,7 +19,7 @@ from . import ha_jobs
 from .checklist import CheckList
 from .ha_strip import HaStrip
 from .last_folder import SOURCE, remember, start_folder
-from .materials import detail_group
+from .materials import detail_group, photo_filters
 from .motion import highlight, reduced_motion, reveal
 from .ha_view import HaCanvas, ManualPairsDialog, image_point, qimage
 from .panorama import CanvasZoomBar, ResetLabel
@@ -35,7 +35,7 @@ from ..application.ha import DEFAULT_SETTINGS
 PREVIEW_MODES = {"emission": tr("原图与星云"), "composite": tr("合成预览")}
 VIEW_NAMES = {"raw": tr("Hα 原图"), "base": tr("原底图"), "emission": tr("星云信号"), "composite": tr("合成效果")}
 PANORAMA_LINK = tr("前往全景底图")
-PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。")
+PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片（TIFF 或 RAW）作为底图。")
 ADOPT_LINK = tr("采用 Hα 底图并前往流星处理")
 MANUAL_LINK = tr("手工配对星点并重试")
 LIVE_PREVIEW_TEXT = {"emission": tr("正在更新星云信号预览…"), "composite": tr("正在更新合成预览…")}
@@ -975,7 +975,7 @@ class HaPage(QWidget):
         return start_folder(SOURCE, self._project.parent if self._project else "")
 
     def _add_layers(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, tr("批量加入 Hα TIFF"), self._start_path(), TIFF_FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("批量加入 Hα 照片"), self._start_path(), photo_filters())
         if paths:
             remember(SOURCE, paths[0])
         self._import_layers(paths)

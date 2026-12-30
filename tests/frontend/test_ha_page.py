@@ -109,7 +109,7 @@ class HaPageTests(unittest.TestCase):
                     apply_theme(self.app, mode)
                     page.set_adoption_context(None, None)
                     page.set_context(root / "test.mcproj", {}, None, files_dir=root)
-                    check(1, "前往全景底图", "请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。")
+                    check(1, "前往全景底图", "请先在全景底图页拼接底图，或导入全景或单张照片（TIFF 或 RAW）作为底图。")
 
                     load()
                     page.set_adoption_context(target, None)

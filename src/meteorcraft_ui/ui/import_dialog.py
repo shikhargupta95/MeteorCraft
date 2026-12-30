@@ -63,7 +63,7 @@ class ImportMaterialsDialog(QDialog):
         body.addLayout(cards)
         body.addStretch()
         footer = QHBoxLayout()
-        footer.addWidget(label(tr("8／16 位 TIFF · Hα 支持灰度及 RGB · 原片只读"), "homeFoot"), 1)
+        footer.addWidget(label(tr("RAW 或 8／16 位 TIFF · Hα 支持灰度及 RGB · 原片只读"), "homeFoot"), 1)
         cancel = QPushButton(tr("取消"))
         cancel.setAutoDefault(False)
         cancel.setFixedHeight(32)

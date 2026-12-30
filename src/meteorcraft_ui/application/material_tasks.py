@@ -1,6 +1,9 @@
 """Read-only material jobs. Session changes always happen on the GUI thread."""
 
 from meteor_align.i18n import tr
+from meteor_align import raw_input
+import os
+from pathlib import Path
 from threading import Event
 
 from PyQt5 import QtCore, QtGui
@@ -8,8 +11,10 @@ from PyQt5 import QtCore, QtGui
 
 class MaterialScanThread(QtCore.QThread):
     progress = QtCore.pyqtSignal(int, int, str)
+    # (raws to develop, bytes needed): answered by setting space_answered, after `cancelled` to decline.
+    space_requested = QtCore.pyqtSignal(object, object)
 
-    def __init__(self, session, paths, purpose, token, parent=None):
+    def __init__(self, session, paths, purpose, token, parent=None, *, folder=None, skipped=()):
         super().__init__(parent)
         self.session = session
         self.paths = tuple(paths)
@@ -18,16 +23,79 @@ class MaterialScanThread(QtCore.QThread):
         self.cancelled = Event()
         self.result = None
         self.error = ""
+        self.folder = folder  # set when the batch has camera raws
+        self.skipped = tuple(skipped)
+        self.space_answered = Event()
 
     def run(self):
         try:
             options = {"allow_ha": True} if self.purpose == "ha" else {}
-            self.result = self.session.scan_materials(
-                self.paths, progress=self.progress.emit,
+            paths, raws, failed = self._develop() if self.folder else (self.paths, {}, [])
+            result = self.session.scan_materials(
+                paths, progress=self.progress.emit,
                 cancelled=self.cancelled.is_set, **options,
             )
+            for item in result["items"]:
+                if raw := raws.get(os.path.normcase(item["path"])):
+                    item["original_path"] = raw
+            for issue in result["issues"]:
+                issue["path"] = raws.get(os.path.normcase(issue["path"]), issue["path"])
+            result["issues"] = [*self.skipped, *failed, *result["issues"]]
+            self.result = result
         except Exception as error:
             self.error = str(error)
+
+    def _develop(self):
+        """Develop the raws: (paths to scan, {developed TIFF: raw}, issues)."""
+        batch = [str(Path(path).resolve()) if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES else path
+                 for path in self.paths]
+        raws = [path for path in batch if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES]
+        usable, failed, developed = [], [], {}
+        for index, raw in enumerate(raws, 1):
+            if self.cancelled.is_set():
+                break
+            try:
+                usable.append((raw, raw_input.raw_info(raw)))
+            except (OSError, ValueError) as error:
+                usable.append((raw, error))  # only matters if it still has to be developed
+            self.progress.emit(index, len(raws), tr("正在读取 RAW 原片"))
+        while not self.cancelled.is_set():
+            folder = self.folder
+            pending = []
+            for raw, info in list(usable):
+                if self.cancelled.is_set():
+                    return (), {}, failed
+                try:
+                    if not raw_input.is_current(raw, folder):
+                        if isinstance(info, Exception):
+                            raise info
+                        pending.append(info)
+                except (OSError, ValueError) as error:
+                    usable.remove((raw, info))
+                    failed.append({"path": raw, "reason": str(error)})
+            if not pending:
+                break
+            self.space_answered.clear()
+            self.space_requested.emit(len(pending), sum(map(raw_input.estimated_bytes, pending)))
+            while not self.space_answered.wait(.1) and not self.cancelled.is_set():
+                pass
+            if self.folder == folder:  # else it was changed in the dialog: what is developed there differs
+                break
+        if usable and not self.cancelled.is_set():
+            for row in raw_input.develop([raw for raw, _ in usable], self.folder,
+                                         self.progress.emit, self.cancelled.is_set):
+                if "error" in row:
+                    failed.append({"path": row["raw"], "reason": row["error"]})
+                else:
+                    developed[os.path.normcase(row["raw"])] = str(Path(row["path"]).resolve())
+        paths, origins = [], {}
+        for path in batch:
+            if Path(path).suffix.lower() not in raw_input.RAW_SUFFIXES:
+                paths.append(path)
+            elif tiff := developed.get(os.path.normcase(path)):
+                paths.append(tiff)
+                origins[os.path.normcase(tiff)] = path
+        return paths, origins, failed
 
 
 class MaterialPreviewThread(QtCore.QThread):

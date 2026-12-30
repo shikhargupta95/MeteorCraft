@@ -82,7 +82,7 @@ class PreflightTests(unittest.TestCase):
     def test_camera_size_of_an_unreadable_raw_is_reported(self):
         raw = self.folder / 'a.arw'
         raw.write_bytes(b'not raw')
-        with self.assertRaises(ValueError):
+        with patch.object(final_export.raw_input, 'is_developed', return_value=False), self.assertRaises(ValueError):
             final_export.original_size(dict(path=self.photo, original_path=str(raw)))
 
 

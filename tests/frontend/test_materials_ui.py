@@ -246,7 +246,7 @@ class MaterialsUiTests(unittest.TestCase):
             self.assertFalse(self.window._drop_overlay.isVisible())
             self.assertIsNone(self.app.activeModalWidget())
             self.assertTrue(self.window._banner.isVisible())
-            self.assertEqual(self.window._banner_text.text(), "仅支持导入 .tif / .tiff 照片。")
+            self.assertEqual(self.window._banner_text.text(), "仅支持导入 TIFF 或 RAW 照片。")
         self.assertEqual(list(imports), [])
         self.assertEqual(self.model.rowCount(), 0)
 
