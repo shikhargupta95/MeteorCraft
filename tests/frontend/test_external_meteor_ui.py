@@ -185,7 +185,7 @@ class ExternalMeteorUiTests(unittest.TestCase):
             with patch.object(auto_target_sky, "generate", side_effect=(
                     ValueError("天空证据不足"), (self.matte, np.zeros_like(self.matte)))) as generate:
                 self.assertEqual(page.action_state(), (
-                    "前往全景底图", True, "请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。",
+                    "前往全景底图", True, "请先在全景底图页拼接底图，或导入全景或单张照片（TIFF 或 RAW）作为底图。",
                 ))
                 self.assertTrue(page.reference_button.isHidden())
                 self.assertEqual({action.text() for action in actions.menu.actions()}, {

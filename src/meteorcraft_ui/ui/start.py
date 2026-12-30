@@ -27,7 +27,7 @@ class StartPage(QWidget):
         row.addStretch()
         outer.addLayout(row)
         outer.addSpacing(16)
-        hint = label(tr("第 1 步：选择工作方式，也可把文件夹拖到这里。支持 8／16 位 RGB TIFF，原片只读。"), "muted", wrap=True)
+        hint = label(tr("第 1 步：选择工作方式，也可把文件夹拖到这里。支持相机 RAW 与 8／16 位 RGB TIFF，原片只读。"), "muted", wrap=True)
         hint.setAlignment(Qt.AlignCenter)
         outer.addWidget(hint)
         self.status = label(role="caption", wrap=True)

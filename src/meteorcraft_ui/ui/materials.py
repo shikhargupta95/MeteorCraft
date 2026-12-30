@@ -1,8 +1,10 @@
 """Read-only material views and requests for project mutations."""
 
 from meteor_align.i18n import tr
+from meteor_align.raw_input import RAW_SUFFIXES
 from collections import OrderedDict
 from dataclasses import dataclass, replace
+import os
 from pathlib import Path, PureWindowsPath
 import stat
 
@@ -43,8 +45,32 @@ def _drop_path_mode(path):
     return info.st_mode
 
 
+def is_raw(path):
+    return Path(path).suffix.lower() in RAW_SUFFIXES
+
+
+def photo_filters():
+    """File dialog filters for every photo the app imports."""
+    return ";;".join((tr("照片 (*.tif *.tiff *.nef *.cr2 *.cr3 *.arw *.dng)"), tr("TIFF 照片 (*.tif *.tiff)"),
+                     tr("RAW 原片 (*.nef *.cr2 *.cr3 *.arw *.dng)")))
+
+
+def prefer_tiff(paths):
+    """For folders and drops: a raw beside a same-named TIFF is the same frame. Returns (kept, skipped issues)."""
+    def frame(path):
+        return os.path.normcase(str(Path(path).parent)), Path(path).stem.casefold()
+    tiffs = {frame(path) for path in paths if Path(path).suffix.lower() in _TIFF_SUFFIXES}
+    kept, skipped = [], []
+    for path in paths:
+        if is_raw(path) and frame(path) in tiffs:
+            skipped.append({"path": str(path), "reason": tr("同一文件夹中有同名 TIFF，已改用 TIFF，未使用此 RAW。")})
+        else:
+            kept.append(path)
+    return kept, skipped
+
+
 def _is_dropped_tiff(path, mode):
-    return path.suffix.lower() in _TIFF_SUFFIXES and stat.S_ISREG(mode)
+    return (path.suffix.lower() in _TIFF_SUFFIXES or is_raw(path)) and stat.S_ISREG(mode)
 
 
 def _can_preview_drop(path):
@@ -64,7 +90,7 @@ def _collect_dropped_tiffs(paths):
             except OSError:
                 continue
             for child in children:
-                if child.suffix.lower() in _TIFF_SUFFIXES and stat.S_ISREG(_drop_path_mode(child)):
+                if _is_dropped_tiff(child, _drop_path_mode(child)):
                     files[child] = None
     return [str(path) for path in files]
 
@@ -1172,7 +1198,7 @@ class MaterialsPage(QWidget):
             self.empty_hint.clear()
         elif not materials:
             self.empty_title.setText(EMPTY_TITLES[self._purpose])
-            self.empty_hint.setText(tr("可导入同一相机、同一镜头显影后的 8／16 位 RGB TIFF。"))
+            self.empty_hint.setText(tr("可导入同一相机、同一镜头的 RAW 原片，或显影后的 8／16 位 RGB TIFF。"))
         elif not rows:
             self.empty_title.setText(tr("没有匹配的照片"))
             self.empty_hint.setText(tr("更改文件名搜索、状态或分组筛选。"))

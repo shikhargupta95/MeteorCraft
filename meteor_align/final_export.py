@@ -1,5 +1,5 @@
 from .i18n import tr
-from . import export_names
+from . import export_names,raw_input
 from .image_input import validate_page
 from .image_input import read_image
 """300 DPI delivery using the adopted sky geometry and private staging."""
@@ -37,8 +37,18 @@ def image_info(path,allow_alpha=True,*,panorama=False):
         return [page.shape[1],page.shape[0]],encoding
 
 
-def original_size(item):
+def original_file(item):
+    """The file that bounds the delivery size. A developed raw is its own original: the raw may be gone,
+    and its sensor size can differ from the developed frame by orientation or border pixels."""
     path=item.get('original_path') or item['path']
+    if (Path(path).suffix.lower() in raw_input.RAW_SUFFIXES
+            and (not Path(path).is_file() or raw_input.is_developed(item['path']))):
+        return item['path']
+    return path
+
+
+def original_size(item):
+    path=original_file(item)
     if Path(path).suffix.lower() in ('.tif','.tiff'):
         with tifffile.TiffFile(path) as t:return sorted([t.pages[0].imagewidth,t.pages[0].imagelength],reverse=True)
     import rawpy
@@ -90,7 +100,7 @@ def export_final(project,output,background=True,progress=lambda text:None,cancel
     try:
         check();info=preflight_final(project,allow_empty,external_reference=external_reference);w,h=info['size'];factory=mapping_factory(project);channels=4 if force_alpha else info['base_channels']
         items=[i for i in project['sources'] if i.get('enabled',True)]
-        paths={project['reference']}|{i['path'] for i in items}|{i.get('original_path',i['path']) for i in items}
+        paths={project['reference']}|{i['path'] for i in items}|{original_file(i) for i in items}
         signatures={p:signature(p) for p in paths}
         from .meteor_coverage import inspect_canvas,summary
         from .astrometry import bound_model
