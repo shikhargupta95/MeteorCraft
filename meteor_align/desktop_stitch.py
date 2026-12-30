@@ -535,6 +535,18 @@ def _hold_camera_focal(native, paths, initial, seed):
     return held
 
 
+def _solve_photometry(native, *args):
+    """autooptimiser -m samples at random and can come out with no vignetting at all, then bend the response
+    curve to make up for it, which leaves colour patches in the shadows. Such a solve is run again."""
+    result = args[args.index('-o') + 1]
+    for _ in range(3):
+        native.run(*args)
+        lens = result.is_file() and re.search(rb'^i .*$', result.read_bytes(), re.M)
+        if not lens or not re.search(rb' Vb-?0 Vc-?0 Vd-?0 ', lens.group(0)):
+            return
+        logging.getLogger(__name__).warning('colour solve found no vignetting; solving again')
+
+
 def _solve_prepared(native, paths, result, prepared, progress, check, hold_focal=False):
     from .panorama_control_geometry import refine_sky_orientation, verify_geometry
     progress(tr('优化相机姿态与镜头'))
@@ -558,11 +570,11 @@ def _solve_prepared(native, paths, result, prepared, progress, check, hold_focal
     progress(tr('优化全景曝光与暗角'))
     args = ('solve-photometry', 'autooptimiser', '-m', '-s', '-o', result, geometry)
     if native.on_geometry is None:
-        native.run(*args)
+        _solve_photometry(native, *args)
     else:
         # Both readers use the final geometry. Only the photometric solver writes result.
         with ThreadPoolExecutor(max_workers=1) as pool:
-            photometry = pool.submit(native.run, *args)
+            photometry = pool.submit(_solve_photometry, native, *args)
             native.on_geometry(geometry)
             photometry.result()
     verify_geometry(geometry, result)
