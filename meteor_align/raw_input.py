@@ -224,12 +224,14 @@ def is_developed(path):
 
 
 def is_current(raw, folder):
-    """True when developed_path exists and was made from this exact raw file by the current recipe.
+    """True when developed_path holds pixels made from this exact raw file by the current recipe.
 
     How it was decoded does not count: a TIFF stays current when Adobe DNG Converter is added or removed.
     """
+    from . import raw_frames
+
     target = developed_path(raw, folder)
-    if _tag(target, 305) != SOFTWARE:
+    if _tag(target, 305) != SOFTWARE or raw_frames.is_hollow(target):
         return False
     try:
         record, stat = json.loads(_tag(target, 270)), os.stat(raw)
@@ -333,6 +335,7 @@ def _decode_converted(converter, raw, scratch):
 
 def _write(raw, target, part, converter, scratch):
     import rawpy
+    from . import raw_frames
     from .working_image import _write_srgb_tiff
 
     before = os.stat(raw)
@@ -350,7 +353,8 @@ def _write(raw, target, part, converter, scratch):
     source = _metadata(raw)
     height, width = pixels.shape[:2]
     names = [(code, "s", 0, _text(source[0].get(code)).encode("utf-8"), False) for code in (271, 272)]
-    record = dict(raw_size=before.st_size, raw_mtime_ns=before.st_mtime_ns, engine=engine)
+    record = dict(raw_size=before.st_size, raw_mtime_ns=before.st_mtime_ns, engine=engine,
+                  pixels=hashlib.sha1(pixels.data).hexdigest())  # what a later rebuild is checked against
     with open(part, "w+b") as stream:
         _write_srgb_tiff(stream, pixels, _srgb_profile(), [row for row in names if row[3]],
                          _exif(source, lens, other, (width, height), rotated), record, software=SOFTWARE,
@@ -359,6 +363,7 @@ def _write(raw, target, part, converter, scratch):
     after = os.stat(raw)
     if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
         raise ValueError(tr("读取期间源文件变化"))
+    raw_frames.keep_identity(part, target)  # a rebuild of an emptied file keeps what projects recorded
     os.replace(part, target)
 
 

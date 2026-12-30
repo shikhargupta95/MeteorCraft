@@ -2889,5 +2889,9 @@
  "无法写入显影结果：{v0}": "Could not write the developed photo: {v0}",
  "显影进程异常退出，未能显影此文件。": "The developing process ended unexpectedly, so this file was not developed.",
  "正在显影 RAW 照片 {v0}/{v1}": "Developing raw photos {v0}/{v1}",
- "无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。": "This file cannot be developed: it is damaged, or LibRaw does not know this format. You can try converting it to a lossless DNG without lens corrections, or export a TIFF."
+ "无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。": "This file cannot be developed: it is damaged, or LibRaw does not know this format. You can try converting it to a lossless DNG without lens corrections, or export a TIFF.",
+ "此文件不是可重新显影的 RAW 显影结果。": "This file is not a developed raw photo that can be rebuilt.",
+ "找不到原始 RAW 文件，无法重新显影：{v0}": "The original raw file is missing, so the photo cannot be developed again: {v0}",
+ "原始 RAW 文件已被修改，无法重新显影：{v0}": "The original raw file has changed, so the photo cannot be developed again: {v0}",
+ "重新显影后的尺寸与原来不同，已保留原对齐结果：{v0}": "The rebuilt photo has a different size, so nothing was replaced and the alignment was kept: {v0}"
 }
