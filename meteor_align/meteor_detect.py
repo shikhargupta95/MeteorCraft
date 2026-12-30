@@ -163,6 +163,42 @@ def _tail_length(scores, valid):
     return int(last_window + tail_points[-1] + 1)
 
 
+def _follow(gray, allowed, noise, start, end):
+    """Keep growing an end that used up its growth allowance, under the same evidence rules.
+
+    The first allowance scales with the seed, and which seeds the randomized Hough transform returns
+    changes with any pixel anywhere in the frame. Where a trail ends must not depend on that.
+    """
+    growing = [True, True]  # start, end
+    while any(growing):
+        length = float(np.linalg.norm(end - start))
+        direction = (end - start) / length
+        normal = np.array([-direction[1], direction[0]])
+        reach = min(128, max(12, round(length * .3)))
+        ends = [start, end]
+        for side, sign in enumerate((-1., 1.)):
+            if not growing[side]:
+                continue
+            scores, valid = _ridge_scores(gray, allowed, noise, ends[side], sign * direction, normal,
+                                          np.arange(1., reach + 1.))
+            gained = _tail_length(scores, valid)
+            # The last window can fall a few samples short of the allowance.
+            growing[side] = gained > reach - 9
+            ends[side] = ends[side] + sign * gained * direction
+        if np.array_equal(ends[0], start) and np.array_equal(ends[1], end):
+            break
+        start, end = ends
+        # Recentre on the measured ridge, so that a short seed's angle error does not walk off the trail.
+        length = float(np.linalg.norm(end - start))
+        direction = (end - start) / length
+        normal = np.array([-direction[1], direction[0]])
+        points = start + np.linspace(0, 1, int(np.ceil(length)) + 1)[:, None] * (end - start)
+        shifts = _ridge_offsets(_ridge_transverse_profile(gray, points, normal), noise, length, True)
+        if shifts is not None:
+            start, end = start + shifts[0] * normal, end + shifts[1] * normal
+    return start, end
+
+
 def _duplicates(start, end, direction, normal, found):
     length = float((end - start) @ direction)
     for candidate in found:
@@ -384,11 +420,16 @@ def _proposals(gray, residual, noise, allowed, scale, size):
         post = _tail_length(scores[core_end:core_end+limit], valid[core_end:core_end+limit])
         end = start + distances[core_end - 1 + post] * direction
         start = start + distances[core_start - pre] * direction
+        followed = max(pre, post) > limit - 9
+        if followed:
+            start, end = _follow(gray, allowed, noise, start, end)
+            direction = (end - start) / np.linalg.norm(end - start)
+            normal = np.array([-direction[1], direction[0]])
         length = float(np.linalg.norm(end - start))
         polygon = _straight_polygon(start, end, direction, normal, pad, scale, size)
         found.append((dict(start=start.tolist(), end=end.tolist(), length=length,
                            polygon=polygon, support=support, status='pending',
-                           reason=_REVIEW + (_TRUNCATED if limit in (pre, post) else '')), kind))
+                           reason=_REVIEW, _followed=followed), kind))
 
     # Prefer the best-supported extent of overlapping ridges. Separated
     # fragments remain independent proposals instead of bridging blank sky.
@@ -565,7 +606,8 @@ def _extend_curve(candidate, gray, allowed, noise, scale, size, origin, prior=No
         margin = float(excluded[0]) - extent if excluded.size else pad
         tip_padding.append(min(pad, margin))
     left, right = extents
-    if max(left, right) < 4:
+    # A trail already followed to its ends has nothing left to gain but still needs the curve's band.
+    if max(left, right) < 4 and not candidate.get('_followed'):
         return
 
     t0, t1 = -left, length + right
@@ -618,14 +660,20 @@ def _refine_curves(found, gray, allowed, noise, scale, size):
         ridge = _extend_curve(candidate, gray, allowed, noise, scale, size, origin)
         curved = ridge is not None
         # A supported initial extension can constrain a better local tangent
-        # near the endpoints. Refit only within its existing narrow band.
-        for _ in range(2):
+        # near the endpoints. Refit only within its existing narrow band, for
+        # as long as it keeps gaining length: each pass has a bounded reach.
+        for _ in range(12):
             if ridge is None or candidate['support'] < .85 or candidate['length'] < seed_length + 24.:
                 break
-            extended = _extend_curve(candidate, gray, allowed, noise, scale, size, origin, prior=ridge)
+            previous = candidate['length']
+            extended = _extend_curve(candidate, gray, allowed, noise, scale, size,
+                                     ridge[[0, -1]], prior=ridge)
             if extended is None:
                 break
             ridge = extended
+            if candidate['length'] < previous + 4.:
+                break
+        candidate.pop('_followed', None)
         if not curved:
             ridge = np.asarray([candidate['start'], candidate['end']])
         refined.append((candidate, ridge, curved))
