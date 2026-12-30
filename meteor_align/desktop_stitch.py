@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 import ctypes
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import io
 import json
 import logging
@@ -1146,10 +1146,22 @@ def _nona_layers(native, pto, size, count, args, progress=None):
     if jobs == 1:
         native.run('remap', 'nona', *args, pto, progress=progress)
         return
+    errors = []  # the first real failure; it also stops the other processes
+    cancelled = native.cancelled
+    shared = replace(native, cancelled=lambda: bool(errors) or cancelled())
     def remap(index):
-        native.run(f'remap-{index:04d}', 'nona', *args, '-i', index, pto, progress=progress)
-    with ThreadPoolExecutor(jobs) as pool:
-        list(pool.map(remap, range(count)))
+        try:
+            shared.run(f'remap-{index:04d}', 'nona', *args, '-i', index, pto, progress=progress)
+        except BaseException as error:
+            errors.append(error)
+            raise
+    try:
+        with ThreadPoolExecutor(jobs) as pool:
+            list(pool.map(remap, range(count)))
+    except BaseException:
+        if errors:
+            raise errors[0]
+        raise
 
 
 def _remap_layers(native, layout, count, compression, progress=None):
