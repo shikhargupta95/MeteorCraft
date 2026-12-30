@@ -41,6 +41,7 @@ class SkyMasks(QtCore.QObject):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.refresh)
         self.page.sky_retry_button.clicked.connect(self.retry)
+        self.page.cloud_box.clicked.connect(self.set_cloud_dimming)
         reference.window.settings_project_busy_changed.connect(lambda _: self.update_overlay())
         reference.window.page_requested.connect(lambda _: self.timer.start(0))
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.stop)
@@ -255,10 +256,16 @@ class SkyMasks(QtCore.QObject):
         if self.session.path:
             self.controller._refresh()
 
+    def set_cloud_dimming(self, enabled):
+        active = self.session._active
+        if active and not self.controller.busy:
+            self.publish(active, enabled, "cloud_dimming")
+        self.controller._refresh()
+
     @staticmethod
-    def publish(active, mask):
+    def publish(active, value, key="target_sky_mask"):
         for document in (active.original, active.loaded):
-            document["meteorcraft_ui"]["target_sky_mask"] = mask
+            document["meteorcraft_ui"][key] = value
         active.meteor_token, active.export_token = object(), object()
         active.export_inspection = active.export_delivery = None
         active.changed()

@@ -90,6 +90,13 @@ class CloudSessionTests(unittest.TestCase):
                 self.assertLess(result[128, 256], 125)
                 self.assertTrue(masks.can_render())
                 np.testing.assert_array_equal(target_sky.load_mask(session.project), ground)
+                box = window._meteors.cloud_box
+                self.assertTrue(box.isVisible() and box.isChecked())
+                box.click()
+                np.testing.assert_array_equal(target_sky.load_meteor_mask(session.project), ground)
+                self.assertFalse(box.isChecked())
+                box.click()
+                np.testing.assert_array_equal(target_sky.load_meteor_mask(session.project), result)
                 session.save()
                 session.close()
                 with patch.object(auto_target_sky, "meteor_mask") as estimator:

@@ -142,7 +142,7 @@ def load_meteor_mask(project, *, formal=False):
     terrain = load_mask(project, formal=formal)
     meta = project["meteorcraft_ui"]
     record, mask = meta["selected_reference"], meta["target_sky_mask"]
-    if "origin" not in mask or cloud_key(record) is None:
+    if "origin" not in mask or cloud_key(record) is None or not meta.get("cloud_dimming", True):
         return terrain
     clouds = _cloud_pixels(record, mask)
     if clouds.shape == terrain.shape:

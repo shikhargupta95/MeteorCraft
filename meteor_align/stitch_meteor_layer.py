@@ -586,7 +586,8 @@ def _load_sky(project, preview, cache):
     meta = project["meteorcraft_ui"]
     mask = meta.get("target_sky_mask") or {}
     key = ("sky", tuple(meta["selected_reference"]["image_signature"]), mask.get("digest"),
-           (mask.get("clouds") or {}).get("digest"))
+           (mask.get("clouds") or {}).get("digest"),
+           meta.get("cloud_dimming", True))
     if cache is not None and key in cache:
         return cache[key]
     sky = target_sky.load_meteor_mask(project, formal=not preview)
