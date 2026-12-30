@@ -535,13 +535,30 @@ def _hold_camera_focal(native, paths, initial, seed):
     return held
 
 
+def _seed_geometry(native, lines, seed, check):
+    """autooptimiser -a -l -s, but large sets start from the fast solve so Hugin only has to polish it."""
+    from . import fast_geometry
+    start = native.folder / 'seed-fast.pto'
+    if fast_geometry.solve(lines, start, check):
+        source = start.read_bytes()
+        preset = _PRESET.search(source).group(0)
+        start.write_bytes(_PRESET.sub(b'#hugin_optimizerMasterSwitch 0', source))  # -n must read the variables
+        try:
+            native.run('seed-geometry', 'autooptimiser', '-n', '-l', '-s', '-o', seed, start)
+            seed.write_bytes(_PRESET.sub(preset, seed.read_bytes()))
+            return
+        except (ValueError, FileNotFoundError):
+            check()
+    native.run('seed-geometry', 'autooptimiser', '-a', '-l', '-s', '-o', seed, lines)
+
+
 def _solve_prepared(native, paths, result, prepared, progress, check, hold_focal=False):
     from .panorama_control_geometry import refine_sky_orientation, verify_geometry
     progress(tr('优化相机姿态与镜头'))
     lines = native.folder / 'vertical.pto'
     seed = native.folder / 'seed-geometry.pto'
     native.run('seed-lines', 'linefind', '-o', lines, result)
-    native.run('seed-geometry', 'autooptimiser', '-a', '-l', '-s', '-o', seed, lines)
+    _seed_geometry(native, lines, seed, check)
     _validate_alignment(seed, paths)
     if hold_focal:
         seed = _hold_camera_focal(native, paths, lines, seed)

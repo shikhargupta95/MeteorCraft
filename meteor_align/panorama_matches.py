@@ -1,4 +1,5 @@
 """Match proxy control points and refine weak overlaps on original panorama photos."""
+from . import fast_geometry
 from .i18n import tr
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -387,7 +388,9 @@ def _overlap_grid(sizes):
 def _overlap_samples(native, project, sizes, *, reduced):
     count = len(sizes)
     rough = native.folder / 'rough.pto'
-    native.run('rough', 'autooptimiser', '-a', '-o', rough, project)
+    # Only overlaps are read from this solve, so the fast one is enough where it applies.
+    if not fast_geometry.solve(project, rough):
+        native.run('rough', 'autooptimiser', '-a', '-o', rough, project)
     equi = native.modify('rough-equi', rough, '--projection=2', '--fov=360x180',
                          '--canvas=3600x1800', '--crop=0,3600,0,1800')
     source = [(i, x, y) for i, points in enumerate(_overlap_grid(sizes)) for x, y in points]
