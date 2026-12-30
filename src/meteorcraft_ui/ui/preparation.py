@@ -529,7 +529,7 @@ class PanoramaPreparation(QtCore.QObject):
         if external:
             from pathlib import Path
             title, message = tr("已采用外部全景"), Path(self._external_key[1][0]).name
-            message = re.sub(r"([_-])", "\\1\u200b", message)  # let a long file name wrap
+            message = re.sub(r"([_-]|[^\s_-]{24})", "\\1\u200b", message)  # let a long file name wrap
             for control in (self.local_card, self.rotation_card, self.projection_card, self.export_button):
                 control.hide()
         self.step.setText(title)

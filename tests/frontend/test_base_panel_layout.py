@@ -41,10 +41,11 @@ class BasePanelLayoutTests(unittest.TestCase):
         page.sequence.show_frame(thumbnail)
         page.calibrate_reference.show()
         for state, mode, count, external in (("empty", "", 0, False), ("local", "local", 22, False),
-                                             ("surround", "surround", 22, False), ("external", "", 0, True)):
+                                             ("surround", "surround", 22, False), ("external", "", 0, True),
+                                             ("unbroken name", "", 0, True)):
             with self.subTest(state=state):
-                page._external_key = ("layout.mcproj", ("a_very_long_external_panorama_file_name.tif",)) \
-                    if external else None
+                name = "A" * 90 + ".tif" if state == "unbroken name" else "a_very_long_external_panorama_file_name.tif"
+                page._external_key = ("layout.mcproj", (name,)) if external else None
                 page.preview_stack.setCurrentWidget(page.external_view if external else page.view)
                 page.update(mode, "auto", count, False, None, count > 0)
                 for _ in range(40):
@@ -52,6 +53,10 @@ class BasePanelLayoutTests(unittest.TestCase):
                     QtCore.QThread.msleep(5)
                 self.assertLessEqual(area.widget().width(), area.viewport().width())
                 for child in page.context.findChildren(QtWidgets.QWidget):
+                    if child.isVisible() and isinstance(child, QtWidgets.QLabel) and child.wordWrap():
+                        wrapped = child.fontMetrics().boundingRect(
+                            QtCore.QRect(0, 0, child.width(), 10000), QtCore.Qt.TextWordWrap, child.text())
+                        self.assertLessEqual(wrapped.width(), child.width(), child.text())
                     if not child.isVisible():
                         continue
                     right = child.mapTo(page.context, QtCore.QPoint(child.width(), 0)).x()
