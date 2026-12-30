@@ -318,7 +318,7 @@ class PanoramaPreparation(QtCore.QObject):
         self.rotation_card, rotation_layout = detail_group(tr("构图旋转"))
         options.addWidget(self.rotation_card)
         self.rotation_card.hide()
-        self.hold_focal = WrappedCheckBox(tr("按相机记录的焦距拼接（NLST 等对齐困难时选用）"))
+        self.hold_focal = WrappedCheckBox(tr("按相机记录的焦距拼接（流星照片无法对齐到全景时可尝试）"))
         self.hold_focal.setToolTip(tr("保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。"))
         options.addWidget(self.hold_focal)
         self.rotation_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
