@@ -795,6 +795,8 @@
  "导入共同底图天球模型…": "Import The Common Base Image's Celestial Model…",
  "导入天空遮罩…": "Import Sky Mask…",
  "按云层减弱流星": "Dim meteors behind clouds",
+ "自动去除暗部偏紫": "Auto-fix purple cast in shadows",
+ "只影响之后导入的 RAW 照片。": "Applies to raw photos imported from now on.",
  "晴朗夜空下若地平线附近的流星变淡，请取消勾选。": "Untick if meteors fade near the horizon on a clear night.",
  "导入天空遮罩…（即将推出）": "Import Sky Mask… (coming soon)",
  "导入失败，本批次未加入工程。": "Import failed. This batch was not added to the project.",

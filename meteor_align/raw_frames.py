@@ -145,7 +145,7 @@ def hollow(path):
 def releasable(path, raw):
     """Bytes hollow() would free when the photo can certainly be rebuilt from `raw` as it is; else 0."""
     header = _header(path)
-    if (header is None or header["software"] != raw_input.SOFTWARE or not header["record"].get("pixels")
+    if (header is None or header["software"] not in (raw_input.SOFTWARE, raw_input.SHADOW_SOFTWARE) or not header["record"].get("pixels")
             or _emptied(path, header) or _unchanged_raw(header, raw)
             or str(header["record"].get("engine", "")).startswith("adobe") and not raw_input._converter()):
         return 0
@@ -203,9 +203,10 @@ def restore(frames, progress=None, cancelled=None):
         if error:
             rows.append(dict(path=path, error=error))
         else:
-            groups.setdefault((str(Path(path).parent), header["jpeg"]), {})[path] = raw
+            shadows = header["software"] == raw_input.SHADOW_SOFTWARE  # as first made, whatever the setting says
+            groups.setdefault((str(Path(path).parent), header["jpeg"], shadows), {})[path] = raw
     total, done = sum(map(len, groups.values())), 0
-    for (folder, jpeg), group in groups.items():
+    for (folder, jpeg, shadows), group in groups.items():
         if cancelled and cancelled():
             break
         # Developed beside the target, so publishing is a rename on one drive.
@@ -216,7 +217,8 @@ def restore(frames, progress=None, cancelled=None):
                     progress(done + count, total, message)
 
             built = {row["raw"]: row for row in raw_input.develop(
-                list(group.values()), scratch, report, cancelled, **(dict(encoding="jpeg") if jpeg else {}))}
+                list(group.values()), scratch, report, cancelled, shadows=shadows,
+                **(dict(encoding="jpeg") if jpeg else {}))}
             for path, raw in group.items():
                 made = built.get(raw)
                 if made is None:
