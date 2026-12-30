@@ -4,6 +4,8 @@
 | Qt、PyQt5、SEP | LGPL v3 / GPL v3 |
 | ESA Hipparcos 星表 | CC BY-NC 3.0 IGO |
 | OpenCV、tetra3 | Apache-2.0 |
+| LibRaw（随 rawpy 分发） | LGPL v2.1 / CDDL 1.0 |
+| rawpy | MIT |
 | skyseg、ONNX Runtime、astroalign、Pillow | MIT |
 | NumPy、SciPy、tifffile、imagecodecs | BSD-3-Clause |
 
