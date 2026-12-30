@@ -106,7 +106,7 @@ def export_final(project,output,background=True,progress=lambda text:None,cancel
         from .astrometry import bound_model
         target=bound_model(project['reference_astrometry'],project['reference'])
         coverage=inspect_canvas(project,target);save_project(out/'流星范围检查.json',coverage);progress(summary(coverage))
-        if coverage['blocked']:raise ValueError('流星选区完全超出画布或映射不可靠，请检查流星范围检查.json')
+        if coverage['blocked']:raise ValueError(tr('流星选区完全超出画布或映射不可靠，请检查流星范围检查.json'))
         staging.mkdir();save_project(out/'project.json',project)
         icc=ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
         common=dict(dtype=np.uint16,photometric='rgb',metadata=None,resolution=(300,300),resolutionunit='INCH',extratags=[(34675,'B',len(icc),icc,False)])

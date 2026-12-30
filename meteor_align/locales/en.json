@@ -23,6 +23,7 @@
  " 选区跨越投影奇点，需调整构图": " has a selection that crosses a projection singularity; adjust the composition",
  "-全景": "-panorama",
  "-副本.mcproj": "-copy.mcproj",
+ "-恢复": "-recovered",
  "0% 保留全部星云与背景 · 50% 自动分离 · 100% 全不叠加": "0% keeps all nebula and background · 50% automatic separation · 100% overlays nothing",
  "100%（原尺寸）": "100% (original size)",
  "16 位": "16-bit",
@@ -2912,5 +2913,6 @@
  "释放空间：{count} 张未保留流星，约 {size}…": "Free space: {count} without a kept meteor, about {size}…",
  "无法读取 RAW 中的预览图：{v0}": "Cannot read the preview inside the raw file: {v0}",
  "{name}：{error}": "{name}: {error}",
- "这张照片的像素已清除以释放空间。请改为添加原始 RAW 文件。": "The pixels of this photo were removed to free space. Add its raw file instead."
+ "这张照片的像素已清除以释放空间。请改为添加原始 RAW 文件。": "The pixels of this photo were removed to free space. Add its raw file instead.",
+ "流星选区完全超出画布或映射不可靠，请检查流星范围检查.json": "The meteor selections lie entirely outside the canvas, or their mapping is unreliable. Check 流星范围检查.json."
 }
