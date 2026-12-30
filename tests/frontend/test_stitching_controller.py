@@ -88,6 +88,27 @@ class PreviewTests(Harness):
         self.assertIn("已恢复工程预览 · 96 × 64 像素", self.stitch.outcome[1])
         self.assertTrue(self.window._panorama.export_button.isEnabled())
 
+    def test_reset_forgets_the_saved_solve_and_stitches_afresh(self):
+        self.run_preview()
+        before = self.saved()
+        answer = patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Cancel)
+        with answer:
+            self.stitch.reset()
+        self.assertEqual(self.saved(), before)
+        self.assertFalse(self.controller.busy)
+
+        seen = []
+        fake = self.fake_render()
+        def recording(*args, **kwargs):
+            seen.append((kwargs["alignment"], self.session.project["meteorcraft_ui"].get("stitch_preview")))
+            return fake(*args, **kwargs)
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes), \
+                patch.object(desktop_stitch, "render_preview", recording):
+            self.window._panorama.reset_button.click()
+            self.wait(lambda: not self.controller.busy and self.stitch.worker is None)
+        self.assertEqual(seen, [(None, None)])  # no saved poses, colour or preview reach the new run
+        self.assertIn("camera_solution", self.session.project["meteorcraft_ui"])
+
     def test_failed_render_reports_error_and_keeps_nothing(self):
         def broken(*args, **kwargs):
             raise RuntimeError("匹配失败")

@@ -7,7 +7,7 @@ from meteor_align import raw_frames, raw_workspace
 from meteor_align.i18n import tr
 
 from .application.processing_tasks import ProcessingThread
-from .application.raw_restore import developed, free_plan
+from .application.raw_restore import developed, free_plan, redevelop
 from .ui.working_folder import ConfirmFreeSpaceDialog, gigabytes
 
 
@@ -133,6 +133,32 @@ def free_space(controller):
         QtWidgets.QMessageBox.information(
             controller.window, tr("释放空间"),
             tr("已释放 {count} 张照片的空间，共 {size}。", count=count, size=gigabytes(freed)))
+
+
+def reset_stitch(controller, rows):
+    """Redevelop the base photos and forget the saved stitch; True when a fresh preview may start."""
+    answer = QtWidgets.QMessageBox.question(
+        controller.window, tr("重置拼接"),
+        tr("将从 RAW 重新显影 {count} 张底图照片，丢弃已保存的相机解、曝光解和预览，然后从头拼接。"
+           "流星取舍和导出的文件保留。如果显影结果与原来不同，需要重新生成并采用底图，相关流星帧需要重新对齐。",
+           count=len(developed(rows))),
+        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
+    if answer != QtWidgets.QMessageBox.Yes or controller.busy or controller.recovery.capturing:
+        return False
+    worker = _wait(controller, controller.window, tr("正在重新显影…"),
+                   lambda progress, cancelled: redevelop(rows, progress, cancelled))
+    if worker.cancelled.is_set() or worker.error:
+        controller.window.show_error(worker.error)
+        return False
+    try:
+        for source_id, path in worker.result.items():
+            controller.session.relink_material(source_id, path, regenerated=True)
+        controller.session.reset_stitch()
+    except Exception as error:
+        controller.window.show_error(str(error))
+        return False
+    controller._refresh()
+    return True
 
 
 def ensure(controller, rows):

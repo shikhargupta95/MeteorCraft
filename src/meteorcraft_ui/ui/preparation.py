@@ -359,6 +359,11 @@ class PanoramaPreparation(QtCore.QObject):
         self.export_button = WrappedButton(tr("导出全景图…"))
         self.export_button.hide()
         options.addWidget(self.export_button)
+        self.reset_button = WrappedButton(tr("重置拼接…"))
+        self.reset_button.setObjectName("resetStitch")
+        self.reset_button.setToolTip(tr("从 RAW 重新显影，丢弃已保存的解和预览，从头拼接。"))
+        self.reset_button.hide()
+        options.addWidget(self.reset_button)
         self.sequence = SequenceCard()
         options.insertWidget(0, self.sequence)
         self._frame_job = None
@@ -478,6 +483,8 @@ class PanoramaPreparation(QtCore.QObject):
         self.photo_tools.set_busy(busy)
         self.sequence.set_busy(busy)
         self.start.setVisible(not external and count >= 2)
+        self.reset_button.setVisible(not external and count >= 2)
+        self.reset_button.setEnabled(not busy)
         show_tools = not external and count >= 2
         self.canvas_tools_bar.setVisible(show_tools)
         self.detail_toggle.setVisible(show_tools)

@@ -725,6 +725,17 @@ class ProjectSession:
                 document[_METADATA] = {**mapping(document.get(_METADATA)), "camera_solution": record}
             active.changed()
 
+    def reset_stitch(self) -> None:
+        """Forget the saved camera and colour solve and the previews. An adopted base stays."""
+        with self._mutex:
+            active = self._active
+            if active is None:
+                raise ProjectError(tr("请先打开或新建项目。"))
+            for document in (active.original, active.loaded):
+                document[_METADATA] = {key: value for key, value in mapping(document.get(_METADATA)).items()
+                                       if key not in ("camera_solution", "stitch_preview", "generated_reference")}
+            active.changed()
+
     def store_stitch_preview(self, record: dict) -> None:
         with self._mutex:
             active = self._active

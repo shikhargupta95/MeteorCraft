@@ -268,6 +268,7 @@ class StitchController(QtCore.QObject):
         self.page.projection.activated.connect(self.set_projection)
         self.page.start.clicked.connect(self.start)
         self.page.export_button.clicked.connect(self.choose_export)
+        self.page.reset_button.clicked.connect(self.reset)
         self.page.photos.toggled.connect(self._toggle_photo)
         owner.window.cancel_processing_requested.connect(self.cancel)
         owner.window.settings_project_busy_changed.connect(self.busy_changed)
@@ -801,6 +802,18 @@ class StitchController(QtCore.QObject):
         worker.deleteLater()
 
     def start(self):
+        self._start_preview()
+
+    def reset(self):
+        """Throw this stitch away and build it again from the raws."""
+        if self.owner.busy or not self.owner.session.path:
+            return
+        if not raw_restore.reset_stitch(self.owner, _base_rows(self.owner.session.project)):
+            return
+        self.alignment = self.preview_seams = None
+        self.geometry_key = self.view_key = None  # nothing in memory outlives the reset
+        self.refresh(self.owner.session.project)
+        self.alignment = None
         self._start_preview()
 
     def _start_preview(self, framing=None):

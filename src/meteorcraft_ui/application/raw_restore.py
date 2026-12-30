@@ -1,7 +1,12 @@
 """Which raw developments a job is about to read, and which may be emptied to free space."""
+import filecmp
 import os
+import shutil
+import tempfile
+from pathlib import Path
 
-from meteor_align import raw_frames, raw_input
+from meteor_align import raw_frames, raw_input, raw_workspace
+from meteor_align.i18n import tr
 from meteor_align.project import spherical_reference
 
 from ..backend.preparation import mapping
@@ -15,6 +20,57 @@ def developed(rows):
     """The rows that can be hollow at all: those that came from a raw."""
     return [row for row in rows if row.get("path")
             and str(row.get("original_path") or "").lower().endswith(tuple(raw_input.RAW_SUFFIXES))]
+
+
+def redevelop(rows, progress=None, cancelled=None):
+    """Develop `rows` from their raws again: {source id: path} of the TIFFs that came out different.
+
+    Nothing is replaced unless every raw developed, so a failure or a cancel leaves the project as it was.
+    An identical result leaves the old file alone: an adopted base is tied to its date and identity.
+    """
+    rows = developed(rows)
+    missing = [row["original_path"] for row in rows if not os.path.isfile(row["original_path"])]
+    if missing:
+        raise ValueError(tr("找不到原始 RAW 文件，无法重新显影：{v0}", v0=missing[0]))
+    folders, scratches, built, result = {}, [], [], {}
+    for row in rows:
+        folders.setdefault(str(Path(row["path"]).parent), []).append(row)
+    shadows = raw_workspace.fix_shadows()
+    try:
+        for folder, group in folders.items():
+            os.makedirs(folder, exist_ok=True)
+            # Old and new exist side by side; a developed TIFF already deleted is about three raws large.
+            required = sum(os.path.getsize(row["path"]) if os.path.isfile(row["path"])
+                           else 3 * os.path.getsize(row["original_path"]) for row in group)
+            space = raw_workspace.space_report(required, folder)
+            if not space["enough"]:
+                raise ValueError(tr("磁盘空间不足，无法重新显影：需要 {need}，剩余 {free}。",
+                                    need=_gigabytes(required + space["reserve"]), free=_gigabytes(space["free"])))
+            scratches.append(tempfile.mkdtemp(prefix=".reset-", dir=folder))
+            made = {item["raw"]: item for item in raw_input.develop(
+                [row["original_path"] for row in group], scratches[-1], progress, cancelled, shadows=shadows)}
+            if cancelled and cancelled():
+                raise InterruptedError
+            for row in group:
+                item = made.get(str(row["original_path"]))
+                if item is None or "error" in item:
+                    raise ValueError((item or {}).get("error") or tr("显影进程异常退出，未能显影此文件。"))
+                built.append((row["id"], row["path"], item["path"],
+                              raw_input.developed_path(row["original_path"], folder, shadows)))
+        for source_id, old, new, target in built:
+            if os.path.normcase(target) == os.path.normcase(old) and os.path.isfile(old) \
+                    and filecmp.cmp(new, old, shallow=False):
+                continue
+            os.replace(new, target)
+            result[source_id] = str(target)
+    finally:
+        for scratch in scratches:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return result
+
+
+def _gigabytes(size):
+    return f"{size / 1024 ** 3:.1f} GB"
 
 
 def _enabled(session, project, purpose):
