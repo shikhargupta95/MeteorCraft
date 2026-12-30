@@ -138,6 +138,7 @@ class RecoveryController(QtCore.QObject):
             if was_capturing:
                 self.controller.stitching.flush_mode()
                 self.controller.relative_tools.flush_choices()
+                self.controller.meteors.flush_decisions()
             QtCore.QTimer.singleShot(0, self.controller.meteors.flush)
             QtCore.QTimer.singleShot(0, self.controller.exports.flush)
             self.finished.emit()

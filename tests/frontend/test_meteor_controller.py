@@ -111,6 +111,29 @@ class MeteorControllerTests(unittest.TestCase):
         loader.completed(request, dict(state="completed"))
         owner.window.set_meteor_preview.assert_not_called()
 
+    def test_decisions_made_during_a_snapshot_are_applied_after_it(self):
+        owner = self.owner(Path("."))
+        owner.session.set_meteor_candidate_decision = Mock()
+        owner.session.set_meteor_candidate_decisions = Mock()
+        owner.recovery = SimpleNamespace(capturing=True)
+        owner.busy = True
+        owner._refresh = Mock()
+        loader = MeteorController(owner)
+        candidates = [{"id": "c1", "status": "pending"}, {"id": "c2", "status": "pending"}]
+        loader.page.frames = {"a": {"candidates": candidates}}
+        loader.page._refresh = Mock()
+        loader.decide("a", "c1", "accepted")
+        self.assertEqual([c["status"] for c in loader.page.frames["a"]["candidates"]], ["accepted", "pending"])
+        loader.decide_many("", "rejected")
+        self.assertEqual([c["status"] for c in loader.page.frames["a"]["candidates"]], ["rejected", "rejected"])
+        self.assertEqual([c["status"] for c in candidates], ["pending", "pending"])  # the snapshot is untouched
+        owner.session.set_meteor_candidate_decision.assert_not_called()
+        owner.busy = owner.recovery.capturing = False
+        loader.flush_decisions()
+        owner.session.set_meteor_candidate_decision.assert_called_once_with("a", "c1", "accepted")
+        owner.session.set_meteor_candidate_decisions.assert_called_once_with("", "rejected")
+        owner._refresh.assert_called_once_with()
+
     def test_review_change_retires_cached_detail_before_replacement(self):
         owner = self.owner(Path("."))
         owner.session.meteor_status = {}

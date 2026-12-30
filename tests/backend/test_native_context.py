@@ -30,6 +30,18 @@ class NativeContextTests(unittest.TestCase):
                 np.testing.assert_array_equal(inspection_center(native, dict(point=uv, sky=selected)),
                                               [251.5, 302.5])
 
+    def test_jpeg_strip_windows_match_the_whole_page(self):
+        # tifffile builds the JPEG decoder lazily by reading the file, which moves the handle's position.
+        yy, xx = np.mgrid[:200, :160]
+        rgb = np.stack((yy, xx, yy // 2), axis=2).astype(np.uint8)
+        with TemporaryDirectory(dir=os.environ.get("METEORCRAFT_TEST_CACHE_ROOT")) as temporary:
+            path = Path(temporary) / "jpeg.tif"
+            tifffile.imwrite(path, rgb, compression="jpeg", compressionargs=dict(level=95, outcolorspace="rgb"),
+                             photometric="rgb", rowsperstrip=64)
+            whole = tifffile.imread(path).astype(np.uint16) * 257
+            np.testing.assert_array_equal(read_window(path, (10, 70, 100, 150)), whole[70:150, 10:100])
+            np.testing.assert_array_equal(read_window(path, (0, 0, 160, 200), channel=1), whole[..., 1])
+
     def test_compressed_strip_and_tile_windows_keep_native_pixels_and_transparent_padding(self):
         yy, xx = np.mgrid[:640, :640]
         rgba = np.zeros((640, 640, 4), np.uint16)

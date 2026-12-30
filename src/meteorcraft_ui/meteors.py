@@ -12,6 +12,7 @@ class MeteorController(QtCore.QObject):
         self.session = controller.session
         self.window = controller.window
         self.pending = None
+        self._queued = []  # decisions made while an automatic snapshot was being saved
         self.generation = 0
         self.context = None
         self.query = None
@@ -197,10 +198,37 @@ class MeteorController(QtCore.QObject):
             self.window.show_error(str(error))
 
     def decide(self, source_id, candidate_id, status):
-        self._change(self.session.set_meteor_candidate_decision, source_id, candidate_id, status)
+        self._decide(self.session.set_meteor_candidate_decision, (source_id, candidate_id, status),
+                     source_id, candidate_id, status)
 
     def decide_many(self, source_id, status):
-        self._change(self.session.set_meteor_candidate_decisions, source_id, status)
+        self._decide(self.session.set_meteor_candidate_decisions, (source_id, status), source_id, None, status)
+
+    def _decide(self, method, args, source_id, candidate_id, status):
+        if not self.controller.recovery.capturing:
+            self._change(method, *args)
+            return
+        self._queued.append((method, args))  # applied after the snapshot, each as its own undo step
+        for key, frame in self.page.frames.items():
+            if source_id in ("", key):
+                # New dicts: the old ones belong to the shared project snapshot.
+                frame["candidates"] = [dict(item, status=status) if candidate_id in (None, item.get("id")) else item
+                                       for item in frame.get("candidates", [])]
+        self.page._refresh()
+
+    def flush_decisions(self):
+        queued, self._queued = self._queued, []
+        if not queued:
+            return
+        message = ""
+        for method, args in queued:
+            try:
+                method(*args)
+            except Exception as error:
+                message = str(error)
+        self.controller._refresh()
+        if message:
+            self.window.show_error(message)
 
     def parameters(self, source_id, patch):
         self._change(self.session.set_meteor_selection_parameters, source_id, patch)

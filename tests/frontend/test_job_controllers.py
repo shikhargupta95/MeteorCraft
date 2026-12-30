@@ -24,6 +24,7 @@ class Controller(QtCore.QObject):
         for name in ("processing", "tasks", "meteors", "exports", "stitching", "relative_tools"):
             setattr(self, name, MagicMock())
         self.tasks.running = False
+        self.recovery = MagicMock(capturing=False)
         self.window._meteors.block_manual_draft.return_value = False
         self.busy = False
         self._refresh, self.choose_project_file, self._show_import_issues = MagicMock(), MagicMock(), MagicMock()

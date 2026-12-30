@@ -255,6 +255,9 @@ class _Native:
                 tail = ' '.join(deque((line.strip() for line in stream if line.strip()), maxlen=3))
             if 'bad allocation' in tail:
                 raise ValueError(tr("内存不足，{executable} 无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。", executable=executable))
+            if 'excessive image overlap' in tail:
+                logging.getLogger(__name__).warning('%s: %s', executable, tail)
+                raise ValueError(tr("照片之间几乎完全重叠，选不出接缝。请去掉内容几乎相同的照片，保留拍摄方向不同、彼此部分重叠的照片后重试。"))
             raise ValueError(tr("{executable} 运行失败（{v1}）。{tail}", executable=executable, v1=task.returncode, tail=tail))
         self.check_space()
         return output
@@ -1190,10 +1193,24 @@ def _nona_layers(native, pto, size, count, args, progress=None):
     if jobs == 1:
         native.run('remap', 'nona', *args, pto, progress=progress)
         return
+    errors = []  # the first real failure; it also stops the other processes
+    cancelled = native.cancelled
+    native.cancelled = lambda: bool(errors) or cancelled()  # not a copy: run() records on the object
     def remap(index):
-        native.run(f'remap-{index:04d}', 'nona', *args, '-i', index, pto, progress=progress)
-    with ThreadPoolExecutor(jobs) as pool:
-        list(pool.map(remap, range(count)))
+        try:
+            native.run(f'remap-{index:04d}', 'nona', *args, '-i', index, pto, progress=progress)
+        except BaseException as error:
+            errors.append(error)
+            raise
+    try:
+        with ThreadPoolExecutor(jobs) as pool:
+            list(pool.map(remap, range(count)))
+    except BaseException:
+        if errors:
+            raise errors[0]
+        raise
+    finally:
+        native.cancelled = cancelled
 
 
 def _remap_layers(native, layout, count, compression, progress=None):

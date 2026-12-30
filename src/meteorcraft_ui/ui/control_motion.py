@@ -217,6 +217,18 @@ class _ButtonSurface(QObject):
 class ControlMotionInstaller(QObject):
     """Enroll application buttons as they appear, including late-created dialogs."""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        # Qt-created buttons (dialog button boxes): their Python object, and the motion state
+        # stored on it, is otherwise garbage collected while the button lives on.
+        self._qt_owned = {}
+
+    def _keep(self, button):
+        key = sip.unwrapinstance(button)
+        if key not in self._qt_owned:
+            self._qt_owned[key] = button
+            button.destroyed.connect(lambda *_, key=key: self._qt_owned.pop(key, None))
+
     def eventFilter(self, widget, event):
         kind = event.type()
         if kind not in (QEvent.Show, QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.KeyPress):
@@ -224,6 +236,8 @@ class ControlMotionInstaller(QObject):
         if (not isinstance(widget, QAbstractButton)
                 or not (sip.ispycreated(widget) or isinstance(widget.parentWidget(), QDialogButtonBox))):
             return False
+        if not sip.ispycreated(widget):
+            self._keep(widget)
         if (kind == QEvent.Show and isinstance(widget, (QPushButton, QToolButton))
                 and widget.property("role") != "nav" and not hasattr(widget, "_motion_surface")):
             widget._motion_surface = _ButtonSurface(widget)

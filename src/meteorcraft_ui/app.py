@@ -673,6 +673,7 @@ class ProjectController(QtCore.QObject):
             if error:
                 self.window.show_error(tr("无法另存项目：{error}", error=error))
                 return
+            remember(PROJECT, target)
             self._first_save = None
             self._refresh()
             self.window.set_save_state(False, datetime.now().strftime("%H:%M"), confirmed_change=was_dirty)
@@ -792,6 +793,7 @@ class ProjectController(QtCore.QObject):
                 from .application.project_package import package_path
                 if package_path(Path(target)).resolve() != self.session.path:
                     self.recovery.retire(self.session.save_as(target))
+                    remember(PROJECT, target)
                     self._refresh()
                 else:
                     self.session.save()
