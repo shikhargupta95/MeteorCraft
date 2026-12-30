@@ -41,6 +41,11 @@ class MeteorExtentTests(unittest.TestCase):
         self.assertLess(polygon[:, 0].max(), 735)
         self.assertAlmostEqual(polygon[:, 0].min(), 300, delta=8)
 
+    def test_a_trail_found_only_in_part_is_followed_to_its_end(self):
+        part = [[300, 291], [400, 291], [400, 309], [300, 309]]
+        polygon = np.asarray(self.outline(trail(end=900, brightness=40000), source=part))
+        self.assertGreater(polygon[:, 0].max(), 890)
+
     def test_a_star_beside_the_end_does_not_stretch_it(self):
         polygon = np.asarray(self.outline(trail(star=(625, 301))))
         self.assertLess(polygon[:, 0].max(), 615)

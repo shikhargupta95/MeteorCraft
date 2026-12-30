@@ -15,8 +15,9 @@ from .detail_cache import read_window
 from .meteor_detect import covered_by_selection
 from .project import signature
 
-_ACROSS = 160  # px either side of the trail that is looked at
-_MAX_GLOW = 110
+_ACROSS = 240  # px either side of the trail that is looked at
+_MAX_GLOW = 180  # a fireball's glow passes 100 px; sky is measured beyond it
+_PASSES = 8  # each follows a trail at most 0.6 of its length further
 _FEATHER = 24
 _KNOT = 24
 _HALO_CORE = .4 * 65535  # only a near-saturating trail blooms; below this a wide excess is sky or land
@@ -71,28 +72,26 @@ def _cross_sections(polygon, start, axis, normal, along):
     return np.array(middle)
 
 
-@lru_cache(maxsize=512)
-def _measure(stamp, polygon):
-    path = stamp[0]
-    polygon = np.asarray(polygon, dtype=float)
+def _band(points, normal, halves):
+    offset = halves * normal
+    return np.concatenate((points - offset, (points + offset)[::-1]))
+
+
+def _follow(path, size, polygon, half):
+    """Fit the trail's line through an outline and see how far it carries on past both ends."""
+    width, height = size
     centre = polygon.mean(axis=0)
     axis = np.linalg.svd(polygon - centre)[2][0]
     along = (polygon - centre) @ axis
     start = centre + along.min() * axis
     length = float(np.ptp(along))
-    if length < 30:
-        return None
     normal = np.array([-axis[1], axis[0]])
-    # Half-width of the reviewed band: its area over its length.
-    half = float(np.clip(cv2.contourArea(polygon.astype(np.float32)) / (2 * length), 4, 20))
     reach = int(np.clip(.6 * length, 60, 400))
     t = np.arange(-reach, int(length) + reach + 1, dtype=float)
 
     inside = np.linspace(2, length - 2, max(3, int(length / _KNOT)))
     middle = _cross_sections(polygon, start, axis, normal, inside)
 
-    with tifffile.TiffFile(path) as tif:
-        height, width = tif.pages[0].shape[:2]
     ends = start + np.array([-reach, length + reach])[:, None] * axis
     low = np.maximum(np.floor(np.r_[ends, polygon].min(axis=0)).astype(int) - _ACROSS, 0)
     high = np.minimum(np.ceil(np.r_[ends, polygon].max(axis=0)).astype(int) + _ACROSS, [width, height])
@@ -170,6 +169,42 @@ def _measure(stamp, polygon):
     final = reach + int(length)
     before, after = extension(first, -1), extension(final, 1)
     before, after = (value + 4 if value >= 6 else 0 for value in (before, after))
+    return dict(start=start, axis=axis, normal=normal, length=length, reach=reach, rows=rows, before=before,
+                after=after, line=lambda where: centreline(where, middle))
+
+
+@lru_cache(maxsize=512)
+def _measure(stamp, polygon):
+    path = stamp[0]
+    polygon = np.asarray(polygon, dtype=float)
+    length = float(np.ptp((polygon - polygon.mean(axis=0)) @ np.linalg.svd(polygon - polygon.mean(axis=0))[2][0]))
+    if length < 30:
+        return None
+    # Half-width of the reviewed band: its area over its length.
+    half = float(np.clip(cv2.contourArea(polygon.astype(np.float32)) / (2 * length), 4, 20))
+    with tifffile.TiffFile(path) as tif:
+        height, width = tif.pages[0].shape[:2]
+    # Detection may have found only part of a trail: follow it while the line goes on, never cut it where
+    # it is still bright.
+    reviewed = None  # both ends of the band detection found
+    grown = False
+    for _ in range(_PASSES):
+        found = _follow(path, (width, height), polygon, half)
+        if found is None:
+            return None
+        if reviewed is None:
+            reviewed = found["start"] + np.outer([0, found["length"]], found["axis"])
+        if max(found["before"], found["after"]) < _KNOT:
+            break
+        grown = True
+        where = np.arange(-found["before"], found["length"] + found["after"] + _KNOT, _KNOT)
+        where[-1] = found["length"] + found["after"]
+        band = _band(found["line"](where), found["normal"], half)
+        polygon = np.clip(band, 0, [width - 1, height - 1])
+    start, axis, normal = found["start"], found["axis"], found["normal"]
+    length, reach, rows = found["length"], found["reach"], found["rows"]
+    before, after = found["before"], found["after"]
+    d = np.arange(-_ACROSS, _ACROSS + 1, dtype=float)
 
     t0, t1 = -float(before), length + after
     knots = np.linspace(t0, t1, int(np.ceil((t1 - t0) / _KNOT)) + 1)
@@ -188,32 +223,32 @@ def _measure(stamp, polygon):
             widths.append(0.)
             continue
         plane = np.polyfit(d[usable], profile[usable], 1)
-        excess = np.nan_to_num(profile - np.polyval(plane, d))
-        excess = uniform_filter1d((excess + excess[::-1]) / 2, 9)[_ACROSS:]
-        scatter = 1.4826 * np.median(np.abs(profile[usable] - np.polyval(plane, d[usable])))
+        excess = uniform_filter1d(np.nan_to_num(profile - np.polyval(plane, d)), 9)
+        scatter = 1.4826 * np.median(np.abs(excess[usable]))  # of the smoothed values the floor is compared with
+        excess = np.minimum(excess[_ACROSS:], excess[_ACROSS::-1])  # a glow is on both sides; land or haze is not
         pixel = 1.4826 * np.median(np.abs(np.diff(block, axis=1))) / np.sqrt(2)
-        floor = max(4 * scatter, .25 * pixel, 1e-6)
+        floor = max(3 * scatter, .25 * pixel, 1e-6)
         below = np.flatnonzero(excess < floor)
-        edge = float(below[0]) if below.size else _MAX_GLOW
-        # Only a glow that clearly reaches past the band counts; a faint trail stays as tight as it was.
-        widths.append(min(edge, _MAX_GLOW) if edge > half + 12 else 0.)
+        widths.append(min(float(below[0]) if below.size else _MAX_GLOW, _MAX_GLOW))
     widths = np.array(widths)
     if len(widths) > 3:
         widths = median_filter(widths, 3, mode="nearest")
-        widths *= binary_opening(widths > 0, np.ones(4))  # a glow runs for 100 px; less is a star or an edge
-        widths = uniform_filter1d(widths, 3, mode="nearest")
+        lit = binary_opening(widths > 0, np.ones(4))  # a glow runs for 100 px; less is a star or an edge
+        widths = uniform_filter1d(widths * lit, 3, mode="nearest")
+        # Fade a glow in and out over a few knots, with room for it while it fades.
+        strength = uniform_filter1d(lit.astype(float), 5, mode="nearest")
+        widths = maximum_filter1d(widths, 5) * (strength > 0)
     else:  # too short to carry a glow
-        widths = np.zeros(len(widths))
-    if not before and not after and not widths.any():
+        widths = strength = np.zeros(len(widths))
+    if not (grown or before or after or widths.any()):
         return None
 
-    points = centreline(knots, middle)
+    points = found["line"](knots)
     halves = np.maximum(half, np.where(widths > 0, widths + _FEATHER, 0))
-    offset = halves[:, None] * normal
-    band = np.concatenate((points - offset, (points + offset)[::-1]))
+    band = _band(points, normal, halves[:, None])
     band = np.clip(band, 0, [width - 1, height - 1])
-    shape = dict(start=start.tolist(), axis=axis.tolist(), half=half, length=length, knots=knots.tolist(),
-                 across=((points - start) @ normal).tolist(), widths=widths.tolist())
+    shape = dict(start=start.tolist(), axis=axis.tolist(), half=half, reviewed=sorted(((reviewed - start) @ axis).tolist()), knots=knots.tolist(),
+                 across=((points - start) @ normal).tolist(), widths=widths.tolist(), strength=strength.tolist())
     return band.tolist(), shape
 
 
@@ -253,7 +288,9 @@ def along_trail(excess, outline, ring, shape=None):
     weight = cv2.dilate(weight * weight * (3 - 2 * weight), np.ones((3, 3), np.uint8))
     # A star on the trail's wing carries on with the wing: beside the core, allow only what the line has
     # plus noise. The core (at least half the brightest line close by) is left alone, flares included.
-    half = int(np.ceil(np.abs((outline - outline.mean(axis=0)) @ [-axis[1], axis[0]]).max()))
+    # The trail's own band: past it only the modelled glow is added.
+    half = int(np.ceil(np.abs((outline - outline.mean(axis=0)) @ [-axis[1], axis[0]]).max()
+                       if shape is None else shape["half"] + 6))
     core = line >= .5 * cv2.dilate(line, np.ones((2 * half + 1, 2 * half + 1), np.uint8))  # reaches the crest
     limit = np.maximum(line, 0) + spread(gray[ring])[1]
     return np.where(core, weight, weight * np.minimum(1, limit / np.maximum(gray, 1e-9)))[..., None]
@@ -274,7 +311,8 @@ def shape_trail(signal, excess, noise, shape, origin):
 
     # A tip near the noise is lost pixel by pixel under the noise floor. It is a line, so a median along
     # it (which also drops stars) still sees it; only the ends and only the line itself are lifted.
-    tip = (across <= 4) & ((along < 60) | (along > shape["length"] - 60))
+    first, last = shape["reviewed"]  # past these the trail is followed or thinning
+    tip = (across <= 4) & ((along < first + 60) | (along > last - 60))
     if tip.any():
         line = np.median([cv2.warpAffine(excess, np.float32([[1, 0, -k * axis[0]], [0, 1, -k * axis[1]]]),
                                          (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
@@ -283,13 +321,37 @@ def shape_trail(signal, excess, noise, shape, origin):
 
     if not any(shape["widths"]):
         return signal.astype(np.float32)
-    small = cv2.resize(excess, (max(1, width // 4), max(1, height // 4)), interpolation=cv2.INTER_AREA)
-    for _ in range(2):
-        small = cv2.medianBlur(small, 5)
-    glow = np.maximum(cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR) - .2 * noise, 0)
-    widths = np.interp(along, shape["knots"], shape["widths"]).astype(np.float32)
-    fade = np.clip((widths + _FEATHER - across) / (_FEATHER + .3 * widths + 1e-6), 0, 1)
-    ends = np.clip(np.minimum(along - shape["knots"][0], shape["knots"][-1] - along) / 80, 0, 1)
-    glow *= (fade * fade * (3 - 2 * fade) * ends * ends * (3 - 2 * ends) * (widths > 0))[..., None]
+    # The glow is modelled, not copied: at each stretch the median along the trail at every distance from it.
+    # That has no stars and no grain, and reaches under the per-pixel noise floor of the signal.
+    knots = np.asarray(shape["knots"])
+    reach = int(max(shape["widths"])) + _FEATHER
+    s = np.arange(knots[0] - 40, knots[-1] + 41, dtype=np.float32)
+    d = np.arange(-reach, reach + 1, dtype=np.float32)
+    middle = np.interp(s, knots, shape["across"]).astype(np.float32) + d[:, None]
+    columns = shape["start"][0] - origin[0] + s * axis[0] - middle * axis[1]
+    rows = shape["start"][1] - origin[1] + s * axis[1] + middle * axis[0]
+    strip = cv2.remap(excess, columns.astype(np.float32), rows.astype(np.float32), cv2.INTER_LINEAR,
+                      borderMode=cv2.BORDER_REPLICATE)
+    table = np.zeros((len(knots), reach + 1, 3), np.float32)
+    distance = np.arange(reach + 1, dtype=np.float32)
+    for i, knot in enumerate(knots):
+        if not shape["strength"][i]:
+            continue
+        column, edge = int(round(float(knot - s[0]))), int(shape["widths"][i])
+        profile = np.median(strip[:, max(0, column - 40):column + 41], axis=1)
+        left, right = profile[reach::-1], profile[reach:]
+        # Local sky just past the glow, from both sides, so a gradient is not taken as light.
+        a, b = np.median(left[edge:], axis=0), np.median(right[edge:], axis=0)
+        slope = (b - a) / (edge + reach)
+        left, right = left - (a + b) / 2 + slope * distance[:, None], right - (a + b) / 2 - slope * distance[:, None]
+        # Both sides, and no more than the dimmer one allows: a land edge beside the trail is one-sided.
+        value = np.minimum((left + right) / 2, np.minimum(left, right) + .2 * noise)
+        fade = np.clip((edge + _FEATHER - distance) / _FEATHER, 0, 1)
+        table[i] = np.maximum(uniform_filter1d(value, 3, axis=0), 0) * (
+            shape["strength"][i] * fade * fade * (3 - 2 * fade))[:, None]
+    position = np.interp(along, knots, np.arange(len(knots))).astype(np.float32)
+    glow = cv2.remap(table, across.astype(np.float32), position, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    ends = np.clip(np.minimum(along - knots[0], knots[-1] - along) / 40, 0, 1)
+    glow *= (ends * ends * (3 - 2 * ends))[..., None]
     outer = np.clip((across - shape["half"]) / 6, 0, 1)[..., None]
-    return (signal * (1 - outer) + glow * outer).astype(np.float32)
+    return np.maximum(signal * (1 - outer), glow).astype(np.float32)
