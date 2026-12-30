@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import (
     QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from meteor_align import raw_workspace
+from meteor_align import raw_input, raw_workspace
 from meteor_align.i18n import LANGUAGES, language, tr
 from .. import __version__
 from .materials import detail_group
@@ -249,6 +249,29 @@ class RawFolderCard(QWidget):
         self.calculate.setEnabled(False)
         self.open.setEnabled(False)
         self._converter(box)
+        self._meteor_format(box)
+
+    def _meteor_format(self, box):
+        form = _form()
+        box.addLayout(form)
+        self.encoding = _ClickedChoice()
+        self.encoding.setObjectName("settingsValue")
+        self.encoding.setAccessibleName(tr("流星帧格式"))
+        self.encoding.addItem(tr("TIFF，16 位（默认）"), raw_input.TIFF16)
+        self.encoding.addItem(tr("JPEG（约小 5 倍，8 位）"), raw_input.JPEG)
+        self.encoding.activated.connect(lambda: self._set_encoding(self.encoding.currentData()))
+        form.addRow(_field_label(tr("流星帧格式")), self.encoding)
+        box.addWidget(label(tr("只用于由 RAW 显影的流星帧；底图始终是 16 位 TIFF。已显影的文件不会改动。"),
+                            "caption", wrap=True))
+
+    def _set_encoding(self, encoding):
+        try:
+            raw_workspace.set_meteor_encoding(encoding)
+        except ValueError as error:
+            self.state.setText(str(error))
+            self.state.show()
+            return
+        self.refresh()
 
     def _converter(self, box):
         form = _form()
@@ -295,6 +318,7 @@ class RawFolderCard(QWidget):
         enabled = raw_workspace.adobe_enabled()
         converter = raw_workspace.adobe_converter()
         self.decoder.setCurrentIndex(self.decoder.findData(enabled))
+        self.encoding.setCurrentIndex(self.encoding.findData(raw_workspace.meteor_encoding()))
         self.converter.setText(str(converter or ""))
         self.converter.setPlaceholderText(tr("未安装") if enabled else tr("未使用"))
         self.converter.setCursorPosition(0)
