@@ -52,6 +52,7 @@ class BasePanelLayoutTests(unittest.TestCase):
                     self.app.processEvents()
                     QtCore.QThread.msleep(5)
                 self.assertLessEqual(area.widget().width(), area.viewport().width())
+                self.assertEqual(page.hold_focal.isVisible(), not external)
                 for child in page.context.findChildren(QtWidgets.QWidget):
                     if child.isVisible() and isinstance(child, QtWidgets.QLabel) and child.wordWrap():
                         wrapped = child.fontMetrics().boundingRect(

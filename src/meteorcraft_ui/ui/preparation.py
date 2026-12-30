@@ -469,6 +469,7 @@ class PanoramaPreparation(QtCore.QObject):
         self.switch_canvas.setEnabled(not busy)
         self.mode_card.setVisible(not external)
         self.photos_card.setVisible(not external)
+        self.hold_focal.setVisible(not external)  # a stitching option
         self.photo_tools.set_busy(busy)
         self.sequence.set_busy(busy)
         self.start.setVisible(not external and count >= 2)
