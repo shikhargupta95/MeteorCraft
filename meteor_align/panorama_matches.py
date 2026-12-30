@@ -295,6 +295,7 @@ def _refine(groups, originals, check, progress):
                 if number % 20 == 1 and number != jobs[0][0]:
                     message(number)
                 kept[pair] = found
+        message(len(groups))  # the last pairs of a batch would otherwise never be counted
     return [f'c n{i} N{j} x{x:.5f} y{y:.5f} X{X:.5f} Y{Y:.5f} t0'.encode()
             for (i, j), found in kept.items() if len(found) >= 5 for x, y, X, Y in found]
 
@@ -529,6 +530,7 @@ def _prepare_matches(native, paths, project, progress, validate, check, timings)
 
 def _finish_matches(native, paths, project, progress, validate, check, initial, rows,
                     originals, features, pairs, controls, geometry_job, timings):
+    progress(tr('估算照片重叠范围'))
     weak, plausible, models = _weak_pairs(native, project, len(paths), controls, image_sizes(rows), check)
     if (native.folder / 'rough.pto').is_file():
         repeated_views.check(native.folder / 'rough.pto', paths)

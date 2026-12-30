@@ -519,6 +519,7 @@
 "从 RAW 重新显影，丢弃已保存的解和预览，从头拼接。": "Develop again from the raws, discard the saved solve and previews, and stitch from the start.",
 "将从 RAW 重新显影 {count} 张底图照片，丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。如果显影结果与原来不同，需要重新生成并采用底图，相关流星帧需要重新对齐。": "This develops {count} base photos again from their raws, discards the saved camera and colour solve and the previews, and stitches from the start. Your meteor decisions and exported files are kept. If a developed photo comes out different from before, the base has to be generated and adopted again, and the affected meteor frames aligned again.",
 "{count} 张照片只拍到 {views} 个不同画面，重复的照片选不出接缝。请每个画面只保留一张后重试，例如：{names}": "These {count} photos show only {views} different views, so no seam can be chosen between the repeats. Keep one photo of each view and try again, for example: {names}",
+"估算照片重叠范围": "Estimating how the photos overlap",
  "原片精配 · {number}/{v1} 对": "Source-image fine matching · {number}/{v1} pairs",
  "原片缺少嵌入 ICC，不能确定输入色彩空间": "The source image has no embedded ICC, so the input color space cannot be determined",
  "原片背景选区参数无效。": "The source-image background selection parameters are invalid.",
