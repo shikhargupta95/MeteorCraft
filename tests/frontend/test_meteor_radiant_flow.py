@@ -487,6 +487,15 @@ class PageTests(WindowFlow):
         self.lists.retry.click()
         self.assertEqual(requested, [True])
 
+    def test_a_failed_frame_does_not_hide_the_way_to_export(self):
+        project = deepcopy(self.session.project)
+        project["sources"][0].update(status="待处理", error="没有共同星点")
+        project["sources"][0].pop("stitch_alignment")
+        self.page.set_project(project)
+        self.assertGreater(self.page.stitch_review_state()[4], 0)
+        text, hint, _ = self.page._stitch_step()
+        self.assertNotEqual(text, "重试失败照片")
+        self.assertIn("对齐失败", hint)
 
     def test_radiant_controls_recompute_in_the_background(self):
         self.assertTrue(self.lists.automatic.isHidden())
