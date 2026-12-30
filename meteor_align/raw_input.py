@@ -23,11 +23,14 @@ RAW_SUFFIXES = frozenset((".nef", ".cr2", ".cr3", ".arw", ".dng"))
 # The TIFF Software tag: an editor that re-exports the photo replaces it, so it marks uncorrected pixels.
 SOFTWARE_PREFIX = "MeteorCraft raw develop"
 # Raise the number when the pixels of a developed TIFF would change.
-SOFTWARE = SOFTWARE_PREFIX + " 1"
-_BYTES_PER_PIXEL = 32  # measured peak of one worker: 23 per pixel developing, plus the crop and rotate copy
+SOFTWARE = SOFTWARE_PREFIX + " 2"
+_BYTES_PER_PIXEL = 42  # measured peak of one worker: 27 per pixel with the shadow correction, plus room
 _CONVERSIONS = 4       # parallel Adobe conversions; 1 in 80 then ends without a DNG, so each gets a second try
 _CONVERT_SECONDS = 300
 _UNSUPPORTED_NEF = (13, 14)  # Nikon High Efficiency and High Efficiency*
+# Shadow correction. A multiple of both the Bayer period at half size and the sampling stride.
+_BLOCK, _STRIDE = 66, 3
+_KNEE, _TOP = 4096.0, 8192.0  # linear 16-bit: subtracted in full below the knee, never at or above the top
 _threads = 1
 
 
@@ -288,6 +291,101 @@ def _exif(source, lens, other, size, rotated):
     return result
 
 
+def _means(values, block):
+    """float32 means of `values` over block x block cells; edge values fill the partial last row and column."""
+    import cv2
+
+    rows, columns = -(-values.shape[0] // block), -(-values.shape[1] // block)
+    padded = cv2.copyMakeBorder(values, 0, rows * block - values.shape[0], 0, columns * block - values.shape[1],
+                                cv2.BORDER_REPLICATE)
+    return cv2.resize(padded.astype("float32"), (columns, rows), interpolation=cv2.INTER_AREA)
+
+
+def _lift_shadows(raw, pixels):
+    """Remove the colour cast of clipped noise from the unrotated, uncropped, gamma-encoded render, in place.
+
+    LibRaw clips every sample below the black level to zero before white balance, so noise that should average
+    out stays as light, and white balance turns it purple in the darkest areas. A half-size render with the
+    black level at zero keeps those samples and gives the true mean colour of each block; a pedestal that white
+    balance turns into one grey goes into the mosaic first, so that the colour matrix cannot clip either. What the clipped render
+    has above that mean is subtracted in linear light, smoothly, and only from dark pixels.
+    """
+    import cv2
+    import numpy as np
+    import rawpy
+
+    if raw.raw_type != rawpy.RawType.Flat:
+        return  # already demosaiced
+    mosaic, colors, black = raw.raw_image_visible, raw.raw_colors_visible, raw.black_level_per_channel
+    floor = np.array(black, mosaic.dtype)[colors]
+    height, width = mosaic.shape
+    below = _means((mosaic < floor).view(np.uint8), _BLOCK) > 0.005
+    if not below.any():
+        return
+    options = dict(half_size=True, use_camera_wb=True, no_auto_bright=True, adjust_maximum_thr=0,
+                   output_color=rawpy.ColorSpace.sRGB, gamma=(1, 1), output_bps=16, user_flip=0,
+                   user_black=0, user_cblack=[0, 0, 0, 0])
+    gain = np.array(raw.camera_whitebalance, np.float64)
+    gain[3] = gain[3] or gain[1]
+    lift = np.zeros(4) if gain.min() <= 0 else min(black) * (gain.max() / gain - 1)
+    lift = np.rint(lift).astype(mosaic.dtype)[colors]
+    mosaic += np.minimum(lift, np.iinfo(mosaic.dtype).max - mosaic)
+    signed = raw.postprocess(**options)
+    mosaic[...] = floor + lift  # a black frame renders as the offset left in `signed`
+    offset = np.median(raw.postprocess(**options)[::16, ::16].reshape(-1, 3), axis=0)
+    del floor, lift
+    scale = (raw.white_level - min(black)) / raw.white_level  # a lower black level widens LibRaw's range
+
+    code = np.arange(65536, dtype=np.float32) / 65535
+    linear = (np.where(code <= 0.04045, code / 12.92, ((code + 0.055) / 1.055) ** 2.4) * 65535).astype(np.float32)
+    level = np.arange(int(_TOP) * 4 + 1) / (4 * 65535)  # quarter steps: finer than any 16-bit shadow code
+    encode = np.rint(np.where(level <= 0.0031308, level * 12.92,
+                              1.055 * level ** (1 / 2.4) - 0.055) * 65535).astype(np.uint16)
+
+    def weight(values):
+        return np.clip((_TOP - values) / (_TOP - _KNEE), 0, 1)
+
+    signed = (signed.astype(np.float32) - offset.astype(np.float32)) / np.float32(scale)
+    # Stars and anything else bright stay out of both means: the two renders resolve them differently, and
+    # that difference would be taken from the sky around them as a dark halo.
+    dark = cv2.erode((signed.max(2) < _KNEE).view(np.uint8), np.ones((5, 5), np.uint8))
+    rows, columns = below.shape
+    side = _BLOCK // _STRIDE
+    share = _means(dark, _BLOCK // 2)[:rows, :columns]
+    used = dark[np.ix_(np.arange(0, height, _STRIDE) // 2, np.arange(0, pixels.shape[1], _STRIDE) // 2)]
+    used = np.pad(used, ((0, rows * side - used.shape[0]), (0, columns * side - used.shape[1])))
+    used = used.reshape(rows, side, columns, side).swapaxes(1, 2).reshape(rows, columns, -1)
+    count = used.sum(2, dtype=np.float32)
+    for channel in range(3):
+        target = _means(signed[..., channel] * dark, _BLOCK // 2)[:rows, :columns] / np.maximum(share, 1e-9)
+        sample = pixels[::_STRIDE, ::_STRIDE, channel]
+        sample = np.pad(sample, ((0, rows * side - sample.shape[0]), (0, columns * side - sample.shape[1])), "edge")
+        cells = linear[sample].reshape(rows, side, columns, side).swapaxes(1, 2).reshape(rows, columns, -1)
+        mean = (cells * used).sum(2) / np.maximum(count, 1)
+        need = below & (count >= side) & (mean > target)
+        if not need.any():
+            continue
+        cells, mask, number = cells[need], used[need], count[need]
+        weights = weight(cells)
+        # Never aim at zero: a channel without light would take an unbounded subtraction.
+        target = np.maximum(target, 0.02 * mean)[need]
+        low, high = np.zeros(len(cells), np.float32), np.full(len(cells), _TOP, np.float32)
+        for _ in range(13):  # bisection: the block's mean falls as more is subtracted
+            middle = (low + high) / 2
+            over = (np.maximum(cells - middle[:, None] * weights, 0) * mask).sum(1) / number > target
+            low, high = np.where(over, middle, low), np.where(over, high, middle)
+        amount = np.zeros((rows, columns), np.float32)
+        amount[need] = (low + high) / 2
+        amount = cv2.resize(amount, (columns * _BLOCK, rows * _BLOCK), interpolation=cv2.INTER_LINEAR)[:height, :width]
+        for top in range(0, height, 256):
+            plane, part = pixels[top:top + 256, :, channel], amount[top:top + 256]
+            values = linear[plane]
+            change = (part > 0) & (values < _TOP)
+            values = values[change]
+            values = np.maximum(values - part[change] * weight(values), 0)
+            plane[change] = encode[np.rint(values * 4).astype(np.intp)]
+
+
 def _decode(path):
     """Upright 16-bit sRGB pixels, with LibRaw's lens, shot data and rotation."""
     import numpy as np
@@ -298,6 +396,7 @@ def _decode(path):
         sizes = raw.sizes
         pixels = raw.postprocess(use_camera_wb=True, no_auto_bright=True, adjust_maximum_thr=0,
                                  output_color=rawpy.ColorSpace.sRGB, gamma=(2.4, 12.92), output_bps=16, user_flip=0)
+        _lift_shadows(raw, pixels)
         lens, other = raw.lens, raw.other
     left, top, width, height = _crop(sizes)
     pixels = pixels[top:top + height, left:left + width]
