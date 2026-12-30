@@ -2909,5 +2909,6 @@
  "将清除 {count:,} 张未保留流星的照片的像素数据，释放约 {size}。工程中的对齐结果和取舍不变。": "This removes the pixel data of {count:,} photos without a kept meteor and frees about {size}. Alignments and your choices in the project stay as they are.",
  "再次打开其中的照片时会自动从 RAW 重新显影，每张需要几秒钟。原始 RAW 文件必须保留在原处。": "Opening one of them again develops it from its raw, which takes a few seconds per photo. The raw files must stay where they are.",
  "其他工程可能也在使用这个 RAW 照片文件夹里的同一批照片；如果原始 RAW 以后丢失，这些像素无法找回。": "Other projects may use the same photos in this raw photo folder. If a raw file is lost later, these pixels cannot be recovered.",
- "释放空间：{count} 张未保留流星，约 {size}…": "Free space: {count} without a kept meteor, about {size}…"
+ "释放空间：{count} 张未保留流星，约 {size}…": "Free space: {count} without a kept meteor, about {size}…",
+ "无法读取 RAW 中的预览图：{v0}": "Cannot read the preview inside the raw file: {v0}"
 }

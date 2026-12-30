@@ -1,6 +1,7 @@
 """Emptied raw developments are rebuilt before the job that reads them, on tiny generated DNGs."""
 import json
 import os
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +10,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import numpy as np
+import rawpy
 import tifffile
 from PyQt5 import QtWidgets
 
@@ -115,6 +118,34 @@ class RawRestoreTest(unittest.TestCase):
             raw_restore.free_space(self.controller)
         self.assertTrue(raw_frames.is_hollow(self.path))
         self.assertEqual(answer.call_count, 2)
+
+    def test_showing_an_emptied_photo_uses_the_raw_and_develops_nothing(self):
+        from meteorcraft_ui.application.session import ProjectSession
+        raw_frames.hollow(self.path)
+        session = ProjectSession.__new__(ProjectSession)
+        session._mutex = threading.RLock()
+        session._active = SimpleNamespace(loaded=dict(sources=self.rows))
+        thumb = SimpleNamespace(format=rawpy.ThumbFormat.BITMAP, data=np.full((40, 60, 3), 7, np.uint8))
+
+        class Camera:  # the generated DNG carries no embedded preview
+            sizes = SimpleNamespace(flip=6)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def extract_thumb(self):
+                return thumb
+
+        with patch.object(rawpy, "imread", return_value=Camera()), \
+                patch.object(raw_input, "develop", side_effect=AssertionError):
+            pixels = session.read_material_preview(self.path)
+        self.assertEqual((pixels.shape, int(pixels.max())), ((60, 40, 3), 7))
+        with self.assertRaisesRegex(ValueError, "frame.dng"):
+            raw_frames.preview(self.raw)
+        self.assertTrue(raw_frames.is_hollow(self.path))
 
     def test_each_task_asks_for_the_photos_it_reads(self):
         sources = [dict(id="outline", usage="meteor", polygons=[[0, 0]]),

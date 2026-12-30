@@ -4,6 +4,7 @@ An emptied ("hollow") file keeps its path, size, modification time, header and E
 to it still holds; only the pixel data is released, as a sparse hole.
 """
 import ctypes
+import io
 import json
 import os
 import shutil
@@ -44,6 +45,30 @@ def _emptied(path, header):
 def is_hollow(path):
     header = _header(path)
     return header is not None and _emptied(path, header)
+
+
+def preview(raw, limit=1600):
+    """8-bit RGB of the camera's embedded JPEG: shows an emptied photo without developing it.
+
+    The camera rendered it, so colour and crop differ slightly from the developed TIFF.
+    """
+    import numpy as np
+    import rawpy
+    from PIL import Image, ImageOps
+
+    try:
+        with rawpy.imread(str(raw)) as source:
+            thumb, flip = source.extract_thumb(), source.sizes.flip
+        image = (Image.open(io.BytesIO(thumb.data)) if thumb.format == rawpy.ThumbFormat.JPEG
+                 else Image.fromarray(thumb.data))
+        if image.getexif().get(274, 1) != 1:
+            image = ImageOps.exif_transpose(image)
+        elif flip in (3, 5, 6):
+            image = image.transpose({3: Image.ROTATE_180, 5: Image.ROTATE_90, 6: Image.ROTATE_270}[flip])
+        image.thumbnail((limit, limit))
+        return np.array(image.convert("RGB"))
+    except (rawpy.LibRawError, OSError) as error:
+        raise ValueError(tr("无法读取 RAW 中的预览图：{v0}", v0=raw)) from error
 
 
 def allocated(path):

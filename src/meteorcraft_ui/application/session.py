@@ -1,7 +1,7 @@
 """Manage an open project and its frontend metadata."""
 
 from meteor_align.i18n import tr
-from meteor_align import raw_input
+from meteor_align import raw_frames, raw_input
 import copy
 import hashlib
 import json
@@ -355,6 +355,12 @@ class ProjectSession:
         return self._backend.scan_materials(paths, progress, cancelled, **({'allow_ha': True} if allow_ha else {}))
 
     def read_material_preview(self, path: str | Path):
+        if raw_frames.is_hollow(path):  # listing photos must not develop them again
+            with self._mutex:
+                raw = next((row.get("original_path") for row in (self._active.loaded["sources"] if self._active else ())
+                            if Path(row["path"]) == Path(path)), None)
+            if raw:
+                return raw_frames.preview(raw)
         with self._mutex:
             allow_ha = self._active and any(row.get("usage") == "ha" and Path(row["path"]) == Path(path)
                                             for row in self._active.loaded["sources"])
