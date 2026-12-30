@@ -249,6 +249,9 @@ class _Native:
                 tail = ' '.join(deque((line.strip() for line in stream if line.strip()), maxlen=3))
             if 'bad allocation' in tail:
                 raise ValueError(tr("内存不足，{executable} 无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。", executable=executable))
+            if 'excessive image overlap' in tail:
+                logging.getLogger(__name__).warning('%s: %s', executable, tail)
+                raise ValueError(tr("照片之间几乎完全重叠，选不出接缝。请去掉内容几乎相同的照片，保留拍摄方向不同、彼此部分重叠的照片后重试。"))
             raise ValueError(tr("{executable} 运行失败（{v1}）。{tail}", executable=executable, v1=task.returncode, tail=tail))
         self.check_space()
         return output

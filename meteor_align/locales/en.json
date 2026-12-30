@@ -724,6 +724,7 @@
  "天空": "Sky",
  "天空分割（DirectML）": "Sky Segmentation (DirectML)",
  "内存不足，{executable} 无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。": "Not enough memory for {executable} to finish. Close other programs that use a lot of memory, or use fewer photos, then try again.",
+"照片之间几乎完全重叠，选不出接缝。请去掉内容几乎相同的照片，保留拍摄方向不同、彼此部分重叠的照片后重试。": "The photos overlap almost completely, so no seam can be chosen. Remove photos that show nearly the same view, keep ones that point different ways and overlap only partly, and try again.",
  "详细运行记录": "Detailed Activity Log",
  "诊断": "Diagnostics",
  "关闭时只记录警告、错误和崩溃信息。排查问题时再开启。": "When off, only warnings, errors and crash details are recorded. Turn on to investigate a problem.",
