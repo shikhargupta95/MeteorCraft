@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from meteor_align.project import signature
+from meteorcraft_ui.backend.preparation import MODES
 from meteorcraft_ui.application.session import ProjectError, ProjectSession, snapshot_copy
 from tests.frontend.package_fixture import read_project, write_project
 from meteorcraft_ui.stitching import _saved_alignment, _signature, _SOLVER
@@ -33,6 +34,31 @@ class ProjectSessionTest(unittest.TestCase):
         session = ProjectSession(self.backend_root)
         self.addCleanup(session.close)
         return session
+
+    def test_unchanged_reads_share_one_snapshot_until_any_edit(self):
+        self.session.create("快照", self.directory)
+        metadata = lambda: self.session.project["meteorcraft_ui"]  # noqa: E731
+        shared = self.session.project["sources"]
+        self.assertIs(self.session.project["sources"], shared)
+        self.session.set_last_page("ha")  # not part of the document, still shown to readers
+        self.assertEqual(metadata()["last_page"], "ha")
+        self.session.set_workflow("sequence")  # edits the open document in place
+        self.assertEqual(metadata()["workflow"], "sequence")
+        self.assertIsNot(self.session.project["sources"], shared)
+        self.session.set_panorama_mode(next(iter(MODES)))
+        self.assertTrue(self.session.project["panorama_mode_confirmed"])
+        self.session.history_step()
+        self.assertNotIn("panorama_mode_confirmed", self.session.project)
+        self.session.save()
+        self.assertEqual(self.session.project, self.session._active.loaded)
+
+    def test_a_failed_edit_does_not_leave_an_old_snapshot(self):
+        self.session.create("失败", self.directory)
+        self.session.project
+        with self.assertRaises(RuntimeError), self.session.edit():
+            self.session._active.loaded["name"] = "已改"
+            raise RuntimeError
+        self.assertEqual(self.session.project["name"], "已改")
 
     def test_ha_inputs_and_settings_survive_save_as(self):
         self.session.create("原工程", self.directory)

@@ -264,6 +264,7 @@ class StepFlowTests(unittest.TestCase):
         active = self.session._active
         for document in (active.original, active.loaded):
             document["sources"][0]["polygons"] = [[[5, 5], [25, 5], [25, 9]]]
+        active.changed()
         self.controller._refresh()
         self.window._navigate("panorama")
         self.window._panorama.export_base.click()
