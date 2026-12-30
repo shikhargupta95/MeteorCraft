@@ -1,6 +1,7 @@
 """Manage relative mappings and the membership used by same-lens calibration."""
 
 from meteor_align.i18n import tr
+from meteor_align import raw_input
 from copy import deepcopy
 
 from .calibration_actions import _check_current, capture, check_current
@@ -272,6 +273,8 @@ def set_material_usages(session, captured, source_ids, usage):
     backend = session._backend
 
     def changes_for(row):
+        if usage != "meteor" and raw_input.is_jpeg_frame(row["path"]):
+            raise ProjectError(tr("JPEG 流星帧不能作为底图或 Hα 照片；请从原 RAW 导入为 16 位 TIFF。"))
         changes = {"usage": usage}
         for purpose in PURPOSES:
             if backend.belongs(changes, purpose) and not backend.belongs(row, purpose):

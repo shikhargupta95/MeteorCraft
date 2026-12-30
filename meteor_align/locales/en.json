@@ -2894,5 +2894,7 @@
  "TIFF，16 位（默认）": "TIFF, 16-bit (default)",
  "JPEG（约小 5 倍，8 位）": "JPEG (about 5 times smaller, 8-bit)",
  "只用于由 RAW 显影的流星帧；底图始终是 16 位 TIFF。已显影的文件不会改动。": "Only for meteor frames developed from raw; base photos are always 16-bit TIFF. Files already developed are not changed.",
- "无法保存流星帧格式设置：{error}": "Could not save the meteor frame format: {error}"
+ "无法保存流星帧格式设置：{error}": "Could not save the meteor frame format: {error}",
+ "JPEG 流星帧不能作为底图或 Hα 照片；请从原 RAW 导入为 16 位 TIFF。": "A JPEG meteor frame cannot be the base or a hydrogen-alpha photo. Import it from its raw as a 16-bit TIFF.",
+ "{name} 是 JPEG 流星帧，作为底图前需从原 RAW 生成 16 位 TIFF，但找不到原 RAW。工程未改动。": "{name} is a JPEG meteor frame. Using it for the base needs a 16-bit TIFF from its raw, and the raw cannot be found. The project was not changed."
 }

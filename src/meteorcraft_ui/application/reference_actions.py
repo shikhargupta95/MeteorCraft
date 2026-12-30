@@ -1,6 +1,7 @@
 """Select and verify a common target without editing the source image."""
 
 from meteor_align.i18n import tr
+from meteor_align import raw_input
 from copy import deepcopy
 import hashlib
 import json
@@ -30,6 +31,8 @@ def inspect_image(session, path, *, allow_associated=True):
     from meteor_align.image_input import validate_page
 
     path = _file(path, (".tif", ".tiff"))
+    if raw_input.is_jpeg_frame(path):
+        raise ValueError(tr("JPEG 流星帧不能作为底图或 Hα 照片；请从原 RAW 导入为 16 位 TIFF。"))
     identity = _file_identity(path)
     with tifffile.TiffFile(path) as image:
         if len(image.series) != 1 or len(image.pages) != 1:

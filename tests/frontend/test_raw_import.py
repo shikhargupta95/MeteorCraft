@@ -19,6 +19,7 @@ import tifffile
 from meteor_align import final_export, raw_input, raw_workspace
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import recovery
+from meteorcraft_ui.application.reference_actions import inspect_image
 from meteorcraft_ui.application.session import ProjectError, ProjectSession
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui import materials, working_folder
@@ -36,7 +37,8 @@ class FakeDeveloper:
     def __init__(self, test, folder, size=(48, 72)):
         self.folder, self.size, self.developed, self.writes = folder, size, [], 0
         folder.mkdir(exist_ok=True)
-        for name in ("raw_info", "estimated_bytes", "developed_path", "is_current", "develop", "is_developed"):
+        for name in ("raw_info", "estimated_bytes", "developed_path", "is_current", "develop", "is_developed",
+                     "made_from", "is_jpeg_frame"):
             patcher = patch.object(raw_input, name, getattr(self, name))
             patcher.start()
             test.addCleanup(patcher.stop)
@@ -46,29 +48,47 @@ class FakeDeveloper:
             raise ValueError("unsupported camera")
         return dict(width=self.size[1], height=self.size[0], bit_depth=16)
 
-    def estimated_bytes(self, info):
-        return info["width"] * info["height"] * 6
+    def estimated_bytes(self, info, encoding="tiff16"):
+        return info["width"] * info["height"] * (6 if encoding == "tiff16" else 3)
 
-    def developed_path(self, raw, folder):
+    def developed_path(self, raw, folder, encoding="tiff16"):
         digest = hashlib.sha256(str(Path(raw).resolve()).encode("utf-8")).hexdigest()[:8]
-        return Path(folder) / f"{Path(raw).stem}_{digest}.tif"
+        return Path(folder) / f"{Path(raw).stem}_{digest}{'' if encoding == 'tiff16' else '-jpeg'}.tif"
 
-    def is_current(self, raw, folder):
-        return self.developed_path(raw, folder).is_file()
+    def _current(self, raw, folder, encoding):
+        for kind in dict.fromkeys((encoding, "tiff16")):
+            path = self.developed_path(raw, folder, kind)
+            if path.is_file():
+                return path
+        return None
+
+    def is_current(self, raw, folder, encoding="tiff16"):
+        return self._current(raw, folder, encoding) is not None
+
+    def made_from(self, target, raw):
+        return Path(target).is_file() and Path(target).name.startswith(self.developed_path(raw, self.folder).stem)
+
+    def is_jpeg_frame(self, path):
+        return Path(path).stem.endswith("-jpeg") and Path(path).is_file()
 
     def is_developed(self, path):
         return Path(path).parent == self.folder
 
-    def develop(self, raws, folder, progress=None, cancelled=None):
+    def develop(self, raws, folder, progress=None, cancelled=None, encoding="tiff16"):
         rows = []
         for index, raw in enumerate(raws, 1):
             if cancelled and cancelled():
                 break
-            path = self.developed_path(raw, folder)
-            if not path.is_file():
+            path = self._current(raw, folder, encoding)
+            if path is None:
+                path = self.developed_path(raw, folder, encoding)
                 self.writes += 1
-                tifffile.imwrite(path, np.full((*self.size, 3), 100 + self.writes, np.uint16),
-                                 photometric="rgb", iccprofile=ICC)
+                if encoding == "tiff16":
+                    tifffile.imwrite(path, np.full((*self.size, 3), 100 + self.writes, np.uint16),
+                                     photometric="rgb", iccprofile=ICC)
+                else:
+                    tifffile.imwrite(path, np.full((*self.size, 3), 100, np.uint8), photometric="rgb",
+                                     compression="jpeg", compressionargs=dict(outcolorspace="rgb"), iccprofile=ICC)
             self.developed.append(str(raw))
             rows.append(dict(raw=str(raw), path=str(path)))
             if progress:
@@ -337,7 +357,7 @@ class RawControllerTest(unittest.TestCase):
 
     def test_cancel_while_developing_keeps_results_and_imports_nothing(self):
         raws = [self.raw("A.NEF"), self.raw("B.NEF")]
-        def develop(batch, folder, progress=None, cancelled=None):
+        def develop(batch, folder, *args, **kwargs):
             rows = self.fake.develop(batch[:1], folder)
             self.controller._import_thread.cancelled.set()
             return rows
@@ -349,7 +369,7 @@ class RawControllerTest(unittest.TestCase):
 
     def test_an_unreadable_earlier_result_fails_only_its_own_raw(self):
         raws = [self.raw("A.NEF"), self.raw("B.NEF")]
-        def is_current(raw, folder):
+        def is_current(raw, folder, *args):
             if raw == raws[0]:
                 raise OSError("locked")
             return False
@@ -368,7 +388,7 @@ class RawControllerTest(unittest.TestCase):
 
     def test_a_failed_development_is_an_import_issue(self):
         raw = self.raw("A.NEF")
-        with patch.object(raw_input, "develop", lambda *args: [dict(raw=raw, error="decode failed")]):
+        with patch.object(raw_input, "develop", lambda *args, **kwargs: [dict(raw=raw, error="decode failed")]):
             self.controller.import_materials([raw], "meteor")
             self.wait()
         self.assertEqual(self.sources(), [])
@@ -380,6 +400,91 @@ class RawControllerTest(unittest.TestCase):
             self.wait()
         self.assertEqual(len(self.sources()), 1)
         self.assertNotIn("original_path", self.sources()[0])
+
+    def use_jpeg(self):
+        raw_workspace.set_meteor_encoding("jpeg")
+
+    def names(self):
+        return [Path(row["path"]).name.endswith("-jpeg.tif") for row in self.sources()]
+
+    def test_only_meteor_imports_use_the_jpeg_choice(self):
+        self.use_jpeg()
+        self.controller.import_materials([self.raw("A.NEF")], "meteor")
+        self.wait()
+        self.controller.import_materials([self.raw("B.NEF")], "base")
+        self.wait()
+        self.controller.import_materials([self.raw("H.ARW")], "ha")
+        self.wait()
+        self.assertEqual(self.names(), [True, False, False])
+        self.assertEqual([required for _, required, *_ in self.asked], [48 * 72 * 3, 48 * 72 * 6, 48 * 72 * 6])
+
+    def test_reimport_after_the_setting_changed_adds_nothing_and_keeps_the_alignment(self):
+        raws = [self.raw("A.NEF"), self.raw("B.NEF")]
+        self.controller.import_materials(raws[:1], "meteor")
+        self.wait()
+        self.use_jpeg()
+        self.controller.import_materials(raws[1:], "meteor")
+        self.wait()
+        before = [dict(row) for row in self.sources()]
+        for encoding in ("jpeg", "tiff16"):
+            raw_workspace.set_meteor_encoding(encoding)
+            self.controller.import_materials(raws, "meteor")
+            self.wait()
+        self.assertEqual(self.sources(), before)
+        self.assertEqual(self.fake.writes, 2)
+        self.assertEqual(self.names(), [False, True])
+
+    def test_a_jpeg_meteor_imported_as_base_moves_to_the_tiff16(self):
+        self.use_jpeg()
+        raw = self.raw("A.NEF")
+        self.controller.import_materials([raw], "meteor")
+        self.wait()
+        self.controller.import_materials([raw], "base")
+        self.wait()
+        self.assertEqual([(row["usage"], row["original_path"]) for row in self.sources()], [("both", raw)])
+        self.assertEqual(self.names(), [False])
+
+    def test_switching_a_jpeg_meteor_to_the_base_develops_the_tiff16_or_changes_nothing(self):
+        self.use_jpeg()
+        raw = self.raw("A.NEF")
+        self.controller.import_materials([raw], "meteor")
+        self.wait()
+        source = dict(self.sources()[0])
+        with self.assertRaisesRegex(ProjectError, "JPEG"):
+            self.session.set_material_usage(source["id"], "base")  # never, whatever the route
+        os.rename(raw, raw + ".away")
+        self.controller.set_material_usage(source["id"], "base")
+        self.wait()
+        self.assertEqual(self.sources(), [source])
+        self.assertIn("A_", self.window._banner_text.text())
+        os.rename(raw + ".away", raw)
+        self.controller.set_material_usage(source["id"], "base")
+        self.wait()
+        self.assertEqual([(row["id"], row["usage"]) for row in self.sources()], [(source["id"], "base")])
+        self.assertEqual(self.names(), [False])
+        self.assertTrue(Path(self.sources()[0]["path"]).is_file())
+
+    def test_a_jpeg_frame_is_developed_as_tiff16_before_it_is_adopted(self):
+        self.use_jpeg()
+        raws = [self.raw(name) for name in ("A.NEF", "B.NEF", "C.NEF")]
+        actions = self.controller.reference_actions
+        adopted = []
+        real = actions.adopt_path
+
+        def adopt(path):  # the sequence's middle frame, then what "use as base" runs
+            adopted.append(path)
+            if len(adopted) == 1:
+                real(path)
+
+        with patch.object(actions, "adopt_path", adopt), patch.object(actions, "_start") as start:
+            self.controller.start_sequence(raws)
+            self.wait()
+        start.assert_not_called()
+        self.assertEqual(adopted, [str(self.fake.developed_path(raws[1], self.fake.folder, "jpeg")),
+                                   str(self.fake.developed_path(raws[1], self.fake.folder))])
+        self.assertEqual(self.names(), [True, True, True])  # the meteor rows are untouched
+        with self.assertRaisesRegex(ValueError, "JPEG"):
+            inspect_image(self.session, self.sources()[0]["path"])
 
     def test_sequence_of_raws_takes_the_middle_frame_as_base(self):
         raws = [self.raw(name) for name in ("A.NEF", "B.NEF", "C.NEF")]

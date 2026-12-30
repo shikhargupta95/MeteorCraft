@@ -235,6 +235,18 @@ def _record(path):
     return record if isinstance(record, dict) else {}
 
 
+def is_jpeg_frame(path):
+    """True for a developed meteor frame stored as JPEG; it must never be a base or Hα photo."""
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(path) as image:
+            page = image.pages[0]
+            return page.compression == 7 and str(page.tags.valueof(305, "")).startswith(SOFTWARE_PREFIX)
+    except (OSError, ValueError, IndexError, struct.error, tifffile.TiffFileError):
+        return False
+
+
 def raw_identity(path):
     """What two developed TIFFs of one raw share, in either encoding; None for any other file.
 
@@ -254,7 +266,8 @@ def raw_identity(path):
         return None
 
 
-def _made_from(target, raw):
+def made_from(target, raw):
+    """True when the TIFF at `target` is this exact raw file, developed by the current recipe."""
     if _tag(target, 305) != SOFTWARE:
         return False
     record = _record(target)
@@ -274,7 +287,7 @@ def current_path(raw, folder, encoding=TIFF16):
     """
     for kind in dict.fromkeys((encoding, TIFF16)):
         target = developed_path(raw, folder, kind)
-        if _made_from(target, raw):
+        if made_from(target, raw):
             return target
     return None
 
@@ -512,7 +525,7 @@ def develop(raws, folder, progress=None, cancelled=None, encoding=TIFF16):
                 logging.getLogger(__name__).warning("raw development pool failed: %s", error)
                 for target, raw in pending.items():
                     check()
-                    if _made_from(target, raw):
+                    if made_from(target, raw):
                         continue
                     try:
                         outcomes.update(run([target], 1))
@@ -533,6 +546,6 @@ def develop(raws, folder, progress=None, cancelled=None, encoding=TIFF16):
         error = failed.get(raw) or outcomes.get(target)
         if error:
             rows.append(dict(raw=raw, error=error))
-        elif target and (target in outcomes or _made_from(target, raw)):
+        elif target and (target in outcomes or made_from(target, raw)):
             rows.append(dict(raw=raw, path=target))
     return rows

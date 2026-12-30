@@ -204,6 +204,30 @@ def _new_destination(requested: Path) -> Path:
     return path
 
 
+def _jpeg_frame_reason():
+    return tr("JPEG 流星帧不能作为底图或 Hα 照片；请从原 RAW 导入为 16 位 TIFF。")
+
+
+def _rebind(item, updates, signature, folder):
+    """Point a source row at another file of the same photo, dropping what was computed from the old one."""
+    previous = item["path"]
+    item.update(updates)
+    item.pop("stitch_migration_error", None)
+    if item.get("original_path") and (folder / item["original_path"]).resolve() == Path(previous):
+        item["original_path"] = updates["path"]
+    for key in ("astrometry", "last_catalog_solve", "manual_points", "classification_suggestion", "last_export"):
+        item.pop(key, None)
+    if item.get("polygons") or MANUAL_SIGNATURE in item:
+        item[MANUAL_SIGNATURE] = signature
+    if region := mapping(item.get("calibration_sky_region")):
+        try:
+            points = validate_polygon(region.get("polygon_px"), updates["image_size"])
+        except ValueError as error:
+            raise ProjectError(tr("人工天空选区无法保留：{error}", error=error)) from error
+        item["calibration_sky_region"] = {**region, "polygon_px": points, "source_signature": signature}
+    item["status"] = tr("已重关联，需检查选区并重新定位")
+
+
 class ProjectSession:
     """One active project. Operations can safely fail without losing it."""
 
@@ -409,6 +433,8 @@ class ProjectSession:
                                 active.export_token = object()
                                 active.export_inspection = active.export_delivery = None
                                 active.changed()
+                    elif purpose != "meteor" and raw_input.is_jpeg_frame(path):
+                        summary["issues"].append({"path": path, "reason": _jpeg_frame_reason()})
                     elif purpose == "ha" or existing.get("usage") not in _MATERIAL_PURPOSES:
                         summary["duplicates"] += 1
                         summary["issues"].append({
@@ -416,12 +442,22 @@ class ProjectSession:
                         })
                     else:
                         changes = {"usage": "both", f"{purpose}_enabled": True}
-                        original_sources[index] = {**original_sources[index], **changes}
-                        loaded_sources[index] = {**existing, **changes}
+                        rows = [{**original_sources[index], **changes}, {**existing, **changes}]
+                        if purpose == "base" and raw_input.is_jpeg_frame(existing["path"]):
+                            # The meteor frame now joins the base: bind its row to the TIFF16 of the same raw.
+                            updates = dict(path=path, image_size=[item["width"], item["height"]],
+                                           bit_depth=item["bit_depth"])
+                            stamp = self._backend.signature(path)
+                            for row in rows:
+                                _rebind(row, updates, stamp, active.path.parent)
+                        original_sources[index], loaded_sources[index] = rows
                         summary["shared"] += 1
                         summary["affected_ids"].append(existing["id"])
                     continue
 
+                if purpose != "meteor" and raw_input.is_jpeg_frame(path):
+                    summary["issues"].append({"path": path, "reason": _jpeg_frame_reason()})
+                    continue
                 source_id = _material_id(path, used_ids)
                 new = {
                     "id": source_id, "path": path, "usage": purpose, "enabled": True,
@@ -487,6 +523,8 @@ class ProjectSession:
                 issues = self._backend.scan_materials([source["path"]])["issues"]
                 if issues:
                     raise ProjectError(issues[0]["reason"])
+            if usage != "meteor" and raw_input.is_jpeg_frame(source["path"]):
+                raise ProjectError(_jpeg_frame_reason())
             changes = {"usage": usage}
             for purpose in (*_MATERIAL_PURPOSES, "ha"):
                 if self._backend.belongs(changes, purpose) and not self._backend.belongs(source, purpose):
@@ -531,6 +569,8 @@ class ProjectSession:
                 if path == Path(previous) and not regenerated:
                     return False
                 updates, signature = replace_material_path(self._backend, source, path, active.loaded["sources"])
+                if source.get("usage") != "meteor" and raw_input.is_jpeg_frame(path):
+                    raise ValueError(_jpeg_frame_reason())
                 # Written over itself, there is no old file left to compare with: use the recorded size.
                 if (path == Path(previous) and source.get("image_size")
                         and list(source["image_size"]) != updates["image_size"]):
@@ -584,26 +624,11 @@ class ProjectSession:
                         groups.invalidate(item)
                     if not current:
                         continue
-                    item.update(updates)
                     if forget_raw:
                         item.pop("original_path", None)
-                    item.pop("stitch_migration_error", None)
                     if review:
                         item["relinked_review"] = copy.deepcopy(review)
-                    if item.get("original_path") and (active.path.parent / item["original_path"]).resolve() == Path(previous):
-                        item["original_path"] = str(path)
-                    for key in ("astrometry", "last_catalog_solve", "manual_points", "classification_suggestion",
-                                "last_export"):
-                        item.pop(key, None)
-                    if item.get("polygons") or MANUAL_SIGNATURE in item:
-                        item[MANUAL_SIGNATURE] = signature
-                    if region := mapping(item.get("calibration_sky_region")):
-                        try:
-                            points = validate_polygon(region.get("polygon_px"), updates["image_size"])
-                        except ValueError as error:
-                            raise ProjectError(tr("人工天空选区无法保留：{error}", error=error)) from error
-                        item["calibration_sky_region"] = {**region, "polygon_px": points, "source_signature": signature}
-                    item["status"] = tr("已重关联，需检查选区并重新定位")
+                    _rebind(item, updates, signature, active.path.parent)
             purposes = {purpose for purpose in _MATERIAL_PURPOSES if self._backend.belongs(source, purpose)}
             if original.get("reference") != active.original.get("reference"):
                 purposes.update(_MATERIAL_PURPOSES)
