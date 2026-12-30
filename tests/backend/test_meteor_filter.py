@@ -87,6 +87,14 @@ class MotionTests(unittest.TestCase):
                       dict(trail("b", 2.13, 16), time=None)):
             self.assertEqual(module.moving_objects([first, other]), set(), other)
 
+    def test_padded_short_streaks_count_once_three_move_alike(self):
+        # 0.52 deg as outlined, but 0.40 deg further on 16 s later: the outline pads the streak
+        track = [trail(str(n), .4 * n, 16 * n, length=.52) for n in range(3)]
+        self.assertEqual(module.moving_objects(track), {"0", "1", "2"})
+        self.assertEqual(module.moving_objects(track[:2]), set())
+        uneven = [track[0], track[1], trail("2", .72, 32, length=.52)]
+        self.assertEqual(module.moving_objects(uneven), set())
+
 
 if __name__ == "__main__":
     unittest.main()

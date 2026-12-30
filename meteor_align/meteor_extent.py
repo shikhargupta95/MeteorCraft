@@ -211,6 +211,7 @@ def _measure(stamp, polygon):
 
     # Glow: the across-trail profile of each stretch (a median along the trail drops the stars).
     widths = []
+    near = far = 0.
     for knot in knots:
         column = int(round(knot)) + reach
         block = rows[:, max(0, column - 40):column + 41]
@@ -230,7 +231,12 @@ def _measure(stamp, polygon):
         floor = max(3 * scatter, .25 * pixel, 1e-6)
         below = np.flatnonzero(excess < floor)
         widths.append(min(float(below[0]) if below.size else _MAX_GLOW, _MAX_GLOW))
+        if widths[-1]:
+            near, far = near + excess[25:60].mean(), far + excess[40:90].mean()
     widths = np.array(widths)
+    # A glow dims with distance. Light that stays level is sky beside land or haze, not the meteor's.
+    if near <= 1.25 * far:
+        widths[:] = 0
     if len(widths) > 3:
         widths = median_filter(widths, 3, mode="nearest")
         lit = binary_opening(widths > 0, np.ones(4))  # a glow runs for 100 px; less is a star or an edge
