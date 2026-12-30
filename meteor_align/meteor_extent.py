@@ -23,7 +23,7 @@ _HALO_CORE = .4 * 65535  # only a near-saturating trail blooms; below this a wid
 
 
 class Outline(list):
-    """An extended outline; `trail` says where the trail runs in it and how wide its glow is."""
+    """An automatic outline; `trail`, if measured, says where the trail runs in it and how wide its glow is."""
     trail = None
 
 
@@ -33,7 +33,7 @@ def blend_outline(path, candidate):
         return candidate.get("outline", candidate["source"])
     found = _measure(tuple(signature(path)), tuple(map(tuple, candidate["source"])))
     if found is None:
-        return candidate["source"]
+        return Outline(candidate["source"])
     polygon, shape = found
     outline = Outline(polygon)
     outline.trail = shape
@@ -215,6 +215,47 @@ def _measure(stamp, polygon):
     shape = dict(start=start.tolist(), axis=axis.tolist(), half=half, length=length, knots=knots.tolist(),
                  across=((points - start) @ normal).tolist(), widths=widths.tolist())
     return band.tolist(), shape
+
+
+def along_trail(excess, outline, ring, shape=None):
+    """A per-pixel factor that keeps light carrying on along the trail and drops stars and grain beside it.
+
+    excess: a source crop minus its sky plane; outline: the polygon in crop pixels; ring: (y, x) of the sky
+    pixels outside it, which set how bright noise looks once averaged this way.
+    """
+    if shape is not None:
+        axis = np.asarray(shape["axis"], dtype=float)
+    else:
+        axis = np.linalg.svd(outline - outline.mean(axis=0))[2][0]
+    gray = excess.mean(axis=2)
+    # Only the outline and the sky ring are looked at: a long diagonal trail fills little of its crop.
+    near = np.zeros(gray.shape, np.uint8)
+    cv2.fillPoly(near, [np.rint(outline).astype(np.int32)], 1)
+    near = cv2.dilate(near, np.ones((11, 11), np.uint8))
+    near[ring] = 1
+    y, x = np.nonzero(near)
+    wide = 4096  # OpenCV maps are limited to 32767 a side
+    xs, ys = (np.resize(v.astype(np.float32), (-(-len(x) // wide), wide)) for v in (x, y))
+    shifted = np.stack([cv2.remap(gray, xs - np.float32(k * axis[0]), ys - np.float32(k * axis[1]),
+                                  cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) for k in range(-24, 25, 3)])
+    line = np.zeros_like(gray)
+    # Medians behind, around and ahead: a star is too short for any of them, a trail's tip is not.
+    line[y, x] = np.max([np.median(shifted[part], axis=0) for part in (slice(0, 9), slice(4, 13), slice(8, 17))],
+                        axis=0).ravel()[:len(x)]
+
+    def spread(values):
+        middle = np.median(values)
+        return middle, max(1e-6, 1.4826 * float(np.median(np.abs(values - middle))))
+
+    middle, noise = spread(line[ring])
+    line -= middle
+    weight = np.clip((line - noise) / (2 * noise), 0, 1)
+    weight = cv2.dilate(weight * weight * (3 - 2 * weight), np.ones((3, 3), np.uint8))
+    # A star on the trail's wing carries on with the wing: beside the core, allow only what the line has
+    # plus noise. The core (at least half the brightest line close by) is left alone, flares included.
+    core = line >= .5 * cv2.dilate(line, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    limit = np.maximum(line, 0) + spread(gray[ring])[1]
+    return np.where(core, weight, weight * np.minimum(1, limit / np.maximum(gray, 1e-9)))[..., None]
 
 
 def shape_trail(signal, excess, noise, shape, origin):
