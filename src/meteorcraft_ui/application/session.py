@@ -513,6 +513,10 @@ class ProjectSession:
                 if path == Path(previous) and not regenerated:
                     return False
                 updates, signature = replace_material_path(self._backend, source, path, active.loaded["sources"])
+                # Written over itself, there is no old file left to compare with: use the recorded size.
+                if (path == Path(previous) and source.get("image_size")
+                        and list(source["image_size"]) != updates["image_size"]):
+                    raise ValueError(tr("新旧图像尺寸不同，请选择移动后的同一张照片。"))
                 forget_raw = False
                 if original_path:
                     if any(row["id"] != source_id and row.get("original_path")

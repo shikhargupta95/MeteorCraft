@@ -61,7 +61,16 @@ class MaterialScanThread(QtCore.QThread):
             self.progress.emit(index, len(raws), tr("正在读取 RAW 原片"))
         while not self.cancelled.is_set():
             folder = self.folder
-            pending = [info for raw, info in usable if not raw_input.is_current(raw, folder)]
+            pending = []
+            for raw, info in list(usable):
+                if self.cancelled.is_set():
+                    return (), {}, failed
+                try:
+                    if not raw_input.is_current(raw, folder):
+                        pending.append(info)
+                except (OSError, ValueError) as error:
+                    usable.remove((raw, info))
+                    failed.append({"path": raw, "reason": str(error)})
             if not pending:
                 break
             self.space_answered.clear()

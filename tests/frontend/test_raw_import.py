@@ -166,6 +166,17 @@ class RawSessionTest(unittest.TestCase):
         self.assertEqual((self.source()["path"], self.source()["original_path"]), (tiff, str(raw)))
         self.assertIn("status", self.source())
 
+    def test_a_tiff_developed_again_at_another_size_is_refused(self):
+        raw = self.raw()
+        self.add(raw)
+        source = self.source()
+        Path(source["path"]).unlink()
+        self.fake.size = (48, 70)
+        self.fake.develop([raw], self.fake.folder)
+        with self.assertRaises(ProjectError):
+            self.session.relink_material(source["id"], source["path"], original_path=str(raw), regenerated=True)
+        self.assertEqual(self.source(), source)
+
     def test_relink_follows_a_moved_raw_and_forgets_it_for_a_foreign_tiff(self):
         raw = self.raw()
         self.add(raw)
@@ -335,6 +346,18 @@ class RawControllerTest(unittest.TestCase):
             self.wait()
         self.assertEqual(self.sources(), [])
         self.assertEqual(len(list(self.fake.folder.iterdir())), 1)
+
+    def test_an_unreadable_earlier_result_fails_only_its_own_raw(self):
+        raws = [self.raw("A.NEF"), self.raw("B.NEF")]
+        def is_current(raw, folder):
+            if raw == raws[0]:
+                raise OSError("locked")
+            return False
+        with patch.object(raw_input, "is_current", is_current):
+            self.controller.import_materials(raws, "meteor")
+            self.wait()
+        self.assertEqual([row["original_path"] for row in self.sources()], raws[1:])
+        self.assertIn("locked", self.report())
 
     def test_a_failed_development_is_an_import_issue(self):
         raw = self.raw("A.NEF")
