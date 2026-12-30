@@ -518,6 +518,9 @@ QTreeWidget#meteorTree, QTreeWidget#recoveryTree {{
 }}
 QTreeWidget#meteorTree::item, QTreeWidget#recoveryTree::item {{ min-height: 27px; padding: 0 3px; }}
 QTreeWidget#meteorTree::item:hover, QTreeWidget#recoveryTree::item:hover {{ background: {surface_2}; }}
+QListWidget#photoList, QTreeWidget#photoList {{
+    selection-background-color: {surface_3}; selection-color: {text_primary};
+}}
 QSpinBox#meteorValue {{
     font-family: "Cascadia Mono", Consolas; background: {input_bg};
     border: {control_border_width}px solid {input_border}; border-radius: {radius_control}px;

@@ -414,10 +414,13 @@ class ProjectController(QtCore.QObject):
 
     @QtCore.pyqtSlot(str, str, bool)
     def set_material_enabled(self, source_id: str, purpose: str, enabled: bool) -> None:
+        self.set_materials_enabled([source_id], purpose, enabled)
+
+    def set_materials_enabled(self, source_ids, purpose, enabled) -> None:
         if self.busy:
             return
         try:
-            self.session.set_material_enabled(source_id, purpose, enabled)
+            self.session.set_materials_enabled(source_ids, purpose, enabled)
             self._refresh()
         except ProjectError as error:
             self.window.show_error(str(error))
@@ -546,14 +549,17 @@ class ProjectController(QtCore.QObject):
         except ProjectError as error:
             self.window.show_error(str(error))
 
-    @QtCore.pyqtSlot(str, str, str)
-    def photo_action(self, name: str, purpose: str, source_id: str) -> None:
+    @QtCore.pyqtSlot(str, str, list)
+    def photo_action(self, name: str, purpose: str, source_ids: list) -> None:
+        source_id = source_ids[0] if source_ids else ""
         if name == "add":
             self.choose_materials(purpose)
         elif name == "usage":
             self.set_material_usage(source_id, "meteor" if purpose == "base" else "base")
         elif name == "remove":
-            self.remove_photos([source_id], purpose)
+            self.remove_photos(source_ids, purpose)
+        elif name in ("tick", "untick"):
+            self.set_materials_enabled(source_ids, purpose, name == "tick")
         elif name == "relink":
             self.relink_photo(source_id)
         elif name == "review":
