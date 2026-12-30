@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore
+from PyQt5.QtGui import QWheelEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QLabel
 
@@ -220,6 +221,32 @@ class WorkingFolderTests(unittest.TestCase):
         card.decoder.activated.emit(1)
         self.assertIsNone(raw_workspace.adobe_converter())
         self.assertEqual((card.converter.text(), card.converter.placeholderText()), ("", "未使用"))
+        page.deleteLater()
+
+    def test_scrolling_over_the_converter_choice_changes_nothing(self):
+        page = SettingsPage()
+        card = page.raw_folder
+        card.refresh()
+        wheel = QWheelEvent(QtCore.QPointF(5, 5), QtCore.QPointF(5, 5), QtCore.QPoint(), QtCore.QPoint(0, -120),
+                            QtCore.Qt.NoButton, QtCore.Qt.NoModifier, QtCore.Qt.NoScrollPhase, False)
+        QApplication.sendEvent(card.decoder, wheel)
+        self.assertEqual(card.decoder.currentIndex(), 0)
+        self.assertTrue(raw_workspace.adobe_enabled())
+        page.deleteLater()
+
+    def test_usage_cannot_be_asked_for_while_a_task_runs(self):
+        self.folder.mkdir()
+        raw_workspace.set_working_folder(self.folder)
+        page = SettingsPage()
+        card = page.raw_folder
+        card.refresh()
+        self.assertTrue(card.calculate.isEnabled())
+        page.set_project_busy(True)
+        self.assertFalse(card.calculate.isEnabled())
+        card.refresh()
+        self.assertFalse(card.calculate.isEnabled())
+        page.set_project_busy(False)
+        self.assertTrue(card.calculate.isEnabled())
         page.deleteLater()
 
     def test_first_start_mentions_the_converter_only_when_it_is_missing(self):

@@ -200,11 +200,19 @@ class StorageCard(QWidget):
         self.open.setEnabled(loaded)
 
 
+class _ClickedChoice(QComboBox):
+    """For a choice saved at once: scrolling the page across it must not change it."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class RawFolderCard(QWidget):
     """The working folder and the converter are applied at once, outside the page's save button."""
 
     def __init__(self, owner):
         super().__init__()
+        self._busy = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         card, box = _card(tr("RAW 照片文件夹"))
@@ -245,7 +253,7 @@ class RawFolderCard(QWidget):
     def _converter(self, box):
         form = _form()
         box.addLayout(form)
-        self.decoder = QComboBox()
+        self.decoder = _ClickedChoice()
         self.decoder.setObjectName("settingsValue")
         self.decoder.setAccessibleName(tr("RAW 解码"))
         self.decoder.addItem(tr("LibRaw 读不了时用 Adobe DNG Converter（建议）"), True)
@@ -304,8 +312,12 @@ class RawFolderCard(QWidget):
         self.free.setText("—" if free is None else gigabytes(free))
         self.state.setText(tr("之前选择的文件夹当前不可用（磁盘未连接或文件夹已删除）。"))
         self.state.setVisible(folder is not None and not available)
-        self.calculate.setEnabled(available)
+        self.calculate.setEnabled(available and not self._busy)
         self.open.setEnabled(available)
+
+    def set_busy(self, busy):
+        self._busy = busy
+        self.calculate.setEnabled(self.open.isEnabled() and not busy)
 
     def set_usage(self, size):
         self.usage.setText(tr("文件夹内全部文件共 {size}", size=gigabytes(size)))
@@ -608,6 +620,7 @@ class SettingsPage(QWidget):
         self.workers.setEnabled(loaded and not busy and custom)
         self.star_processes.setEnabled(loaded and not busy and self._mode != "eco")
         self.core_use.setEnabled(loaded and not busy)
+        self.raw_folder.set_busy(self._worker_busy or self._project_busy)
         for card in self.storage.values():
             card.set_access(loaded, busy)
             card.calculate.setEnabled(loaded and not self._worker_busy and not self._project_busy)
