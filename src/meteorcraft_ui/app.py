@@ -20,6 +20,7 @@ from .ui.appearance import saved_theme
 from .ui.last_folder import PROJECT, SOURCE, remember, start_folder
 from .ui.frames_prompt import MeteorFramesDialog
 from .ui.window import MainWindow, _collect_dropped_tiffs
+from .ui.working_folder import offer_working_folder
 from .ui.language import create_application
 from .processing import ProcessingController
 from .meteors import MeteorController
@@ -797,4 +798,6 @@ def run(session: ProjectSession, project: Path | None = None) -> int:
     reopen = Reopen(controller)
     if reopen.crashed or project is not None:
         QtCore.QTimer.singleShot(0, lambda: reopen.start() or project is None or controller.open_project(project))
+    else:
+        QtCore.QTimer.singleShot(0, lambda: offer_working_folder(window))
     return app.exec_()
