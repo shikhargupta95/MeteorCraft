@@ -5,7 +5,7 @@ import shutil
 import string
 from pathlib import Path
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout
 
 from meteor_align import raw_workspace
@@ -75,7 +75,14 @@ def _path_field(path=""):
     return field
 
 
-class WorkingFolderDialog(QDialog):
+class _Dialog(QDialog):
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Wrapped labels learn their height only at the shown width; drop the slack left by the first guess.
+        QTimer.singleShot(0, lambda: self.resize(self.width(), self.layout().totalSizeHint().height()))
+
+
+class WorkingFolderDialog(_Dialog):
     def __init__(self, parent=None, later=True):
         super().__init__(parent)
         layout = _dialog_layout(self, tr("选择 RAW 照片文件夹"))
@@ -144,7 +151,7 @@ class WorkingFolderDialog(QDialog):
         super().accept()
 
 
-class ConfirmSpaceDialog(QDialog):
+class ConfirmSpaceDialog(_Dialog):
     def __init__(self, count, required, folder, parent=None):
         super().__init__(parent)
         self.required, self.folder = required, folder
