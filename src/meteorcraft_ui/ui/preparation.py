@@ -1,6 +1,7 @@
 """Desktop panorama preview and its current action."""
 import re
 
+from meteor_align import raw_frames
 from meteor_align.i18n import tr
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -164,7 +165,8 @@ class _ExternalPreview(QtCore.QRunnable):
             expected = self.record["image_signature"]
             if signature(path) != expected:
                 raise ValueError(tr("外部底图已变化，请重新导入。"))
-            pixels = base_preview(self.record, None, self.cancel.is_set)
+            pixels = (raw_frames.preview(self.record["raw"]) if self.record.get("raw")
+                      else base_preview(self.record, None, self.cancel.is_set))
             if signature(path) != expected:
                 raise ValueError(tr("读取期间外部底图已变化。"))
             fmt = QtGui.QImage.Format_RGBA8888 if pixels.shape[2] == 4 else QtGui.QImage.Format_RGB888
@@ -398,6 +400,9 @@ class PanoramaPreparation(QtCore.QObject):
             with tifffile.TiffFile(path) as photo:
                 height, width = photo.pages[0].shape[:2]
             record = dict(image=path, image_signature=signature(path), flavor="external", size=[width, height])
+            raw = self.sequence.raw_of(path)
+            if raw and raw_frames.is_hollow(path):
+                record["raw"] = raw
         except (OSError, ValueError):
             return
         job = self._frame_job = _ExternalPreview(record)

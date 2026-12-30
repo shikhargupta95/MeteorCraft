@@ -6,7 +6,7 @@ import shutil
 import uuid
 from pathlib import Path
 
-from . import storage
+from . import raw_frames, storage
 from .i18n import tr
 from .project import save_project
 
@@ -122,12 +122,12 @@ def free_bytes(folder):
 
 
 def used_bytes(folder):
-    """Total size of the files in `folder`."""
+    """Drive space the files in `folder` take; an emptied photo takes much less than its size."""
     total = 0
     for directory, _, names in os.walk(folder):
         for name in names:
             try:
-                total += os.lstat(os.path.join(directory, name)).st_size
+                total += raw_frames.allocated(os.path.join(directory, name))
             except OSError:
                 continue
     return total

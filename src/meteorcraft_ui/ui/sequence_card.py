@@ -49,6 +49,7 @@ class SequenceCard(QWidget):
         self.frames.currentIndexChanged.connect(self._describe)
         self.use.clicked.connect(lambda: self.use_frame.emit(self.frames.currentData()))
         self._paths, self._base, self._busy, self._times = [], "", False, {}
+        self._raws = {}
         self.hide()
 
     def set_project(self, project):
@@ -56,6 +57,7 @@ class SequenceCard(QWidget):
         sequence = isinstance(metadata, dict) and metadata.get("workflow") == "sequence"
         photos = {s["id"]: s for s in project.get("sources", ()) if s.get("usage") in ("meteor", "both")} if sequence else {}
         paths = sorted((s["path"] for s in photos.values()), key=lambda p: Path(p).name.lower())
+        self._raws = {s["path"]: s["original_path"] for s in photos.values() if s.get("original_path")}
         self.photos.set_rows(frame_rows(photos), frame_folders(photos))
         base = os.path.normcase(str(project.get("reference") or ""))
         if paths != self._paths or base != self._base:
@@ -91,6 +93,10 @@ class SequenceCard(QWidget):
             width = max(1, min(240, self.width() - 24))  # 24: the card's side margins
             self.thumbnail.setPixmap(QPixmap.fromImage(
                 self._image.scaled(width, 160, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+
+    def raw_of(self, path):
+        """The raw a frame was developed from, or None."""
+        return self._raws.get(path)
 
     @property
     def candidate(self):
