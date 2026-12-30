@@ -15,7 +15,9 @@ from PyQt5.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from ..application.raw_restore import releasable_rows, releasable_size
 from ..application.relative_tools import reference_for
+from .working_folder import gigabytes
 from ..application.session import ProjectError
 from .manual import ManualDialog, manual_outline, scene_point, source_point
 from .materials import _record, _text, detail_group
@@ -500,6 +502,7 @@ class MeteorInspector(QWidget):
             self.lists.frame_toggled.connect(owner.toggle_frame)
             self.lists.retry_requested.connect(owner.alignment_requested)
             self.lists.radiant_requested.connect(owner.radiant_requested)
+            self.lists.free_space_requested.connect(owner.free_space_requested)
             groups.addWidget(self.lists)
             groups.addWidget(self.reference_card)
             edit_card, edit = detail_group(tr("编辑选区"), expanded=False, hint=tr("补充，正常流程无需手动圈选"))
@@ -597,6 +600,8 @@ class MeteorInspector(QWidget):
             self.lists.setEnabled(not (owner.busy or owner.working or owner.manual_draft))
             if owner.generated_target:
                 self.lists.refresh(owner.sources, owner.photos, owner.radiant)
+                count, size = owner._releasable
+                self.lists.set_release(count, gigabytes(size))
 
 
     def refresh_manual(self, owner):
@@ -780,6 +785,7 @@ class MeteorPage(QWidget):
     stitch_selection_requested = pyqtSignal(str, str, bool)
     frame_enabled_requested = pyqtSignal(str, bool)
     radiant_requested = pyqtSignal(dict)
+    free_space_requested = pyqtSignal()
     stitch_review_requested = pyqtSignal(str, str)
     import_requested = pyqtSignal()
     navigate_requested = pyqtSignal(str)
@@ -802,6 +808,7 @@ class MeteorPage(QWidget):
         self.sources = {}
         self.photos = {}
         self.radiant = None
+        self._releasable = (0, 0)
         self.frames = {}
         self.review = {}
         self.source_id = ""
@@ -1165,6 +1172,7 @@ class MeteorPage(QWidget):
             key: source for key, source in self.photos.items()
             if source.get("meteor_enabled", source.get("enabled", True))
         }
+        self._releasable = releasable_size(releasable_rows(project))
         radiant = metadata.get("meteor_radiant")
         self.radiant = radiant if radiant and radiant.get("base") == signature else None
         self.frames = _review_frames(review.get("frames"))

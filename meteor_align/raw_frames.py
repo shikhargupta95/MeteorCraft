@@ -113,6 +113,16 @@ def hollow(path):
     return before - allocated(path)
 
 
+def releasable(path, raw):
+    """Bytes hollow() would free when the photo can certainly be rebuilt from `raw` as it is; else 0."""
+    header = _header(path)
+    if (header is None or header["software"] != raw_input.SOFTWARE or not header["record"].get("pixels")
+            or _emptied(path, header) or _unchanged_raw(header, raw)
+            or str(header["record"].get("engine", "")).startswith("adobe") and not raw_input._converter()):
+        return 0
+    return max(0, allocated(path) - header["offsets"][0])
+
+
 def keep_identity(new, old):
     """Give `new` the size and time of the hollow `old` it rebuilds, so saved alignments stay valid.
 

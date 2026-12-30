@@ -14,7 +14,8 @@ from PyQt5 import QtWidgets
 
 from meteor_align import raw_frames, raw_input
 from meteorcraft_ui import raw_restore
-from meteorcraft_ui.application.raw_restore import kept, processing_rows
+from meteorcraft_ui.application import raw_restore as raw_jobs
+from meteorcraft_ui.application.raw_restore import kept, processing_rows, releasable_rows
 from tests.backend.test_raw_input import tiny_dng
 
 
@@ -69,6 +70,51 @@ class RawRestoreTest(unittest.TestCase):
             self.assertEqual(not raw_frames.is_hollow(self.path), published)
             self.assertEqual(os.listdir(Path(self.path).parent), [Path(self.path).name])
         self.assertEqual(self.relinks, [(("M1", self.path), dict(regenerated=True))])
+
+    def test_only_aligned_meteor_frames_with_everything_rejected_may_be_emptied(self):
+        def row(name, **changes):
+            return {**dict(id=name, usage="meteor", path=f"C:/w/{name}.tif", original_path=f"C:/r/{name}.NEF",
+                           calibration=dict(mode="stitch_spherical"),
+                           stitch_alignment=dict(candidates=[dict(decision="rejected")])), **changes}
+
+        sources = [
+            row("rejected"), row("none", stitch_alignment=dict(candidates=[])),
+            row("accepted", stitch_alignment=dict(candidates=[dict(decision="accepted")])),
+            row("pending", stitch_alignment=dict(candidates=[dict(decision="pending")])),
+            row("undecided", stitch_alignment=dict(candidates=[{}])),
+            row("outlined", polygons=[[0, 0]]), row("unaligned", calibration={}),
+            row("unchecked", stitch_alignment={}), row("relinked", relinked_review=dict(candidates=[])),
+            row("migrate", stitch_migration_error="x"), row("base", usage="base"), row("both", usage="both"),
+            row("ha", usage="ha"), row("tiff", original_path=""), row("reference"), row("chosen"),
+        ]
+        project = dict(sources=sources, reference="C:/w/reference.tif", meteorcraft_ui=dict(
+            selected_reference=dict(flavor="external", image="C:/w/chosen.tif")))
+        with patch.object(raw_jobs, "spherical_reference", return_value=True):
+            self.assertEqual([item["id"] for item in releasable_rows(project)], ["rejected", "none"])
+            project["meteorcraft_ui"]["selected_reference"]["flavor"] = "camera"
+            self.assertEqual(releasable_rows(project), [])
+        with patch.object(raw_jobs, "spherical_reference", return_value=False):
+            self.assertEqual(releasable_rows(project), [])
+
+    def test_free_space_empties_only_after_confirming_and_never_beside_a_task(self):
+        self.controller.recovery = SimpleNamespace(capturing=False)
+        self.controller.session = SimpleNamespace(path="p", project={})
+        plan = [dict(path=self.path, raw=str(self.raw), bytes=1)]
+        box = QtWidgets.QMessageBox
+        with patch.object(raw_restore, "free_plan", return_value=plan), patch.object(box, "information"), \
+                patch.object(raw_restore.ConfirmFreeSpaceDialog, "exec_") as answer:
+            self.controller.busy = True
+            raw_restore.free_space(self.controller)
+            self.controller.busy, self.controller.recovery.capturing = False, True
+            raw_restore.free_space(self.controller)
+            self.controller.recovery.capturing = False
+            answer.return_value = QtWidgets.QDialog.Rejected
+            raw_restore.free_space(self.controller)
+            self.assertFalse(raw_frames.is_hollow(self.path))
+            answer.return_value = QtWidgets.QDialog.Accepted
+            raw_restore.free_space(self.controller)
+        self.assertTrue(raw_frames.is_hollow(self.path))
+        self.assertEqual(answer.call_count, 2)
 
     def test_each_task_asks_for_the_photos_it_reads(self):
         sources = [dict(id="outline", usage="meteor", polygons=[[0, 0]]),

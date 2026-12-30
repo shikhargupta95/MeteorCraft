@@ -13,7 +13,7 @@ import numpy as np
 import tifffile
 from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
-from meteor_align import raw_frames, raw_input
+from meteor_align import raw_frames, raw_input, raw_workspace
 from meteor_align.detail_cache import read_pixels
 from meteor_align.project import signature
 from meteor_align.working_image import _write_srgb_tiff
@@ -152,6 +152,20 @@ class RawFramesTest(unittest.TestCase):
         self.assertEqual(signature(self.path), kept)
         self.assertEqual(self.path.read_bytes(), self.full + bytes(100))
 
+    def test_only_a_file_that_can_be_rebuilt_is_offered_for_emptying(self):
+        self.assertGreater(raw_frames.releasable(self.path, self.raw), 0)
+        with patch.object(raw_input, "SOFTWARE", raw_input.SOFTWARE_PREFIX + " 9"):  # a newer recipe
+            self.assertEqual(raw_frames.releasable(self.path, self.raw), 0)
+        self.rewrite_header(engine="adobe-dng+libraw")  # and no converter here
+        self.assertEqual(raw_frames.releasable(self.path, self.raw), 0)
+        self.rewrite_header(engine="libraw")
+        os.utime(self.raw, ns=(1, 1))
+        self.assertEqual(raw_frames.releasable(self.path, self.raw), 0)
+        self.raw.unlink()
+        self.assertEqual(raw_frames.releasable(self.path, self.raw), 0)
+        self.hollow()
+        self.assertEqual(raw_frames.releasable(self.path, self.raw), 0)
+
     def test_a_drive_without_sparse_files_keeps_the_photo(self):
         with patch.object(raw_frames, "_SPARSE", 0), self.assertRaises(OSError):
             raw_frames.hollow(self.path)
@@ -174,8 +188,9 @@ class RawFramesTest(unittest.TestCase):
             _write_srgb_tiff(stream, pixels, b"", [], ImageFileDirectory_v2(), dict(pixels="x"),
                              software=raw_input.SOFTWARE, compression="jpeg", rowsperstrip=64,
                              compressionargs=dict(level=95, outcolorspace="rgb"))
-        before = signature(target)
-        self.assertGreater(raw_frames.hollow(target), 0)
+        before, used = signature(target), raw_workspace.used_bytes(self.root)
+        self.assertGreater(raw_frames.hollow(target), 300_000)
+        self.assertLess(raw_workspace.used_bytes(self.root), used - 300_000)  # what Settings shows
         self.assertTrue(raw_frames.is_hollow(target))
         self.assertEqual(signature(target), before)
 

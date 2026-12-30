@@ -11,7 +11,7 @@ from .checklist import CheckList, PhotoTree
 from .photo_card import PhotoTools
 from .materials import detail_group
 from .radiant_list import RadiantList
-from .widgets import label, set_action_height
+from .widgets import WrappedButton, label, set_action_height
 
 
 def _failed(source):
@@ -147,6 +147,7 @@ class MeteorLists(QWidget):
     candidate_toggled = pyqtSignal(str, str, bool)
     frame_toggled = pyqtSignal(str, bool)
     retry_requested = pyqtSignal()
+    free_space_requested = pyqtSignal()
     radiant_requested = pyqtSignal(dict)  # {"user": [RA, Dec] or None}, {"prefer": [RA, Dec]} or {"tick": [n, bool]}
 
     def __init__(self):
@@ -196,11 +197,20 @@ class MeteorLists(QWidget):
         self.retry = QPushButton(tr("重试失败照片"))
         set_action_height(self.retry)
         frames.addWidget(self.retry)
+        self.release = WrappedButton()
+        self.release.hide()
+        self.release.clicked.connect(lambda _: self.free_space_requested.emit())
+        frames.addWidget(self.release)
         outer.addWidget(self.frames_card)
         for checklist in (self.candidates, self.not_meteors):
             checklist.toggled.connect(lambda key, checked: self.candidate_toggled.emit(*key.split("\n", 1), checked))
         self.frames.toggled.connect(self.frame_toggled)
         self.retry.clicked.connect(self.retry_requested)
+
+    def set_release(self, count, size):
+        """Offer to empty frames without a kept meteor; hidden when there is none."""
+        self.release.setText(tr("释放空间：{count} 张未保留流星，约 {size}…", count=count, size=size))
+        self.release.setVisible(bool(count))
 
     def refresh(self, selected, photos, radiant):
         """`selected` are the participating sources, `photos` every meteor source."""

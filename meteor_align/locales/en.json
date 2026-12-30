@@ -2899,5 +2899,15 @@
  "需要重新对齐": "Alignment needed again",
  "{count} 张照片重新显影后的画面与原来不同。替换后需要重新对齐这些照片；已做的取舍会保留。\n\n{names}": "Developing {count} photos again gave a different picture. After replacing them they must be aligned again; your choices are kept.\n\n{names}",
  "照片已替换，请重新进行星点对齐后再继续。": "The photos were replaced. Run star alignment again before continuing.",
- "这张照片尚未重新显影，暂时无法查看。": "This photo has not been developed again yet, so it cannot be shown."
+ "这张照片尚未重新显影，暂时无法查看。": "This photo has not been developed again yet, so it cannot be shown.",
+ "正在检查可释放的照片…": "Checking which photos can be emptied…",
+ "释放空间": "Free space",
+ "现在没有可以释放的照片。": "There are no photos to empty right now.",
+ "无法释放空间，此磁盘可能不支持；其余照片保持原样：{v0}": "Could not free space; this drive may not support it. The remaining photos were left as they were: {v0}",
+ "正在释放空间…": "Freeing space…",
+ "已释放 {count} 张照片的空间，共 {size}。": "Freed the space of {count} photos, {size} in total.",
+ "将清除 {count:,} 张未保留流星的照片的像素数据，释放约 {size}。工程中的对齐结果和取舍不变。": "This removes the pixel data of {count:,} photos without a kept meteor and frees about {size}. Alignments and your choices in the project stay as they are.",
+ "再次打开其中的照片时会自动从 RAW 重新显影，每张需要几秒钟。原始 RAW 文件必须保留在原处。": "Opening one of them again develops it from its raw, which takes a few seconds per photo. The raw files must stay where they are.",
+ "其他工程可能也在使用这个 RAW 照片文件夹里的同一批照片；如果原始 RAW 以后丢失，这些像素无法找回。": "Other projects may use the same photos in this raw photo folder. If a raw file is lost later, these pixels cannot be recovered.",
+ "释放空间：{count} 张未保留流星，约 {size}…": "Free space: {count} without a kept meteor, about {size}…"
 }

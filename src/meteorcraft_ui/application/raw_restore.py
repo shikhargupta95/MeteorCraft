@@ -1,5 +1,7 @@
-"""Which photos a job is about to read, so that emptied raw developments are rebuilt before it starts."""
-from meteor_align import raw_input
+"""Which raw developments a job is about to read, and which may be emptied to free space."""
+import os
+
+from meteor_align import raw_frames, raw_input
 from meteor_align.project import spherical_reference
 
 from ..backend.preparation import mapping
@@ -29,6 +31,75 @@ def kept(project):
                 or any(item.get("decision") == "accepted" for item in candidates[0])
                 or any(item.get("status") == "accepted" for item in candidates[1]))
     return [row for row in project.get("sources", []) if keeps(row)]
+
+
+def releasable_rows(project):
+    """Aligned meteor frames with every candidate rejected, on a stitched or external base.
+
+    Judged from the project alone; free_plan() then checks the files. Base photos, outlines, kept and
+    undecided candidates, and the relative route, which matches frames against each other, are left full.
+    """
+    record = mapping(mapping(project.get("meteorcraft_ui")).get("selected_reference"))
+    if record.get("flavor") not in ("desktop_stitch", "external") or not spherical_reference(project):
+        return []
+    held = {os.path.normcase(path) for path in (project.get("reference"), record.get("image")) if path}
+    held_ids = {row["id"] for row in kept(project)}
+    rows = []
+    for row in developed(project.get("sources", [])):
+        candidates = mapping(row.get("stitch_alignment")).get("candidates")
+        if (row.get("usage") == "meteor" and row["id"] not in held_ids
+                and not row.get("relinked_review") and not row.get("stitch_migration_error")
+                and mapping(row.get("calibration")).get("mode") in _ALIGNED
+                and isinstance(candidates, list) and all(item.get("decision") == "rejected" for item in candidates)
+                and os.path.normcase(row["path"]) not in held):
+            rows.append(row)
+    return rows
+
+
+def releasable_size(rows):
+    """(count, bytes) still full among `rows`, from the file system alone: cheap enough for a page refresh."""
+    sizes = []
+    for row in rows:
+        try:
+            size, used = os.stat(row["path"]).st_size, raw_frames.allocated(row["path"])
+        except OSError:
+            continue
+        if used > size // 2:  # an emptied photo takes a small fraction of its size
+            sizes.append(used)
+    return len(sizes), sum(sizes)
+
+
+def free_plan(session, project):
+    """[dict(path, raw, bytes)] that may be emptied now; reads files, so not for the GUI thread."""
+    from meteor_align import external_panorama, stitch_meteor
+
+    rows = releasable_rows(project)
+    if not rows:
+        return []
+    record = project["meteorcraft_ui"]["selected_reference"]
+    if record["flavor"] == "external":
+        chart, deps = external_panorama.verified_chart(record), [record.get("image_signature")]
+    else:
+        chart, _, deps = stitch_meteor.geometry(record)
+    if not chart:
+        return []
+    identity = stitch_meteor.base_identity(record, chart, deps)
+    held = {os.path.normcase(item[0]) for item in deps}
+    binder = RelativeBackend(session._backend).project
+    plan = []
+    for row in rows:
+        try:
+            binding = binder.binding(row["path"], record["image"])
+            if (os.path.normcase(binding[1][0]) in held
+                    or not stitch_meteor.current_alignment(row, binding, identity)
+                    or stitch_meteor.is_base_frame(row, record)):
+                continue
+            size = raw_frames.releasable(row["path"], row["original_path"])
+        except (ValueError, OSError):
+            continue
+        if size:
+            plan.append(dict(path=row["path"], raw=row["original_path"], bytes=size))
+    return plan
 
 
 def processing_rows(session, kind, purpose="base", settings=None, source_ids=None):

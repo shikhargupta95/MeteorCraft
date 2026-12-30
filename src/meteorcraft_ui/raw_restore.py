@@ -1,4 +1,4 @@
-"""Rebuild emptied raw developments, with progress, before a job that reads them."""
+"""Empty raw developments on request, and rebuild them with progress before a job that reads them."""
 from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
@@ -7,8 +7,8 @@ from meteor_align import raw_frames, raw_workspace
 from meteor_align.i18n import tr
 
 from .application.processing_tasks import ProcessingThread
-from .application.raw_restore import developed
-from .ui.working_folder import gigabytes
+from .application.raw_restore import developed, free_plan
+from .ui.working_folder import ConfirmFreeSpaceDialog, gigabytes
 
 
 def _restore(frames, progress, cancelled):
@@ -25,21 +25,14 @@ def _restore(frames, progress, cancelled):
     return raw_frames.restore(hollow, progress, cancelled) if hollow else []
 
 
-def ensure(controller, rows):
-    """True when every photo among `rows` has its pixels; False when the job must not start.
-
-    Waits on the GUI thread behind a progress dialog, which stays hidden while there is nothing to do.
-    """
-    frames = {row["path"]: row["original_path"] for row in developed(rows)}
-    if not frames:
-        return True
-    parent = QtWidgets.QApplication.activeModalWidget() or controller.window
-    dialog = QtWidgets.QProgressDialog(tr("正在重新显影已释放空间的照片…"), tr("取消"), 0, 0, parent)
+def _wait(controller, parent, text, action):
+    """Run action(progress, cancelled) on a thread behind a progress dialog; returns the finished worker."""
+    dialog = QtWidgets.QProgressDialog(text, tr("取消"), 0, 0, parent)
     dialog.setWindowModality(QtCore.Qt.WindowModal)
     dialog.setAutoReset(False)
     dialog.setAutoClose(False)
     dialog.setMinimumDuration(600)
-    worker = ProcessingThread(lambda progress, cancelled: _restore(frames, progress, cancelled))
+    worker = ProcessingThread(action)
     loop = QtCore.QEventLoop()
 
     def report(done, total, message):
@@ -59,8 +52,79 @@ def ensure(controller, rows):
     finally:
         controller.busy = busy
         cancelled = worker.cancelled.is_set()
-        dialog.close()
+        dialog.close()  # closing also emits canceled
         dialog.deleteLater()
+        if not cancelled:
+            worker.cancelled.clear()
+    return worker
+
+
+def free_space(controller):
+    """The "free space" action: empty the developed frames that hold no meteor, after confirming."""
+    if controller.busy or controller.recovery.capturing or controller.session.path is None:
+        controller.window.show_error(tr("请等待当前操作结束。"))
+        return
+    session = controller.session
+    project = session.project
+
+    def plan(progress, cancelled):
+        return free_plan(session, project)
+
+    worker = _wait(controller, controller.window, tr("正在检查可释放的照片…"), plan)
+    if worker.error or worker.cancelled.is_set():
+        controller.window.show_error(worker.error)
+        return
+    offered = {row["path"] for row in worker.result}
+    if not offered:
+        QtWidgets.QMessageBox.information(controller.window, tr("释放空间"), tr("现在没有可以释放的照片。"))
+        return
+    confirm = ConfirmFreeSpaceDialog(len(offered), sum(row["bytes"] for row in worker.result), controller.window)
+    try:
+        if confirm.exec_() != QtWidgets.QDialog.Accepted:
+            return
+    finally:
+        confirm.deleteLater()
+    if controller.busy or controller.recovery.capturing:  # something started while the dialog was open
+        controller.window.show_error(tr("请等待当前操作结束。"))
+        return
+    project = session.project
+
+    def empty(progress, cancelled):
+        rows = [row for row in free_plan(session, project) if row["path"] in offered]  # checked again
+        freed = count = 0
+        for index, row in enumerate(rows):
+            if cancelled():
+                break
+            try:
+                freed += raw_frames.hollow(row["path"])
+                count += 1
+            except OSError as error:
+                raise ValueError(tr("无法释放空间，此磁盘可能不支持；其余照片保持原样：{v0}", v0=error)) from error
+            progress(index + 1, len(rows), tr("正在释放空间…"))
+        return count, freed
+
+    worker = _wait(controller, controller.window, tr("正在释放空间…"), empty)
+    controller.window.show_error(worker.error)
+    controller._refresh()
+    if worker.result:
+        count, freed = worker.result
+        QtWidgets.QMessageBox.information(
+            controller.window, tr("释放空间"),
+            tr("已释放 {count} 张照片的空间，共 {size}。", count=count, size=gigabytes(freed)))
+
+
+def ensure(controller, rows):
+    """True when every photo among `rows` has its pixels; False when the job must not start.
+
+    Waits on the GUI thread behind a progress dialog, which stays hidden while there is nothing to do.
+    """
+    frames = {row["path"]: row["original_path"] for row in developed(rows)}
+    if not frames:
+        return True
+    parent = QtWidgets.QApplication.activeModalWidget() or controller.window
+    worker = _wait(controller, parent, tr("正在重新显影已释放空间的照片…"),
+                   lambda progress, cancelled: _restore(frames, progress, cancelled))
+    cancelled = worker.cancelled.is_set()
     if worker.error:
         controller.window.show_error(worker.error)
         return False
