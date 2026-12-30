@@ -48,6 +48,8 @@ def read_window(path, box, *, channel=None):
         if channel is None:
             shape += (channels,)
         output = np.zeros(shape, np.uint16)
+        # Before any seek: for JPEG, making the decoder reads the file and moves its position.
+        decode, jpegtables = page.decode, page.jpegtables
         for row in range(top//th,(bottom-1)//th+1):
             for col in range(left//tw,(right-1)//tw+1):
                 index=row*columns+col
@@ -55,7 +57,7 @@ def read_window(path, box, *, channel=None):
                 if not offset or not length:
                     continue
                 image.filehandle.seek(offset)
-                segment,_,_=page.decode(image.filehandle.read(length),index,jpegtables=page.jpegtables)
+                segment,_,_=decode(image.filehandle.read(length),index,jpegtables=jpegtables)
                 x,y=col*tw,row*th
                 x0,y0=max(left,x),max(top,y)
                 x1,y1=min(right,x+tw),min(bottom,y+th)
