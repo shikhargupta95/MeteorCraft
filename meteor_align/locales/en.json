@@ -513,6 +513,7 @@
  "原片的 PTO 几何字段无法识别。": "The PTO geometry fields of the source image cannot be recognized.",
  "原片的重投影范围已变化，无法恢复原构图。": "The reprojection range of the source images changed, so the original composition cannot be restored.",
  "原片精配": "Source-image fine matching",
+"估算照片重叠范围": "Estimating how the photos overlap",
  "原片精配 · {number}/{v1} 对": "Source-image fine matching · {number}/{v1} pairs",
  "原片缺少嵌入 ICC，不能确定输入色彩空间": "The source image has no embedded ICC, so the input color space cannot be determined",
  "原片背景选区参数无效。": "The source-image background selection parameters are invalid.",
