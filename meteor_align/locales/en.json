@@ -2803,7 +2803,7 @@
  "与 {name} 为同一流星": "Same Meteor as {name}",
  "另一台相机也拍到了这条流星。此标记不会改变勾选；若两条都勾选，合成图中可能出现轻微重影。": "The other camera caught this meteor too. This note does not change your ticks; if both are ticked, the blend may show it slightly doubled.",
  "已有 3 张照片无法在这张外部全景上定位投影，本张已跳过。": "Skipped: 3 photos could not be placed on this uploaded panorama.",
- "按相机记录的焦距拼接（NLST 等对齐困难时选用）": "Stitch with the camera's recorded focal length (for panoramas that are hard to align, such as NLST)",
+ "按相机记录的焦距拼接（流星照片无法对齐到全景时可尝试）": "Stitch with the camera's recorded focal length (try this if meteor photos won't align to the panorama)",
  "保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。": "Keeps the focal length recorded in the photos so stars sit at their true angles, which helps meteors align. Stitching error rises slightly. Ticking this re-solves the panorama.",
  "请至少选择 6 对分布分散的同名星。": "Pick at least 6 pairs of well-spread matching stars.",
  "所选同名星无法拟合出可靠的外部全景投影，请重选分散且准确的星点。": "The picked stars do not fit a reliable projection for this external panorama. Pick well-spread, accurately placed stars.",
