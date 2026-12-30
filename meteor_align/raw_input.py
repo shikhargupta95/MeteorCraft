@@ -24,10 +24,14 @@ RAW_SUFFIXES = frozenset((".nef", ".cr2", ".cr3", ".arw", ".dng"))
 SOFTWARE_PREFIX = "MeteorCraft raw develop"
 # Raise the number when the pixels of a developed TIFF would change.
 SOFTWARE = SOFTWARE_PREFIX + " 1"
-_BYTES_PER_PIXEL = 32  # measured peak of one worker: 23 per pixel developing, plus the crop and rotate copy
+SHADOW_SOFTWARE = SOFTWARE_PREFIX + " 2"  # with the shadow correction
+_BYTES_PER_PIXEL = 42  # measured peak of one worker: 27 per pixel with the shadow correction, plus room
 _CONVERSIONS = 4       # parallel Adobe conversions; 1 in 80 then ends without a DNG, so each gets a second try
 _CONVERT_SECONDS = 300
 _UNSUPPORTED_NEF = (13, 14)  # Nikon High Efficiency and High Efficiency*
+# Shadow correction. A multiple of both the Bayer period at half size and the sampling stride.
+_BLOCK, _STRIDE = 66, 3
+_KNEE, _TOP = 4096.0, 8192.0  # linear 16-bit: subtracted in full below the knee, never at or above the top
 _threads = 1
 
 
@@ -200,11 +204,21 @@ def estimated_bytes(info):
     return pixels + pixels // 1000 + (1 << 20) + info.get("dng_bytes", 0)  # deflate can grow noise slightly
 
 
-def developed_path(raw, folder):
+def developed_path(raw, folder, shadows=None):
     """Where `raw` is developed to: stable, and distinct for equal names from different folders."""
     raw = Path(raw).resolve()
     digest = hashlib.sha1(os.path.normcase(str(raw)).encode("utf-8", "surrogatepass")).hexdigest()[:8]
-    return Path(folder) / f"{raw.stem}-{digest}.tif"
+    suffix = "-shadow" if _shadows(shadows) else ""  # its own file: projects using the other keep theirs
+    return Path(folder) / f"{raw.stem}-{digest}{suffix}.tif"
+
+
+def _shadows(choice):
+    """The user's setting unless the caller already knows."""
+    if choice is not None:
+        return choice
+    from .raw_workspace import fix_shadows
+
+    return fix_shadows()
 
 
 def _tag(path, code):
@@ -223,15 +237,16 @@ def is_developed(path):
     return _tag(path, 305).startswith(SOFTWARE_PREFIX)
 
 
-def is_current(raw, folder):
+def is_current(raw, folder, shadows=None):
     """True when developed_path holds pixels made from this exact raw file by the current recipe.
 
     How it was decoded does not count: a TIFF stays current when Adobe DNG Converter is added or removed.
     """
     from . import raw_frames
 
-    target = developed_path(raw, folder)
-    if _tag(target, 305) != SOFTWARE or raw_frames.is_hollow(target):
+    shadows = _shadows(shadows)
+    target = developed_path(raw, folder, shadows)
+    if _tag(target, 305) != (SHADOW_SOFTWARE if shadows else SOFTWARE) or raw_frames.is_hollow(target):
         return False
     try:
         record, stat = json.loads(_tag(target, 270)), os.stat(raw)
@@ -290,7 +305,102 @@ def _exif(source, lens, other, size, rotated):
     return result
 
 
-def _decode(path):
+def _means(values, block):
+    """float32 means of `values` over block x block cells; edge values fill the partial last row and column."""
+    import cv2
+
+    rows, columns = -(-values.shape[0] // block), -(-values.shape[1] // block)
+    padded = cv2.copyMakeBorder(values, 0, rows * block - values.shape[0], 0, columns * block - values.shape[1],
+                                cv2.BORDER_REPLICATE)
+    return cv2.resize(padded.astype("float32"), (columns, rows), interpolation=cv2.INTER_AREA)
+
+
+def _lift_shadows(raw, pixels):
+    """Remove the colour cast of clipped noise from the unrotated, uncropped, gamma-encoded render, in place.
+
+    LibRaw clips every sample below the black level to zero before white balance, so noise that should average
+    out stays as light, and white balance turns it purple in the darkest areas. A half-size render with the
+    black level at zero keeps those samples and gives the true mean colour of each block; a pedestal that white
+    balance turns into one grey goes into the mosaic first, so that the colour matrix cannot clip either. What the clipped render
+    has above that mean is subtracted in linear light, smoothly, and only from dark pixels.
+    """
+    import cv2
+    import numpy as np
+    import rawpy
+
+    if raw.raw_type != rawpy.RawType.Flat:
+        return  # already demosaiced
+    mosaic, colors, black = raw.raw_image_visible, raw.raw_colors_visible, raw.black_level_per_channel
+    floor = np.array(black, mosaic.dtype)[colors]
+    height, width = mosaic.shape
+    below = _means((mosaic < floor).view(np.uint8), _BLOCK) > 0.005
+    if not below.any():
+        return
+    options = dict(half_size=True, use_camera_wb=True, no_auto_bright=True, adjust_maximum_thr=0,
+                   output_color=rawpy.ColorSpace.sRGB, gamma=(1, 1), output_bps=16, user_flip=0,
+                   user_black=0, user_cblack=[0, 0, 0, 0])
+    gain = np.array(raw.camera_whitebalance, np.float64)
+    gain[3] = gain[3] or gain[1]
+    lift = np.zeros(4) if gain.min() <= 0 else min(black) * (gain.max() / gain - 1)
+    lift = np.rint(lift).astype(mosaic.dtype)[colors]
+    mosaic += np.minimum(lift, np.iinfo(mosaic.dtype).max - mosaic)
+    signed = raw.postprocess(**options)
+    mosaic[...] = floor + lift  # a black frame renders as the offset left in `signed`
+    offset = np.median(raw.postprocess(**options)[::16, ::16].reshape(-1, 3), axis=0)
+    del floor, lift
+    scale = (raw.white_level - min(black)) / raw.white_level  # a lower black level widens LibRaw's range
+
+    code = np.arange(65536, dtype=np.float32) / 65535
+    linear = (np.where(code <= 0.04045, code / 12.92, ((code + 0.055) / 1.055) ** 2.4) * 65535).astype(np.float32)
+    level = np.arange(int(_TOP) * 4 + 1) / (4 * 65535)  # quarter steps: finer than any 16-bit shadow code
+    encode = np.rint(np.where(level <= 0.0031308, level * 12.92,
+                              1.055 * level ** (1 / 2.4) - 0.055) * 65535).astype(np.uint16)
+
+    def weight(values):
+        return np.clip((_TOP - values) / (_TOP - _KNEE), 0, 1)
+
+    signed = (signed.astype(np.float32) - offset.astype(np.float32)) / np.float32(scale)
+    # Stars and anything else bright stay out of both means: the two renders resolve them differently, and
+    # that difference would be taken from the sky around them as a dark halo.
+    dark = cv2.erode((signed.max(2) < _KNEE).view(np.uint8), np.ones((5, 5), np.uint8))
+    rows, columns = below.shape
+    side = _BLOCK // _STRIDE
+    share = _means(dark, _BLOCK // 2)[:rows, :columns]
+    used = dark[np.ix_(np.arange(0, height, _STRIDE) // 2, np.arange(0, pixels.shape[1], _STRIDE) // 2)]
+    used = np.pad(used, ((0, rows * side - used.shape[0]), (0, columns * side - used.shape[1])))
+    used = used.reshape(rows, side, columns, side).swapaxes(1, 2).reshape(rows, columns, -1)
+    count = used.sum(2, dtype=np.float32)
+    for channel in range(3):
+        target = _means(signed[..., channel] * dark, _BLOCK // 2)[:rows, :columns] / np.maximum(share, 1e-9)
+        sample = pixels[::_STRIDE, ::_STRIDE, channel]
+        sample = np.pad(sample, ((0, rows * side - sample.shape[0]), (0, columns * side - sample.shape[1])), "edge")
+        cells = linear[sample].reshape(rows, side, columns, side).swapaxes(1, 2).reshape(rows, columns, -1)
+        mean = (cells * used).sum(2) / np.maximum(count, 1)
+        need = below & (count >= side) & (mean > target)
+        if not need.any():
+            continue
+        cells, mask, number = cells[need], used[need], count[need]
+        weights = weight(cells)
+        # Never aim at zero: a channel without light would take an unbounded subtraction.
+        target = np.maximum(target, 0.02 * mean)[need]
+        low, high = np.zeros(len(cells), np.float32), np.full(len(cells), _TOP, np.float32)
+        for _ in range(13):  # bisection: the block's mean falls as more is subtracted
+            middle = (low + high) / 2
+            over = (np.maximum(cells - middle[:, None] * weights, 0) * mask).sum(1) / number > target
+            low, high = np.where(over, middle, low), np.where(over, high, middle)
+        amount = np.zeros((rows, columns), np.float32)
+        amount[need] = (low + high) / 2
+        amount = cv2.resize(amount, (columns * _BLOCK, rows * _BLOCK), interpolation=cv2.INTER_LINEAR)[:height, :width]
+        for top in range(0, height, 256):
+            plane, part = pixels[top:top + 256, :, channel], amount[top:top + 256]
+            values = linear[plane]
+            change = (part > 0) & (values < _TOP)
+            values = values[change]
+            values = np.maximum(values - part[change] * weight(values), 0)
+            plane[change] = encode[np.rint(values * 4).astype(np.intp)]
+
+
+def _decode(path, shadows=False):
     """Upright 16-bit sRGB pixels, with LibRaw's lens, shot data and rotation."""
     import numpy as np
     import rawpy
@@ -300,6 +410,8 @@ def _decode(path):
         sizes = raw.sizes
         pixels = raw.postprocess(use_camera_wb=True, no_auto_bright=True, adjust_maximum_thr=0,
                                  output_color=rawpy.ColorSpace.sRGB, gamma=(2.4, 12.92), output_bps=16, user_flip=0)
+        if shadows:
+            _lift_shadows(raw, pixels)
         lens, other = raw.lens, raw.other
     left, top, width, height = _crop(sizes)
     pixels = pixels[top:top + height, left:left + width]
@@ -323,17 +435,17 @@ def _convert(converter, raw, folder):
     return dng
 
 
-def _decode_converted(converter, raw, scratch):
+def _decode_converted(converter, raw, scratch, shadows):
     import rawpy
 
     with tempfile.TemporaryDirectory(dir=scratch, ignore_cleanup_errors=True) as folder:
         try:
-            return _decode(_convert(converter, raw, folder))
+            return _decode(_convert(converter, raw, folder), shadows)
         except rawpy.LibRawError as error:
             raise ValueError(tr("Adobe DNG Converter 无法转换此文件。")) from error
 
 
-def _write(raw, target, part, converter, scratch):
+def _write(raw, target, part, converter, scratch, shadows):
     import rawpy
     from . import raw_frames
     from .working_image import _write_srgb_tiff
@@ -341,15 +453,15 @@ def _write(raw, target, part, converter, scratch):
     before = os.stat(raw)
     engine = "libraw"
     try:
-        pixels, lens, other, rotated = _decode(raw)
+        pixels, lens, other, rotated = _decode(raw, shadows)
     except rawpy.LibRawFileUnsupportedError:
         if not converter:
             raise
         engine = "adobe-dng+libraw"
         try:
-            pixels, lens, other, rotated = _decode_converted(converter, raw, scratch)
+            pixels, lens, other, rotated = _decode_converted(converter, raw, scratch, shadows)
         except ValueError:  # parallel conversions occasionally end without a DNG and exit code 0
-            pixels, lens, other, rotated = _decode_converted(converter, raw, scratch)
+            pixels, lens, other, rotated = _decode_converted(converter, raw, scratch, shadows)
     source = _metadata(raw)
     height, width = pixels.shape[:2]
     names = [(code, "s", 0, _text(source[0].get(code)).encode("utf-8"), False) for code in (271, 272)]
@@ -357,7 +469,8 @@ def _write(raw, target, part, converter, scratch):
                   pixels=hashlib.sha1(pixels.data).hexdigest())  # what a later rebuild is checked against
     with open(part, "w+b") as stream:
         _write_srgb_tiff(stream, pixels, _srgb_profile(), [row for row in names if row[3]],
-                         _exif(source, lens, other, (width, height), rotated), record, software=SOFTWARE,
+                         _exif(source, lens, other, (width, height), rotated), record,
+                         software=SHADOW_SOFTWARE if shadows else SOFTWARE,
                          compression="zlib", compressionargs=dict(level=1), predictor=True, rowsperstrip=64,
                          maxworkers=_threads)
     after = os.stat(raw)
@@ -367,12 +480,12 @@ def _write(raw, target, part, converter, scratch):
     os.replace(part, target)
 
 
-def _job(raw, target, part, converter, scratch):
+def _job(raw, target, part, converter, scratch, shadows=False):
     """In a worker: None when the TIFF is published, else the reason as text (a raise would end the batch)."""
     import rawpy
 
     try:
-        _write(raw, target, part, converter, scratch)
+        _write(raw, target, part, converter, scratch, shadows)
         return None
     except rawpy.LibRawError:
         return _no_converter(Path(raw).suffix.lower() == ".nef" and _high_efficiency(raw))
@@ -399,7 +512,7 @@ def _init(parent, threads):
     threading.Thread(target=_watch, args=(parent,), daemon=True).start()
 
 
-def develop(raws, folder, progress=None, cancelled=None):
+def develop(raws, folder, progress=None, cancelled=None, shadows=None):
     """Develop outside this process, reusing current results. progress(done, total, message).
 
     Returns [dict(raw=str, path=str) or dict(raw=str, error=str)] in input order; unfinished rows are left out
@@ -408,6 +521,7 @@ def develop(raws, folder, progress=None, cancelled=None):
     from . import worker_pool
     from .performance import workers
 
+    shadows = _shadows(shadows)  # read once: the whole batch is developed one way
     raws = [str(raw) for raw in raws]
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
@@ -415,8 +529,8 @@ def develop(raws, folder, progress=None, cancelled=None):
     for raw in raws:
         if cancelled and cancelled():
             break
-        target = targets[raw] = str(developed_path(raw, folder))
-        if target in pending or is_current(raw, folder):
+        target = targets[raw] = str(developed_path(raw, folder, shadows))
+        if target in pending or is_current(raw, folder, shadows):
             continue
         try:
             info = raw_info(raw)
@@ -450,7 +564,7 @@ def develop(raws, folder, progress=None, cancelled=None):
         parts = {target: f"{target}.{os.getpid()}.part" for target in pending}
 
         def run(keys, count):
-            jobs = [(key, _job, (pending[key], key, parts[key], converter, scratch)) for key in keys]
+            jobs = [(key, _job, (pending[key], key, parts[key], converter, scratch, shadows)) for key in keys]
             return worker_pool.run(jobs, count, _init, (os.getpid(), threads), check, report,
                                    suspect=lambda value: value is not None)
 

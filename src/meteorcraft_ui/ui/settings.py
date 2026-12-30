@@ -246,6 +246,10 @@ class RawFolderCard(QWidget):
         box.addWidget(self.state)
         self.state.hide()
         box.addWidget(label(tr("更换文件夹只影响之后的转换；已转换的文件留在原处，软件不会删除。"), "caption", wrap=True))
+        self.shadow_box = QCheckBox(tr("自动去除暗部偏紫"))
+        self.shadow_box.clicked.connect(raw_workspace.set_fix_shadows)
+        box.addWidget(self.shadow_box)
+        box.addWidget(label(tr("只影响之后导入的 RAW 照片。"), "caption", wrap=True))
         self.calculate.setEnabled(False)
         self.open.setEnabled(False)
         self._converter(box)
@@ -299,6 +303,7 @@ class RawFolderCard(QWidget):
         self.converter.setPlaceholderText(tr("未安装") if enabled else tr("未使用"))
         self.converter.setCursorPosition(0)
         self.converter.setToolTip(str(converter or ""))
+        self.shadow_box.setChecked(raw_workspace.fix_shadows())
         folder = raw_workspace.saved_folder()
         available = raw_workspace.working_folder() is not None
         path = str(folder) if folder else ""
@@ -318,6 +323,7 @@ class RawFolderCard(QWidget):
     def set_busy(self, busy):
         self._busy = busy
         self.calculate.setEnabled(self.open.isEnabled() and not busy)
+        self.shadow_box.setEnabled(not busy)
 
     def set_usage(self, size):
         self.usage.setText(tr("文件夹内全部文件共 {size}", size=gigabytes(size)))

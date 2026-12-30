@@ -11,7 +11,7 @@ import rawpy
 import tifffile
 from PIL import Image
 
-from meteor_align import raw_input, worker_pool
+from meteor_align import raw_frames, raw_input, worker_pool
 from meteor_align.camera_lens import camera_key, camera_match
 from meteor_align.desktop_stitch import _input_details
 from meteor_align.duplicate_meteors import same_meteors
@@ -34,6 +34,21 @@ def tiny_dng(path, orientation=1, make="Maker", value=4000):
         (33422, "B", 4, b"\0\1\1\2", True), (37386, "2I", 1, (20, 1), True), (41989, "H", 1, 20, True),
         (50706, "B", 4, b"\1\4\0\0", True), (50717, "I", 1, 16383, True), (50719, "I", 2, (4, 4), True),
         (50720, "I", 2, (56, 40), True), (50721, "2i", 9, matrix, True), (50728, "2I", 3, (1, 1) * 3, True)])
+    return path
+
+
+def night_dng(path, noise):
+    """A dim 528 x 528 Bayer field over black level 1000 with unequal white balance and one bright square."""
+    mosaic = np.empty((528, 528))
+    for y, x, level in ((0, 0, 30), (0, 1, 40), (1, 0, 40), (1, 1, 20)):  # R, G, G, B above black
+        mosaic[y::2, x::2] = 1000 + level
+    mosaic += np.random.default_rng(1).normal(0, noise, mosaic.shape)
+    mosaic[250:262, 250:262] = 12000
+    matrix = (1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1)
+    tifffile.imwrite(path, np.rint(mosaic).astype(np.uint16), photometric=32803, metadata=None, extratags=[
+        (33421, "H", 2, (2, 2), True), (33422, "B", 4, b"\0\1\1\2", True), (50706, "B", 4, b"\1\4\0\0", True),
+        (50714, "H", 1, 1000, True), (50717, "I", 1, 16383, True), (50721, "2i", 9, matrix, True),
+        (50728, "2I", 3, (1, 2, 1, 1, 5, 8), True)])
     return path
 
 
@@ -98,6 +113,29 @@ class RawInputTest(unittest.TestCase):
         raw_input.develop([first], self.out)
         self.assertTrue(raw_input.is_current(first, self.out))
 
+    def test_clipped_shadow_noise_does_not_tint_dark_areas_or_touch_bright_ones(self):
+        clean, noisy = (raw_input._decode(night_dng(self.root / f"{noise}.dng", noise), True)[0] for noise in (0, 60))
+
+        def linear(pixels):
+            code = pixels / 65535
+            return np.where(code <= 0.04045, code / 12.92, ((code + 0.055) / 1.055) ** 2.4) * 65535
+
+        expected = linear(clean[16:200, 16:200]).mean((0, 1))
+        around = np.ones((64, 64), bool)
+        around[18:46, 18:46] = False  # the square and its demosaic fringe
+        for found in (linear(noisy[16:200, 16:200]), linear(noisy[224:288, 224:288][around])):
+            np.testing.assert_allclose(found.reshape(-1, 3).mean(0), expected, rtol=0.15)
+        np.testing.assert_array_equal(noisy[253:259, 253:259], clean[253:259, 253:259])
+
+    def test_shadow_setting_makes_its_own_file_and_rebuilds_the_same_way(self):
+        raw = tiny_dng(self.root / "a.dng")
+        plain = raw_input.develop([raw], self.out, shadows=False)[0]["path"]
+        fixed = raw_input.develop([raw], self.out, shadows=True)[0]["path"]
+        self.assertNotEqual(plain, fixed)
+        self.assertTrue(raw_input.is_current(raw, self.out, False) and raw_input.is_current(raw, self.out, True))
+        self.assertGreater(raw_frames.hollow(fixed), -1)
+        self.assertEqual(raw_frames.restore({fixed: raw}), [dict(path=fixed)])
+
     def test_cancel_keeps_only_finished_photos(self):
         raws = [tiny_dng(self.root / f"{index}.dng") for index in range(3)]
         self.assertEqual(raw_input.develop(raws, self.out, cancelled=lambda: True), [])
@@ -137,7 +175,7 @@ class RawInputTest(unittest.TestCase):
         target = raw_input.developed_path(raw, self.out)
         real, commands = raw_input._decode, []
 
-        def decode(path):
+        def decode(path, shadows=False):
             if Path(path).suffix == ".nef":
                 raise rawpy.LibRawFileUnsupportedError()
             return real(path)

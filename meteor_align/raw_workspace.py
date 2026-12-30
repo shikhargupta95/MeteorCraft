@@ -28,6 +28,15 @@ def _write(**changes):
     save_project(storage.settings_home() / "raw-folder.json", {**_record(), **changes})
 
 
+def fix_shadows():
+    """Whether new developments remove the purple cast from dark areas. Off unless the user turned it on."""
+    return bool(_record().get("fix_shadows", False))
+
+
+def set_fix_shadows(enabled):
+    _write(fix_shadows=bool(enabled))
+
+
 def saved_folder():
     """The remembered choice, whether or not its drive is connected."""
     path = _record().get("folder")
