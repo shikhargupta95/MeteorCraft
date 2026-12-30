@@ -31,7 +31,8 @@ class LowMemoryStitch(unittest.TestCase):
 
         with TemporaryDirectory() as folder, patch.object(stitch.subprocess, "Popen", Failed), \
                 patch.object(stitch, "_WindowsJob", side_effect=lambda: stitch.nullcontext()), \
-                patch.object(stitch, "tool", return_value="hugin_executor"):
+                patch.object(stitch, "tool", return_value="hugin_executor"), \
+                patch.object(stitch, "tool_encoding", return_value="utf-8"):
             native = stitch._Native(Path(folder), lambda: False)
             with self.assertRaisesRegex(ValueError, "内存不足"):
                 native._command("solve", "hugin_executor", (), None, None, None)
