@@ -1,5 +1,6 @@
 """Select and verify a common target without editing the source image."""
 
+from meteor_align import raw_frames
 from meteor_align.i18n import tr
 from copy import deepcopy
 import hashlib
@@ -30,6 +31,8 @@ def inspect_image(session, path, *, allow_associated=True):
     from meteor_align.image_input import validate_page
 
     path = _file(path, (".tif", ".tiff"))
+    if raw_frames.is_hollow(path):
+        raise ValueError(raw_frames.emptied_message())
     identity = _file_identity(path)
     with tifffile.TiffFile(path) as image:
         if len(image.series) != 1 or len(image.pages) != 1:

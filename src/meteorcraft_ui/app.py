@@ -13,6 +13,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from .application.ha import adopted_record, shared_state
 from .application.session import ProjectError, ProjectSession
 from .application.material_tasks import MaterialPreviewThread, MaterialScanThread
+from .application.raw_restore import developed
 from .ui.dialogs import NewProjectDialog, UnsavedChangesDialog
 from .ui.item_hover import HoverMenu
 from .ui.motion import highlight
@@ -174,6 +175,8 @@ class ProjectController(QtCore.QObject):
             self.window.show_home()
             return
         project = self.session.project or {}
+        if any(row.get("usage") != "meteor" for row in developed(project.get("sources", []))):
+            QtCore.QTimer.singleShot(0, lambda: raw_restore.restore_shown(self))
         self.window.show_project(
             self.session.name, str(self.session.path), self.session.dirty,
             page=self.session.last_page,
