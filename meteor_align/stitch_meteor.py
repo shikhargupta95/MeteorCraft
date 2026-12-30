@@ -483,7 +483,7 @@ def locate_candidates(path, model, reference, cancelled):
             seen["star_placed"] = bool(star.accept)
             seen["star_held_out"] = star.held_out
         if not np.isfinite(outline).all():
-            candidates.append(dict(id=item["id"], source=item["polygon"], target=[], local_status=tr("超出投影范围"), **seen))
+            candidates.append(dict(id=item["id"], source=item["polygon"], target=[], local_status="超出投影范围", **seen))
             continue
         center = outline.mean(axis=0)
         distances = np.linalg.norm(measured-center, axis=1)
@@ -491,7 +491,7 @@ def locate_candidates(path, model, reference, cancelled):
         in_domain = monotone(points,np.asarray(camera["size"]),camera["kind"],camera["focal"],np.asarray(camera["params"]))
         supported = (visible and in_domain and max(cKDTree(measured).query(outline)[0]) <= width*.04)
         candidates.append(dict(id=item["id"], source=item["polygon"], target=outline.tolist(),
-                               local_status=tr("附近有核对星") if supported else tr("轨迹位置待核对"),
+                               local_status="附近有核对星" if supported else "轨迹位置待核对",
                                nearest_distance_px=float(distances[idx]),
                                nearest_error_px=float(np.linalg.norm(predicted[idx]-measured[idx])), **seen))
     return candidates

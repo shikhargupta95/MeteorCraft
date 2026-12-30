@@ -40,13 +40,15 @@ class I18nTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 i18n.save_language(folder, "xx")
 
+    def test_save_language_creates_the_settings_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder) / "Data" / "settings"  # fresh profile: nothing exists yet
+            i18n.save_language(home, "en")
+            self.assertEqual(i18n.saved_language(home), "en")
+
     def test_catalog_shipped_is_valid_json(self):
         data = json.loads((i18n._DIR / "en.json").read_text("utf-8"))
         self.assertIsInstance(data, dict)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class CoupledMessageTests(unittest.TestCase):
@@ -77,3 +79,46 @@ class CoupledMessageTests(unittest.TestCase):
             self.assertTrue(keys, zh)
             for key in keys:
                 self.assertTrue(catalog[key].startswith(en), (key, catalog[key]))
+
+
+class StandaloneScriptTests(unittest.TestCase):
+    def test_scripts_import_without_the_app_on_the_path(self):
+        import subprocess
+        import sys
+        root = Path(__file__).resolve().parents[2]
+        for name in ("meteorcraft_export_job", "prepare_resources", "update_readme_downloads"):
+            with self.subTest(name):
+                code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='imported')"
+                run = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(root / "scripts" / (name + ".py"))],
+                                     capture_output=True, text=True, timeout=120)
+                self.assertEqual(run.returncode, 0, run.stderr)
+
+
+class StoredStatusTests(unittest.TestCase):
+    def test_project_statuses_are_stored_untranslated(self):
+        """status / local_status are saved in the project: store the Chinese key, call tr() when showing it."""
+        import ast
+        root = Path(__file__).resolve().parents[2]
+        bad = []
+        for folder in ("src/meteorcraft_ui/application", "meteor_align"):
+            for path in (root / folder).rglob("*.py"):
+                if "vendor" in path.parts:
+                    continue
+                for node in ast.walk(ast.parse(path.read_text("utf-8-sig"))):
+                    pairs = []
+                    if isinstance(node, ast.Call):
+                        pairs = [(k.arg, k.value) for k in node.keywords]
+                    elif isinstance(node, ast.Dict):
+                        pairs = [(getattr(k, "value", None), v) for k, v in zip(node.keys, node.values)]
+                    elif isinstance(node, ast.Assign):
+                        pairs = [(getattr(t.slice, "value", None), node.value)
+                                 for t in node.targets if isinstance(t, ast.Subscript)]
+                    for key, value in pairs:
+                        if key in ("status", "local_status") and any(
+                                isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr" for n in ast.walk(value)):
+                            bad.append(f"{path.relative_to(root)}:{value.lineno}")
+        self.assertEqual(bad, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
