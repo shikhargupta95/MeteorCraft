@@ -2893,5 +2893,11 @@
  "此文件不是可重新显影的 RAW 显影结果。": "This file is not a developed raw photo that can be rebuilt.",
  "找不到原始 RAW 文件，无法重新显影：{v0}": "The original raw file is missing, so the photo cannot be developed again: {v0}",
  "原始 RAW 文件已被修改，无法重新显影：{v0}": "The original raw file has changed, so the photo cannot be developed again: {v0}",
- "重新显影后的尺寸与原来不同，已保留原对齐结果：{v0}": "The rebuilt photo has a different size, so nothing was replaced and the alignment was kept: {v0}"
+ "重新显影后的尺寸与原来不同，已保留原对齐结果：{v0}": "The rebuilt photo has a different size, so nothing was replaced and the alignment was kept: {v0}",
+ "磁盘空间不足，无法重新显影：需要 {need}，剩余 {free}。": "Not enough disk space to develop the photos again: {need} needed, {free} free.",
+ "正在重新显影已释放空间的照片…": "Developing emptied photos again…",
+ "需要重新对齐": "Alignment needed again",
+ "{count} 张照片重新显影后的画面与原来不同。替换后需要重新对齐这些照片；已做的取舍会保留。\n\n{names}": "Developing {count} photos again gave a different picture. After replacing them they must be aligned again; your choices are kept.\n\n{names}",
+ "照片已替换，请重新进行星点对齐后再继续。": "The photos were replaced. Run star alignment again before continuing.",
+ "这张照片尚未重新显影，暂时无法查看。": "This photo has not been developed again yet, so it cannot be shown."
 }

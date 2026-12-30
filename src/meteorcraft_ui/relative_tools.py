@@ -8,6 +8,8 @@ from threading import Event, Lock
 
 from PyQt5 import QtCore, QtWidgets as W
 
+from . import raw_restore
+from .application import raw_restore as raw_jobs
 from .application import relative_tools as actions
 from .backend.relative_tools import RelativeBackend, check_dependencies
 from .calibration_actions import CalibrationThread
@@ -121,6 +123,8 @@ class RelativeTools(QtCore.QObject):
             source = actions.source_for(captured[2], source_id)
             reference = actions.reference_for(captured[2])
             backend = RelativeBackend(self.session._backend)
+            if not raw_restore.ensure(self.controller, [source]):
+                return
             self._launch(captured, tr("正在读取星点配对预览…"),
                          lambda cancelled, progress: backend.images(source, reference, cancelled),
                          lambda data: self._stars_dialog(captured, backend, source, data))
@@ -176,6 +180,8 @@ class RelativeTools(QtCore.QObject):
                 binding = backend.project.binding(source["path"], reference)
                 if not stitch_meteor.current_alignment(source, binding, identity):
                     raise ValueError(tr("定位依据已变化，请重新进行星点对齐。"))
+                if not raw_restore.ensure(self.controller, [source]):
+                    raise ValueError(tr("这张照片尚未重新显影，暂时无法查看。"))
                 return source
 
             def commit(key, rows):
@@ -276,6 +282,8 @@ class RelativeTools(QtCore.QObject):
         from meteor_align.formal_meteor_export import export_pair, plan_export
         from .ui.stitch_export_dialog import StitchExportDialog
         current = self._capture()
+        if not raw_restore.ensure(self.controller, raw_jobs.kept(current[2])):
+            return
         folder = W.QFileDialog.getExistingDirectory(self.window, tr("选择正式双图保存目录"), str(current[1].parent))
         if not folder:
             return
@@ -355,6 +363,8 @@ class RelativeTools(QtCore.QObject):
             group_id = None
             if source_id:
                 group_id = actions.source_for(captured[2], source_id).get("group_id", "ungrouped")
+            if not raw_restore.ensure(self.controller, raw_jobs.align_rows(self.session, captured[2], group_id)):
+                return
             processed_ids = []
             self._launch(captured, tr("正在计算相对映射…"),
                          lambda cancelled, progress: actions.solve(self.session, captured, group_id, cancelled, progress,
@@ -384,6 +394,10 @@ class RelativeTools(QtCore.QObject):
     def preview(self, source_id, mode, title):
         try:
             captured = self._capture()
+            rows = [row for row in captured[2]["sources"]
+                    if (row.get("polygons") if mode == "all" else row["id"] == source_id)]
+            if not raw_restore.ensure(self.controller, rows):
+                return
             self._launch(captured, tr("正在读取相对映射预览…"),
                          lambda cancelled, progress: actions.preview(
                              self.session, captured, source_id, mode, cancelled, progress,
@@ -403,6 +417,8 @@ class RelativeTools(QtCore.QObject):
     def export(self):
         try:
             captured = self._capture()
+            if not raw_restore.ensure(self.controller, raw_jobs.kept(captured[2])):
+                return
             self._launch(captured, tr("正在检查相对图层输出…"),
                          lambda cancelled, progress: actions.inspect(self.session, captured, cancelled, progress),
                          lambda result: self._confirm_export(captured, result))

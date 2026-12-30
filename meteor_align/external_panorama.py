@@ -170,6 +170,15 @@ def _cameras(paths):
     return sorted(cameras.values(), key=len, reverse=True)
 
 
+def _sample(frames):
+    return [frames[index] for index in np.unique(np.linspace(0, len(frames) - 1, _LENS_SAMPLE).round().astype(int))]
+
+
+def lens_sample(paths):
+    """The frames a shared lens fit would open, so that they can be made readable first."""
+    return [path for frames in _cameras(paths) if len(frames) >= 5 for path in _sample(frames)]
+
+
 def _base_rank(record, key):
     """0: the base's EXIF names this camera. 1: EXIF cannot say but the image size agrees. 2: the rest."""
     match = camera_match(record["image"], key)
@@ -185,10 +194,10 @@ def _fit_camera(frames, catalog, hip, cancelled, progress):
     key = camera_key(frames[0])
     progress(tr("正在由多张流星照片拟合镜头模型"))
     solves = []
-    for index in np.unique(np.linspace(0, len(frames) - 1, _LENS_SAMPLE).round().astype(int)):
+    for path in _sample(frames):
         check(cancelled)
         try:
-            photo, points, _ = solve_photo(frames[index], cancelled)
+            photo, points, _ = solve_photo(path, cancelled)
         except InterruptedError:
             raise
         except (ValueError, OSError):

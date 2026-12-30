@@ -1,10 +1,12 @@
 """Select, locate and view an external common TIFF for meteor processing."""
 
 from meteor_align.i18n import tr
+import os
 from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from . import raw_restore
 from .application import calibration_actions as calibration, reference_actions as actions
 from .application.session import ProjectError
 from .backend.preparation import mapping
@@ -463,6 +465,9 @@ class ReferenceActions(QtCore.QObject):
         if captured is not None and is_raw(path):
             self.controller.import_materials([path], "base", then=lambda items: self.adopt_path(items[0]["path"]))
         elif captured is not None:
+            rows = [row for row in captured[2]["sources"] if os.path.normcase(row["path"]) == os.path.normcase(str(path))]
+            if not raw_restore.ensure(self.controller, rows):
+                return
             self._start(captured, tr("正在核对外部共同底图…"),
                         lambda cancelled: actions.inspect_image(self.session, path),
                         lambda record: self._apply(captured, record))
