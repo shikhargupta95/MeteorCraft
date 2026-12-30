@@ -17,10 +17,11 @@ LONGEST_WAIT_SECONDS = 120
 
 
 def _available_recovery_path(source: Path) -> Path:
-    candidate = source.with_name(f"{source.stem}-恢复.mcproj")
+    stem = source.stem + tr("-恢复")
+    candidate = source.with_name(f"{stem}.mcproj")
     number = 2
     while candidate.exists():
-        candidate = source.with_name(f"{source.stem}-恢复{number}.mcproj")
+        candidate = source.with_name(f"{stem}{number}.mcproj")
         number += 1
     return candidate
 
