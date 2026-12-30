@@ -1,7 +1,7 @@
 """Desktop panorama preview and its current action."""
 import re
 
-from meteor_align import raw_frames, raw_workspace
+from meteor_align import fast_geometry, raw_frames, raw_workspace
 from meteor_align.i18n import tr
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -371,6 +371,12 @@ class PanoramaPreparation(QtCore.QObject):
         self.shadow_box.clicked.connect(raw_workspace.set_fix_shadows)
         self.shadow_box.hide()
         options.addWidget(self.shadow_box)
+        self.quick_solver_box = WrappedCheckBox(tr("停用快速解算器"))
+        self.quick_solver_box.setObjectName("disableQuickSolver")
+        self.quick_solver_box.setToolTip(tr("改用 Hugin 原有解算，大型拼接会慢很多。对下一次解算生效；当前全景请点击“重置拼接…”。"))
+        self.quick_solver_box.clicked.connect(fast_geometry.set_disabled)
+        self.quick_solver_box.hide()
+        options.addWidget(self.quick_solver_box)
         self.sequence = SequenceCard()
         options.insertWidget(0, self.sequence)
         self._frame_job = None
@@ -495,6 +501,9 @@ class PanoramaPreparation(QtCore.QObject):
         self.shadow_box.setVisible(not external and count >= 2)
         self.shadow_box.setEnabled(not busy)
         self.shadow_box.setChecked(raw_workspace.fix_shadows())
+        self.quick_solver_box.setVisible(not external and count >= 2)
+        self.quick_solver_box.setEnabled(not busy)
+        self.quick_solver_box.setChecked(fast_geometry.disabled())
         show_tools = not external and count >= 2
         self.canvas_tools_bar.setVisible(show_tools)
         self.detail_toggle.setVisible(show_tools)
