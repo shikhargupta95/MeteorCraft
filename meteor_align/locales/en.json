@@ -515,6 +515,7 @@
  "原片精配": "Source-image fine matching",
 "重置拼接": "Reset stitch",
 "重置拼接…": "Reset stitch…",
+"只影响之后显影的 RAW 照片；当前照片请点击“重置拼接…”。": "Applies to raw photos developed from now on. For the current ones, click Reset stitch….",
 "正在重新显影…": "Developing again…",
 "从 RAW 重新显影，丢弃已保存的解和预览，从头拼接。": "Develop again from the raws, discard the saved solve and previews, and stitch from the start.",
 "将从 RAW 重新显影 {count} 张底图照片，丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。如果显影结果与原来不同，需要重新生成并采用底图，相关流星帧需要重新对齐。": "This develops {count} base photos again from their raws, discards the saved camera and colour solve and the previews, and stitches from the start. Your meteor decisions and exported files are kept. If a developed photo comes out different from before, the base has to be generated and adopted again, and the affected meteor frames aligned again.",

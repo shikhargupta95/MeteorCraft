@@ -109,6 +109,18 @@ class PreviewTests(Harness):
         self.assertEqual(seen, [(None, None)])  # no saved poses, colour or preview reach the new run
         self.assertIn("camera_solution", self.session.project["meteorcraft_ui"])
 
+    def test_shadow_fix_box_on_stitch_page_is_the_saved_setting(self):
+        from meteor_align import raw_workspace
+        self.run_preview()
+        box = self.window._panorama.shadow_box
+        self.addCleanup(raw_workspace.set_fix_shadows, raw_workspace.fix_shadows())
+        self.assertFalse(box.isHidden())
+        box.click()
+        self.assertEqual(raw_workspace.fix_shadows(), box.isChecked())
+        raw_workspace.set_fix_shadows(not box.isChecked())  # changed on the Settings page
+        self.stitch.refresh(self.session.project)
+        self.assertEqual(box.isChecked(), raw_workspace.fix_shadows())
+
     def test_failed_render_reports_error_and_keeps_nothing(self):
         def broken(*args, **kwargs):
             raise RuntimeError("匹配失败")

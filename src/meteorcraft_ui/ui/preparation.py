@@ -1,7 +1,7 @@
 """Desktop panorama preview and its current action."""
 import re
 
-from meteor_align import raw_frames
+from meteor_align import raw_frames, raw_workspace
 from meteor_align.i18n import tr
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -364,6 +364,13 @@ class PanoramaPreparation(QtCore.QObject):
         self.reset_button.setToolTip(tr("从 RAW 重新显影，丢弃已保存的解和预览，从头拼接。"))
         self.reset_button.hide()
         options.addWidget(self.reset_button)
+        # The same setting as in Settings, where it was too hard to find from here.
+        self.shadow_box = WrappedCheckBox(tr("自动去除暗部偏紫"))
+        self.shadow_box.setObjectName("stitchShadowFix")
+        self.shadow_box.setToolTip(tr("只影响之后显影的 RAW 照片；当前照片请点击“重置拼接…”。"))
+        self.shadow_box.clicked.connect(raw_workspace.set_fix_shadows)
+        self.shadow_box.hide()
+        options.addWidget(self.shadow_box)
         self.sequence = SequenceCard()
         options.insertWidget(0, self.sequence)
         self._frame_job = None
@@ -485,6 +492,9 @@ class PanoramaPreparation(QtCore.QObject):
         self.start.setVisible(not external and count >= 2)
         self.reset_button.setVisible(not external and count >= 2)
         self.reset_button.setEnabled(not busy)
+        self.shadow_box.setVisible(not external and count >= 2)
+        self.shadow_box.setEnabled(not busy)
+        self.shadow_box.setChecked(raw_workspace.fix_shadows())
         show_tools = not external and count >= 2
         self.canvas_tools_bar.setVisible(show_tools)
         self.detail_toggle.setVisible(show_tools)
