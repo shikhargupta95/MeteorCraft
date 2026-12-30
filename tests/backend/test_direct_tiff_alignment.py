@@ -168,7 +168,7 @@ class DirectTiffAlignmentTests(TestCase):
             parallel = panorama_matches._refine(groups, shared, lambda: None, messages.append)
         self.assertEqual(parallel, serial)
         self.assertGreater(len(serial), 0)
-        self.assertEqual(len(messages), 1)
+        self.assertEqual(len(messages), 2)  # the first pair and the final count
 
     def test_parallel_refinement_cancel_propagates_and_restores_opencv_threads(self):
         paths, groups, native = self._refine_inputs()
