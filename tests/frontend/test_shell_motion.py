@@ -17,6 +17,14 @@ from meteorcraft_ui.ui.widgets import HomeTile
 from meteorcraft_ui.ui.window import MainWindow
 
 
+def wait_until(condition, timeout_ms=3000):
+    """A fixed wait fails when painting the first frame takes longer than the wait."""
+    for _ in range(timeout_ms // 10):
+        if condition():
+            return
+        QTest.qWait(10)
+
+
 class ShellMotionTests(unittest.TestCase):
     def test_opening_lands_on_resized_home_and_reveals_real_content(self):
         prepare_qt()
@@ -64,7 +72,7 @@ class ShellMotionTests(unittest.TestCase):
                     self.assertLess(pale, bright - 35)
                     self.assertGreater(lower, upper)
                     brand._animation.resume()
-                    QTest.qWait(60)
+                    wait_until(lambda: brand._opening is None)
                     self.assertIsNone(brand._opening)
                     self.assertIsNone(title.graphicsEffect())
                     window.show_project("测试", "opening-test.mcproj", False)
@@ -103,7 +111,7 @@ class ShellMotionTests(unittest.TestCase):
                 marker = window._nav_marker
                 start = marker.y()
                 window._nav_buttons["panorama"].click()
-                QTest.qWait(32)
+                wait_until(lambda: marker.y() > start)
                 self.assertGreater(marker.y(), start)
                 self.assertGreater(marker.position.velocity, 0)
                 window._nav_buttons["ha"].click()
