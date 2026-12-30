@@ -2,6 +2,7 @@
 import json
 import os
 import threading
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +18,12 @@ from PyQt5 import QtWidgets
 
 from meteor_align import raw_frames, raw_input
 from meteorcraft_ui import raw_restore
+from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import raw_restore as raw_jobs
+from meteorcraft_ui.application.session import ProjectSession
+from meteorcraft_ui.qt_runtime import prepare_qt
+from meteorcraft_ui.ui.theme import apply_theme
+from meteorcraft_ui.ui.window import MainWindow
 from meteorcraft_ui.application.raw_restore import kept, processing_rows, releasable_rows
 from tests.backend.test_raw_input import tiny_dng
 
@@ -126,7 +132,6 @@ class RawRestoreTest(unittest.TestCase):
         self.assertEqual(answer.call_count, 2)
 
     def test_showing_an_emptied_photo_uses_the_raw_and_develops_nothing(self):
-        from meteorcraft_ui.application.session import ProjectSession
         raw_frames.hollow(self.path)
         session = ProjectSession.__new__(ProjectSession)
         session._mutex = threading.RLock()
@@ -174,6 +179,76 @@ class RawRestoreTest(unittest.TestCase):
             self.assertEqual(ids(kind, "meteor"), ["outline", "accepted"], kind)
         self.assertEqual(ids("meteor_preview", "meteor", dict(view="source", source_id="empty")), ["empty"])
         self.assertEqual([row["id"] for row in kept(session.project)], ["outline", "accepted"])
+
+
+@unittest.skipUnless(os.name == "nt", "sparse files are released through Windows")
+class EmptiedPhotoInAProjectTest(unittest.TestCase):
+    """The real controller and session: what an emptied photo may be, and may not become."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        prepare_qt()
+        apply_theme(cls.app, "dark")
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        for patcher in (patch.dict(os.environ, {"METEOR_CONFIG_HOME": str(root / "config"),
+                                                "METEOR_CACHE_ROOT": str(root / "cache")}),
+                        patch.object(raw_input, "_converter", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.raw = tiny_dng(root / "frame.dng")
+        self.path = raw_input.develop([self.raw], root / "out")[0]["path"]
+        self.full = Path(self.path).read_bytes()
+        self.session = ProjectSession(Path(__file__).resolve().parents[2])
+        self.addCleanup(self.session.close)
+        self.window = MainWindow()
+        self.addCleanup(self.window.close)
+        self.errors = []
+        self.window.show_error = lambda text: text and self.errors.append(text)
+        self.controller = ProjectController(self.session, self.window)
+        self.controller.recovery._timer.stop()
+        self.session.create("raw", root)
+
+    def add(self, purpose):
+        result = self.session.scan_materials([self.path])
+        result["items"][0]["original_path"] = str(self.raw)
+        self.session.apply_material_import(result, purpose, self.session.material_token)
+
+    def settle(self, condition=lambda: False, seconds=20):
+        end = time.time() + seconds
+        quiet = 0
+        while quiet < 30 and time.time() < end:
+            self.app.processEvents()
+            time.sleep(.01)
+            quiet = 0 if self.controller.busy else quiet + 1
+            if condition():
+                break
+
+    def test_a_photo_that_is_more_than_a_meteor_frame_is_rebuilt_when_shown(self):
+        self.add("meteor")
+        raw_frames.hollow(self.path)
+        self.controller._refresh()
+        self.settle(seconds=2)
+        self.assertTrue(raw_frames.is_hollow(self.path))  # an emptied meteor frame stays emptied
+        # As after undo, or when another project emptied a photo this one uses as its base.
+        self.session.set_material_usage(self.session.project["sources"][0]["id"], "base")
+        self.controller._refresh()
+        self.settle(lambda: not raw_frames.is_hollow(self.path))
+        self.assertEqual(Path(self.path).read_bytes(), self.full)
+
+    def test_a_missing_raw_is_reported_once(self):
+        self.add("base")
+        raw_frames.hollow(self.path)
+        self.raw.unlink()
+        for _ in range(3):
+            self.controller._refresh()
+            self.settle(seconds=2)
+        self.assertEqual(len(self.errors), 1, self.errors)
+        self.assertIn("frame.dng", self.errors[0])
 
 
 if __name__ == "__main__":
