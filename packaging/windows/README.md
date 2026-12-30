@@ -9,6 +9,8 @@
 .\.venv\Scripts\python.exe -B dist/MeteorCraft-1.2.3/recipe/make_setup.py dist/MeteorCraft-1.2.3 dist/MeteorCraft-1.2.3-windows-x64.exe
 ```
 
+冻结程序在核验通过后修改安装包内的 Hugin 与 Enblend 副本（内嵌清单加入 `activeCodePage=UTF-8`），使任意语言的路径可用；`.local` 中的原始文件不变。Windows 10 1903 之前的系统忽略该设置，行为与以前相同。源码运行时执行一次 `python meteor_align/tool_codepage.py`，即在 `.local/project-dependencies/hugin-2026-utf8` 生成同样修改过的副本并优先使用（相关测试会自动生成）；更新 Hugin 后请删除该目录重新生成。通过 `HUGIN_BIN` 或系统安装的 Hugin 不做修改。
+
 测试构建可在 `freeze.py` 后加 `--rc N`（例如 `--rc 2`）：安装包显示为 `1.2.3-rc2`，拥有独立的产品代码，会替换已安装的同版本 rc 或正式版；之后的正式版同样会替换 rc。`make_setup.py` 会自动读取清单中的 rc，无需再传参数。
 
 Beta 构建改用 `--beta N`（与 `--rc` 二选一）：安装包显示为 `1.2.3-beta1`，同样拥有独立的产品代码。MSI 只比较数字版本，因此同一版本内的 beta、rc 与正式版可以互相替换，安装器不会阻止以 beta 覆盖 rc；发布顺序（beta → rc → 正式版）由发布流程保证。

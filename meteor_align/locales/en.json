@@ -23,6 +23,7 @@
  " 选区跨越投影奇点，需调整构图": " has a selection that crosses a projection singularity; adjust the composition",
  "-全景": "-panorama",
  "-副本.mcproj": "-copy.mcproj",
+ "-恢复": "-recovered",
  "0% 保留全部星云与背景 · 50% 自动分离 · 100% 全不叠加": "0% keeps all nebula and background · 50% automatic separation · 100% overlays nothing",
  "100%（原尺寸）": "100% (original size)",
  "16 位": "16-bit",
@@ -2889,5 +2890,6 @@
  "无法写入显影结果：{v0}": "Could not write the developed photo: {v0}",
  "显影进程异常退出，未能显影此文件。": "The developing process ended unexpectedly, so this file was not developed.",
  "正在显影 RAW 照片 {v0}/{v1}": "Developing raw photos {v0}/{v1}",
- "无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。": "This file cannot be developed: it is damaged, or LibRaw does not know this format. You can try converting it to a lossless DNG without lens corrections, or export a TIFF."
+ "无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。": "This file cannot be developed: it is damaged, or LibRaw does not know this format. You can try converting it to a lossless DNG without lens corrections, or export a TIFF.",
+ "流星选区完全超出画布或映射不可靠，请检查流星范围检查.json": "The meteor selections lie entirely outside the canvas, or their mapping is unreliable. Check 流星范围检查.json."
 }

@@ -21,6 +21,7 @@ import subprocess
 import warnings
 from tempfile import TemporaryDirectory, TemporaryFile
 from time import monotonic, sleep
+from uuid import uuid4
 
 import numpy as np
 from PIL import ImageCms
@@ -34,6 +35,7 @@ from .panorama_encoding import _source_blocks, encode_panorama, lzw_tiff_bytes, 
 from .panorama_output import normalize
 from .project import signature
 from .stereo_axis import repair as _repair_stereo_axis
+from .tool_codepage import tool_encoding
 
 
 _SIDE = 1600
@@ -204,8 +206,12 @@ class _Native:
         return self._command(stage, executable, args, coordinates, progress, omp_threads)
 
     def _command(self, stage, executable, args, coordinates, progress, omp_threads):
+        program = tool(executable)
+        with _readable_projects(self.folder, args, tool_encoding(program)) as args:
+            return self._execute(stage, executable, [program, *map(str, args)], coordinates, progress, omp_threads)
+
+    def _execute(self, stage, executable, command, coordinates, progress, omp_threads):
         log = self.folder / f'{stage}.log'
-        command = [tool(executable), *map(str, args)]
         windows = os.name == 'nt'
         tree = _WindowsJob() if windows else nullcontext()
         env = {**os.environ, 'TMP': str(self.folder), 'TEMP': str(self.folder), 'TMPDIR': str(self.folder)}
@@ -293,6 +299,43 @@ def _write_straight_input(page, destination, cancelled):
         pixels._mmap.close()
 
 
+def _is_utf8(name):
+    try:
+        name.decode('utf8')
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+@contextmanager
+def _readable_projects(folder, args, encoding):
+    """Hand the tool a copy of any project whose photograph names are not in the encoding it reads.
+
+    Projects saved before the tools read UTF-8 hold ANSI code page names; the saved file is not changed.
+    """
+    args, copies = list(args), []
+    try:
+        for index, arg in enumerate(args):
+            project = Path(str(arg))
+            if project.suffix.lower() != '.pto' or not project.is_file():
+                continue  # outputs do not exist yet
+            content = project.read_bytes()
+            found = list(_PTO_IMAGE.finditer(content))
+            if all(match[2].isascii() or _is_utf8(match[2]) == (encoding == 'utf-8') for match in found):
+                continue
+            # Every name becomes absolute: the copy lies in another folder.
+            readable = _PTO_IMAGE.sub(lambda match: match[1] + _pto_image_path(project, match).as_posix()
+                                      .encode(encoding, 'replace') + match[3], content)
+            copy = folder / f'recoded-{uuid4().hex}.pto'
+            copies.append(copy)
+            copy.write_bytes(readable)
+            args[index] = copy
+        yield args
+    finally:
+        for copy in copies:
+            copy.unlink(missing_ok=True)
+
+
 @contextmanager
 def _straight_input_project(native, executable, args):
     """Bind native image readers to private straight TIFFs for this invocation."""
@@ -335,7 +378,8 @@ def _straight_input_project(native, executable, args):
             if len(_PTO_IMAGE.findall(data)) != len(inputs):
                 raise ValueError(tr('Hugin 工程与输入照片数量不一致。'))
             names = iter(inputs)
-            return _PTO_IMAGE.sub(lambda m: m[1] + next(names).as_posix().encode('utf8') + m[3], data)
+            encoding = tool_encoding(tool(executable))
+            return _PTO_IMAGE.sub(lambda m: m[1] + next(names).as_posix().encode(encoding, 'replace') + m[3], data)
 
         temporary = scratch / 'input.pto'
         temporary.write_bytes(bind(content, working))

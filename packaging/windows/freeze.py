@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -231,6 +232,10 @@ def freeze(destination, rc=None, beta=None):
     for source in (hugin / "System64").glob("*.dll"):
         copy_vendor(source, app / hugin.relative_to(REPO) / "Hugin/bin" / source.name)
         copy_vendor(source, runtime / source.name)
+    # Only the verified payload copies change: they then read paths in any language (THIRD_PARTY_NOTICES.md).
+    add_utf8 = runpy.run_path(str(SOURCE / "meteor_align/tool_codepage.py"))["add_utf8"]
+    for program in (app / hugin.relative_to(REPO) / "Hugin/bin").glob("*.exe"):
+        add_utf8(program)
     ico = destination / "recipe/MeteorCraft.ico"
     render_windows_icon(app / "src/meteorcraft_ui/assets/meteorcraft-icon.svg", ico)
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
