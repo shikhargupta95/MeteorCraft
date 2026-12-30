@@ -10,8 +10,8 @@ from . import storage
 from .i18n import tr
 from .project import save_project
 
-# Kept free on the drive after the photos are written.
-RESERVE = 256 * storage.MIB
+# Kept free after writing: on the Windows drive, stitching work and the page file need room too.
+RESERVE = 2048 * storage.MIB
 ADOBE_EXE = "Adobe DNG Converter.exe"
 
 
