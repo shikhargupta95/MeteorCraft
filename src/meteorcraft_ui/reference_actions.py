@@ -11,6 +11,7 @@ from .backend.preparation import mapping
 from .calibration_actions import CalibrationThread
 from .ui.item_hover import HoverMenu
 from .ui.last_folder import SOURCE, remember, start_folder
+from .ui.materials import is_raw, photo_filters, prefer_tiff
 from .ui.panorama import PanoramaCanvas
 
 
@@ -42,7 +43,7 @@ class ReferenceActions(QtCore.QObject):
         panorama.external_import.clicked.connect(self.choose_reference)
         panorama.export_base.clicked.connect(lambda: self.export_output("base_tif"))
         panorama.sequence.use_frame.connect(self.adopt_path)
-        self.window.base_file_dropped.connect(self.adopt_path)
+        self.window.base_file_dropped.connect(self.drop_base)
         panorama.sequence.add_requested.connect(lambda: self.window.import_materials_requested.emit("meteor"))
         self.align = self.menu.addAction(tr("重新进行星点对齐"), lambda: controller.relative_tools.solve(None))
         self.model = self.menu.addAction(tr("导入共同底图天球模型…"), self.choose_model)
@@ -420,12 +421,10 @@ class ReferenceActions(QtCore.QObject):
         if captured is None:
             return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self.window, tr("选择底图 TIFF（全景或单张照片）"), start_folder(SOURCE, captured[1].parent), "TIFF (*.tif *.tiff)")
+            self.window, tr("选择底图照片（全景或单张照片）"), start_folder(SOURCE, captured[1].parent), photo_filters())
         if path:
             remember(SOURCE, path)
-            self._start(captured, tr("正在核对外部共同底图…"),
-                        lambda cancelled: actions.inspect_image(self.session, path),
-                        lambda record: self._apply(captured, record))
+            self.adopt_path(path)
 
     def export_output(self, key):
         """Open the export page with one base or Hα output ticked."""
@@ -462,10 +461,19 @@ class ReferenceActions(QtCore.QObject):
     def adopt_path(self, path):
         """Use one photo or panorama as the base, without a file dialog."""
         captured = self._capture()
-        if captured is not None:
+        if captured is not None and is_raw(path):
+            self.controller.import_materials([path], "base", then=lambda items: self.adopt_path(items[0]["path"]))
+        elif captured is not None:
             self._start(captured, tr("正在核对外部共同底图…"),
                         lambda cancelled: actions.inspect_image(self.session, path),
                         lambda record: self._apply(captured, record))
+
+    def drop_base(self, paths):
+        """One dropped photo: a raw beside its TIFF arrives as both."""
+        kept, skipped = prefer_tiff(paths)
+        self.adopt_path(kept[0])
+        if skipped:
+            self.controller._show_import_issues(skipped)
 
     def choose_model(self):
         captured = self._capture()

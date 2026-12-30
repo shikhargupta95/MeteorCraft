@@ -16,7 +16,7 @@ from .frameless import NativeFrame, WindowControls
 from .ha import HaPage
 from .home_motion import HomeBrand
 from .import_dialog import ImportMaterialsDialog
-from .materials import MaterialsPage, _can_preview_drop, _collect_dropped_tiffs
+from .materials import MaterialsPage, _can_preview_drop, _collect_dropped_tiffs, prefer_tiff
 from .navigation_motion import ChromeTransition, NavigationMarker
 from .meteors import MeteorPage
 from .preparation import PanoramaPreparation
@@ -74,7 +74,7 @@ class MainWindow(QMainWindow):
     export_navigation_requested = pyqtSignal(str)
     photo_action_requested = pyqtSignal(str, str, str)  # name, purpose, source id
     sequence_requested = pyqtSignal()
-    base_file_dropped = pyqtSignal(str)
+    base_file_dropped = pyqtSignal(list)
     sequence_files_requested = pyqtSignal(list)
     base_mode_requested = pyqtSignal()
     tasks_requested = pyqtSignal()
@@ -467,7 +467,7 @@ class MainWindow(QMainWindow):
         files = _collect_dropped_tiffs(paths)
         if not files:
             event.ignore()
-            self.show_error(tr("仅支持导入 .tif / .tiff 照片。"))
+            self.show_error(tr("仅支持导入 TIFF 或 RAW 照片。"))
             return
 
         event.setDropAction(Qt.CopyAction)
@@ -477,8 +477,8 @@ class MainWindow(QMainWindow):
             self.sequence_files_requested.emit(files)
             return
         if self._current_page == "panorama":  # one finished photo is the base; several are stitched
-            if len(files) == 1 and not self._panorama.photos.count():
-                self.base_file_dropped.emit(files[0])
+            if len(prefer_tiff(files)[0]) == 1 and not self._panorama.photos.count():
+                self.base_file_dropped.emit(files)
             else:
                 self.import_material_files_requested.emit(files, "base")
             return
@@ -616,7 +616,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(actions)
 
         layout.addSpacing(24)
-        foot = label(tr("支持 8／16 位 RGB TIFF · 原片只读"), "homeFoot")
+        foot = label(tr("支持相机 RAW 与 8／16 位 RGB TIFF · 原片只读"), "homeFoot")
         layout.addWidget(foot, 0, Qt.AlignHCenter)
         icon.bind_content(title, subtitle, new, open_project, foot)
         layout.addStretch(1)

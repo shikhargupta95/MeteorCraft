@@ -19,6 +19,8 @@ from .ui.theme import apply_theme
 from .ui.appearance import saved_theme
 from .ui.last_folder import PROJECT, SOURCE, remember, start_folder
 from .ui.frames_prompt import MeteorFramesDialog
+from .ui import working_folder
+from .ui.materials import is_raw, photo_filters, prefer_tiff
 from .ui.window import MainWindow, _collect_dropped_tiffs
 from .ui.language import create_application
 from .processing import ProcessingController
@@ -68,7 +70,7 @@ class ProjectController(QtCore.QObject):
         window._ha.import_requested.connect(lambda paths: self.import_materials(paths, "ha"))
         window._ha.state_changed.connect(self._save_ha_state)
         window.import_materials_requested.connect(self.choose_materials)
-        window.import_material_files_requested.connect(self.import_materials)
+        window.import_material_files_requested.connect(self._import_dropped)
         window.cancel_import_requested.connect(self.cancel_import)
         window.material_enabled_requested.connect(self.set_material_enabled)
         window.material_usage_requested.connect(self.set_material_usage)
@@ -239,7 +241,7 @@ class ProjectController(QtCore.QObject):
             return
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
             self.window, {"base": tr("导入底图照片"), "ha": tr("导入 Hα 照片"), "meteor": tr("导入流星照片")}[purpose],
-            start_folder(SOURCE, self.session.path.parent), tr("TIFF 照片 (*.tif *.tiff)"),
+            start_folder(SOURCE, self.session.path.parent), photo_filters(),
         )
         if paths:
             remember(SOURCE, paths[0])
@@ -256,13 +258,14 @@ class ProjectController(QtCore.QObject):
         if files:
             self.start_sequence(files)
         else:
-            self.window.show_error(tr("仅支持导入 .tif / .tiff 照片。"))
+            self.window.show_error(tr("仅支持导入 TIFF 或 RAW 照片。"))
 
     @QtCore.pyqtSlot(list)
     def start_sequence(self, files) -> None:
         """Every frame is a meteor frame; the middle one also becomes the base."""
-        ordered = sorted((str(path) for path in files), key=lambda path: (Path(path).name.lower(), path))
-        if self.import_materials(ordered, "meteor"):
+        kept, skipped = prefer_tiff([str(path) for path in files])
+        ordered = sorted(kept, key=lambda path: (Path(path).name.lower(), path))
+        if self.import_materials(ordered, "meteor", skipped=skipped):
             self._sequence = ordered
 
     @QtCore.pyqtSlot()
@@ -281,20 +284,40 @@ class ProjectController(QtCore.QObject):
         self._refresh()
 
     def _adopt_sequence_base(self, ordered) -> None:
-        known = {os.path.normcase(row["path"]) for row in (self.session.project or {}).get("sources", [])}
-        frames = [path for path in ordered if os.path.normcase(path) in known]
+        known = {}
+        for row in (self.session.project or {}).get("sources", []):
+            for key in ("path", "original_path"):  # a chosen raw is in the project as its developed TIFF
+                if row.get(key):
+                    known[os.path.normcase(row[key])] = row["path"]
+        chosen = (os.path.normcase(str(Path(path).resolve())) for path in ordered)
+        frames = [known[path] for path in chosen if path in known]
         if not frames:
             return
         self._set_workflow("sequence")
         self.window._navigate("panorama")
         self.reference_actions.adopt_path(frames[len(frames) // 2])
 
-    def import_materials(self, paths, purpose: str) -> bool:
+    @QtCore.pyqtSlot(list, str)
+    def _import_dropped(self, paths, purpose: str) -> None:
+        kept, skipped = prefer_tiff(paths)
+        self.import_materials(kept, purpose, skipped=skipped)
+
+    def import_materials(self, paths, purpose: str, *, skipped=(), then=None) -> bool:
+        """Scan `paths` in the background, developing any raws first.
+
+        `then(items)` takes the scanned photos instead of adding them to the project.
+        """
         if self.busy or self.session.path is None or not paths:
             return False
         if purpose not in ("base", "ha", "meteor"):
             self.window.show_error(tr("请选择素材用途。"))
             return False
+        folder = None
+        if any(map(is_raw, paths)):
+            token = self.session.material_token
+            folder = working_folder.ensure_working_folder(self.window)
+            if folder is None or self.busy or self.session.material_token is not token:
+                return False
         try:
             self.tasks.begin("import")
         except Exception as error:
@@ -302,15 +325,31 @@ class ProjectController(QtCore.QObject):
             return False
         self.busy = True
         worker = MaterialScanThread(
-            self.session, paths, purpose, self.session.material_token, self,
+            self.session, paths, purpose, self.session.material_token, self, folder=folder, skipped=skipped,
         )
         self._import_thread = worker
+        self._import_then = then
+        worker.space_requested.connect(self._confirm_raw_space)
         worker.progress.connect(self._import_progress)
         worker.finished.connect(self._import_finished)
-        self.window.set_import_state(True, 0, len(worker.paths), tr("正在检查 TIFF 素材…"))
+        self.window.set_import_state(
+            True, 0, len(worker.paths), tr("正在读取 RAW 原片") if folder else tr("正在检查 TIFF 素材…"))
         self.window.show_error("")
         worker.start()
         return True
+
+    @QtCore.pyqtSlot(object, object)
+    def _confirm_raw_space(self, count, required) -> None:
+        worker = self.sender()
+        confirmed = False
+        try:
+            confirmed = working_folder.confirm_space(self.window, count, required, worker.folder)
+        except (OSError, ValueError) as error:
+            self.window.show_error(str(error))
+        finally:
+            if not confirmed:
+                worker.cancelled.set()
+            worker.space_answered.set()
 
     @QtCore.pyqtSlot(int, int, str)
     def _import_progress(self, done: int, total: int, message: str) -> None:
@@ -342,6 +381,7 @@ class ProjectController(QtCore.QObject):
         self._import_thread = None
         self.busy = False
         sequence, self._sequence = self._sequence, None
+        then, self._import_then = self._import_then, None
         message = tr("导入已取消，本批次未加入工程。")
         issues = []
         applied = False
@@ -352,6 +392,11 @@ class ProjectController(QtCore.QObject):
                 pass
             elif worker.error:
                 raise ProjectError(worker.error)
+            elif then is not None:
+                if worker.token is self.session.material_token:
+                    issues = worker.result["issues"]
+                    state = "completed" if worker.result["items"] else "failed"
+                    message = tr("RAW 原片已显影。") if state == "completed" else tr("RAW 原片无法使用，工程未改动。")
             else:
                 report = self.session.apply_material_import(
                     worker.result, worker.purpose, worker.token,
@@ -377,6 +422,8 @@ class ProjectController(QtCore.QObject):
             self.window._materials.import_completed(worker.purpose, affected_ids)
         if issues:
             self._show_import_issues(issues)
+        if then is not None and state == "completed":
+            QtCore.QTimer.singleShot(0, lambda: then(worker.result["items"]))
         if sequence and state == "completed":
             QtCore.QTimer.singleShot(0, lambda: self._adopt_sequence_base(sequence))
         elif (state == "completed" and affected_ids and worker.purpose == "meteor"
@@ -527,9 +574,12 @@ class ProjectController(QtCore.QObject):
         if source is None:
             return
         name = Path(source["path"]).name
+        start = Path(source["path"]).parent
+        raw = source.get("original_path")
+        if not Path(source["path"]).is_file() and raw and is_raw(raw) and Path(raw).is_file():
+            start = Path(raw)  # preselected, so confirming develops the missing TIFF again
         target, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self.window, tr("选择移动后的原照片"), str(Path(source["path"]).parent),
-            tr("TIFF 照片 (*.tif *.tiff)"),
+            self.window, tr("选择移动后的原照片"), str(start), photo_filters(),
         )
         if not target:
             return
@@ -540,11 +590,35 @@ class ProjectController(QtCore.QObject):
         )
         if answer != QtWidgets.QMessageBox.Yes or self.busy:
             return
+        if is_raw(target):
+            self._relink_raw(source, target)
+            return
         try:
             if self.session.relink_material(source_id, target):
                 self._refresh()
         except ProjectError as error:
             self.window.show_error(str(error))
+
+    def _relink_raw(self, source, raw) -> None:
+        previous = Path(source["path"])
+        try:
+            before = self.session._backend.signature(previous)[1:] if previous.is_file() else None
+        except (OSError, ValueError) as error:
+            self.window.show_error(str(error))
+            return
+
+        def bind(items):
+            item = items[0]
+            try:
+                if self.session.relink_material(
+                        source["id"], item["path"], original_path=item["original_path"],
+                        regenerated=self.session._backend.signature(item["path"])[1:] != before):
+                    self._refresh()
+            except (OSError, ValueError, ProjectError) as error:
+                self.window.show_error(str(error))
+
+        purpose = source.get("usage") if source.get("usage") in ("ha", "meteor") else "base"
+        self.import_materials([raw], purpose, then=bind)
 
     @QtCore.pyqtSlot(str, str, str)
     def photo_action(self, name: str, purpose: str, source_id: str) -> None:
@@ -745,7 +819,8 @@ class ProjectController(QtCore.QObject):
         remember(SOURCE, folder)
         files = _collect_dropped_tiffs([Path(folder)]) if folder else []
         if files:
-            self.import_materials(files, "meteor")
+            kept, skipped = prefer_tiff(files)
+            self.import_materials(kept, "meteor", skipped=skipped)
 
     @QtCore.pyqtSlot()
     def return_home(self) -> None:

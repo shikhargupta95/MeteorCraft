@@ -42,7 +42,7 @@ FRAME_STATES = {
 FAILURES = {"read": tr("读取失败"), "locate": tr("定位失败"), "detect": tr("检测失败")}
 PREVIEW_TERMINALS = ("failed", "stale", "blocked", "cancelled", "canceled")
 PANORAMA_LINK = tr("前往全景底图")
-PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。")
+PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片（TIFF 或 RAW）作为底图。")
 
 
 def _review_frames(value):
