@@ -7,7 +7,10 @@ from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import QComboBox, QVBoxLayout, QWidget
 
 from meteor_align.i18n import tr
+from .checklist import PhotoTree
 from .materials import detail_group
+from .meteor_lists import frame_folders, frame_rows
+from .photo_card import PhotoTools
 from .widgets import WrappedButton, label, set_action_height
 
 SKY_DEGREES_PER_HOUR = 15.04
@@ -15,7 +18,6 @@ SKY_DEGREES_PER_HOUR = 15.04
 
 class SequenceCard(QWidget):
     use_frame = pyqtSignal(str)
-    add_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,21 +41,22 @@ class SequenceCard(QWidget):
         self.coverage = label(role="caption", wrap=True)
         layout.addWidget(self.coverage)
         self.use = WrappedButton(tr("用所选帧作底图"))
-        self.add = WrappedButton(tr("添加序列帧…"))
-        for button in (self.use, self.add):
-            set_action_height(button)
-            layout.addWidget(button)
+        set_action_height(self.use)
+        layout.addWidget(self.use)
+        self.photos = PhotoTree(tr("流星照片"))
+        layout.addWidget(self.photos)
+        self.tools = PhotoTools(layout, self.photos, "meteor", tr("添加序列帧…"))
         self.frames.currentIndexChanged.connect(self._describe)
         self.use.clicked.connect(lambda: self.use_frame.emit(self.frames.currentData()))
-        self.add.clicked.connect(self.add_requested.emit)
         self._paths, self._base, self._busy, self._times = [], "", False, {}
         self.hide()
 
     def set_project(self, project):
         metadata = project.get("meteorcraft_ui")
         sequence = isinstance(metadata, dict) and metadata.get("workflow") == "sequence"
-        paths = sorted((s["path"] for s in project.get("sources", ())
-                        if s.get("usage") in ("meteor", "both")), key=lambda p: Path(p).name.lower()) if sequence else []
+        photos = {s["id"]: s for s in project.get("sources", ()) if s.get("usage") in ("meteor", "both")} if sequence else {}
+        paths = sorted((s["path"] for s in photos.values()), key=lambda p: Path(p).name.lower())
+        self.photos.set_rows(frame_rows(photos), frame_folders(photos))
         base = os.path.normcase(str(project.get("reference") or ""))
         if paths != self._paths or base != self._base:
             self._paths, self._base = paths, base
@@ -97,12 +100,12 @@ class SequenceCard(QWidget):
 
     def set_busy(self, busy):
         self._busy = busy
+        self.tools.set_busy(busy)
         self._enable()
 
     def _enable(self):
         path = self.frames.currentData()
         self.use.setEnabled(not self._busy and bool(path) and os.path.normcase(path) != self._base)
-        self.add.setEnabled(not self._busy)
         self.frames.setEnabled(not self._busy)
 
     def _time(self, path):

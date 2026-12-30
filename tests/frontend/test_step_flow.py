@@ -288,6 +288,18 @@ class StepFlowTests(unittest.TestCase):
         self.session.history_step()
         self.assertEqual([s["id"] for s in self.session.project["sources"]], ids)
 
+    def test_sequence_frames_can_be_removed_on_the_base_step(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        card = self.window._panorama.sequence
+        self.assertEqual((card.photos.count(), card.frames.count()), (len(self.files), len(self.files)))
+        card.photos.topLevelItem(0).child(0).setSelected(True)
+        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes):
+            card.tools.remove_selected()
+        self.assertEqual((card.photos.count(), card.frames.count()), (len(self.files) - 1, len(self.files) - 1))
+        card.photos.topLevelItem(0).child(0).setCheckState(0, QtCore.Qt.Unchecked)
+        self.assertEqual([s["meteor_enabled"] for s in self.session.project["sources"]].count(False), 1)
+
     def test_export_base_writes_the_base_only_with_accepted_meteors(self):
         self.controller.start_sequence(self.files)
         self.wait()

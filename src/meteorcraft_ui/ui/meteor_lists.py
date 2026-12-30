@@ -139,6 +139,10 @@ def frame_rows(sources):
     return rows
 
 
+def frame_folders(sources):
+    return {key: str(PureWindowsPath(source.get("path", "")).parent) for key, source in sources.items()}
+
+
 class MeteorLists(QWidget):
     candidate_toggled = pyqtSignal(str, str, bool)
     frame_toggled = pyqtSignal(str, bool)
@@ -196,8 +200,6 @@ class MeteorLists(QWidget):
         for checklist in (self.candidates, self.not_meteors):
             checklist.toggled.connect(lambda key, checked: self.candidate_toggled.emit(*key.split("\n", 1), checked))
         self.frames.toggled.connect(self.frame_toggled)
-        self.frames.folder_toggled.connect(
-            lambda ids, on: self.frame_tools.action.emit("tick" if on else "untick", "meteor", ids))
         self.retry.clicked.connect(self.retry_requested)
 
     def refresh(self, selected, photos, radiant):
@@ -222,7 +224,6 @@ class MeteorLists(QWidget):
         self.use_antipode.setVisible(bool(record.get("antipode")))
         self.automatic.setVisible(bool(record.get("user")))
         self.radiant_card.setVisible(bool(rows or others or radiant))
-        self.frames.set_rows(frame_rows(photos), {
-            key: str(PureWindowsPath(source.get("path", "")).parent) for key, source in photos.items()})
+        self.frames.set_rows(frame_rows(photos), frame_folders(photos))
         self.frames_card.setVisible(bool(photos))
         self.retry.setVisible(any(_failed(source) for source in selected.values()))
