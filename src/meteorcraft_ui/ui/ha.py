@@ -11,17 +11,19 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
-    QPushButton, QSizePolicy, QShortcut, QSlider, QSpinBox, QStackedWidget,
+    QMessageBox, QPushButton, QSizePolicy, QShortcut, QSlider, QSpinBox, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
 from . import ha_jobs
+from .checklist import CheckList
 from .ha_strip import HaStrip
 from .last_folder import SOURCE, remember, start_folder
 from .materials import detail_group, photo_filters
 from .motion import highlight, reduced_motion, reveal
 from .ha_view import HaCanvas, ManualPairsDialog, image_point, qimage
 from .panorama import CanvasZoomBar, ResetLabel
+from .photo_card import PhotoTools
 from .theme import TOKENS
 from .widgets import CanvasEmptyState, CanvasStage, PhotoStepper, frame, label, scroll_area, set_action_height
 from .workflow_motion import EmptyPreviewExit
@@ -524,17 +526,20 @@ class HaPage(QWidget):
         groups = QVBoxLayout(content)
         groups.setContentsMargins(0, 0, 0, 0)
         groups.setSpacing(8)
+        card, box = detail_group(tr("Hα 照片"))
+        groups.addWidget(card)
+        self.photos = CheckList(tr("Hα 照片"), selectable=True)
+        self.photos.toggled.connect(lambda path, on: self._include_layers([path], on))
+        box.addWidget(self.photos)
+        self.photo_tools = PhotoTools(box, self.photos, "ha", tr("导入 Hα 照片"))
+        self.photo_tools.action.connect(self._photo_action)
         card, box = detail_group(tr("配准与核验"))
         groups.addWidget(card)
         self.include_photo = QCheckBox(tr("参与合成叠加"))
         self.include_photo.toggled.connect(self._toggle_include)
         box.addWidget(self.include_photo)
-        actions = QHBoxLayout()
         self.identity_button = self._button(tr("标为已配准"), self._set_identity)
-        self.remove_button = self._button(tr("移出当前片"), self._remove_layer)
-        actions.addWidget(self.identity_button)
-        actions.addWidget(self.remove_button)
-        box.addLayout(actions)
+        box.addWidget(self.identity_button)
         self.register_button = self._button(tr("处理所有待配准素材"), self._register_pending)
         self.manual_button = self._button(MANUAL_LINK, self._manual)
         box.addWidget(self.register_button)
@@ -785,6 +790,11 @@ class HaPage(QWidget):
         self.strip.setEnabled(enabled)
         if single or not layers:
             self.strip.sync_layers(layers, self._photo_index, lambda row: self._status_of(row, base_current))
+        statuses = [self._status_of(row, base_current) for row in layers]
+        self.photos.set_rows([(row["path"], Path(row["path"]).name, row["include"],
+                               "warning" if status in ("处理失败", "文件已变化") else "neutral",
+                               f"{tr(status)}\n{row['path']}") for row, status in zip(layers, statuses)])
+        self.photo_tools.set_busy(not enabled)
         self.stepper.setVisible(single)
         if single:
             self.stepper.set_photo(self._photo_index, len(layers), Path(current["path"]).name,
@@ -812,7 +822,7 @@ class HaPage(QWidget):
         self.base_label.setText(base_text)
         self.base_label.setToolTip(base.get("path", base_text) if base else "")
         self.add_button.setEnabled(enabled)
-        for control in (self.include_photo, self.remove_button, self.identity_button):
+        for control in (self.include_photo, self.identity_button):
             control.setEnabled(enabled and bool(current))
         with QSignalBlocker(self.include_photo):
             self.include_photo.setChecked(bool(current and current["include"]))
@@ -999,12 +1009,29 @@ class HaPage(QWidget):
             self._message(tr("已加入或更新 {updated} 张 Hα 素材。", updated=updated))
             self._photo_changed()
 
-    def _remove_layer(self):
-        layer = self._state["layers"].pop(self._photo_index)
-        self._photo_index = min(self._photo_index, max(0, len(self._state["layers"]) - 1))
+    def _photo_action(self, name, _, paths):
+        if name == "add":
+            self._add_layers()
+        elif name == "remove":
+            self._remove_layers(paths)
+        else:
+            self._include_layers(paths, name == "tick")
+
+    def _remove_layers(self, paths):
+        names = "\n".join(Path(path).name for path in paths[:10]) + ("\n…" if len(paths) > 10 else "")
+        answer = QMessageBox.question(
+            self, tr("移出所选素材"),
+            tr("移出所选 {count} 张 Hα 照片？磁盘原片保持不变。\n\n{names}", count=len(paths), names=names),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes or self.busy:
+            return
+        layers, gone = self._state["layers"], set(paths)
+        before = sum(row["path"] not in gone for row in layers[:self._photo_index])
+        self._state["layers"] = [row for row in layers if row["path"] not in gone]
+        self._photo_index = min(before, max(0, len(self._state["layers"]) - 1))
         self._invalidate_preview_cache()
         self._persist()
-        self._message(tr("已移出 {v0}。", v0=Path(layer['path']).name))
+        self._message(tr("已移出 {count} 张 Hα 照片。", count=len(paths)))
         self._photo_changed()
 
     def _set_identity(self):
@@ -1029,9 +1056,14 @@ class HaPage(QWidget):
         self._set_include(self._state["layers"][self.strip.row(item)], item.checkState() == Qt.Checked)
 
     def _set_include(self, layer, checked):
-        if layer["include"] == checked:
+        self._include_layers([layer["path"]], checked)
+
+    def _include_layers(self, paths, checked):
+        changed = [row for row in self._state["layers"] if row["path"] in paths and row["include"] != checked]
+        if not changed:
             return
-        layer["include"] = checked
+        for layer in changed:
+            layer["include"] = checked
         self._invalidate_preview_cache()
         self._refresh_controls()
         self._persist()

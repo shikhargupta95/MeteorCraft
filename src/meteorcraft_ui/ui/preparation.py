@@ -363,7 +363,7 @@ class PanoramaPreparation(QtCore.QObject):
         self.sequence.frames.currentIndexChanged.connect(lambda _: self._preview_frame())
         self.photos_card, photos_layout = detail_group(tr("拼接全景"))
         options.addWidget(self.photos_card)
-        self.photos = CheckList(tr("参与照片"))
+        self.photos = CheckList(tr("参与照片"), selectable=True)
         photos_layout.addWidget(self.photos)
         self.photo_tools = PhotoTools(photos_layout, self.photos, "base", tr("添加底图照片…"))
         self.empty_stitch.clicked.connect(self.photo_tools.add.click)

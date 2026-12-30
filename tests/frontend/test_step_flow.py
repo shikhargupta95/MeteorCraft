@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import tifffile
-from PyQt5 import QtCore, QtGui, QtTest
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 from PyQt5.QtCore import QCoreApplication, QEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog
@@ -247,7 +247,7 @@ class StepFlowTests(unittest.TestCase):
             return {s["id"]: s["usage"] for s in self.session.project["sources"]}
 
         def choose(tools, source_id, text):
-            action = next(a for a in tools.menu_for(source_id).actions() if a.text() == text)
+            action = next(a for a in tools.menu_for([source_id]).actions() if a.text() == text)
             action.trigger()
 
         source_id = next(iter(usage()))
@@ -257,6 +257,48 @@ class StepFlowTests(unittest.TestCase):
         choose(self.window._panorama.photo_tools, source_id, "改作流星照片")
         self.assertEqual(usage()[source_id], "meteor")
         self.assertEqual(self.window._panorama.photos.count(), 0)
+
+    def test_a_selection_is_unticked_and_removed_as_one_undo_step_each(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        self.window._navigate("meteors")
+        frames, tools = self.window._meteors.inspector.lists.frames, self.window._meteors.inspector.lists.frame_tools
+
+        def act(text):
+            next(a for a in tools.menu_for(frames.selected_keys()).actions() if a.text() == text).trigger()
+
+        ids = [s["id"] for s in self.session.project["sources"]]
+        frames.topLevelItem(0).setSelected(True)
+        self.assertEqual(frames.selected_keys(), ids)
+        frames.topLevelItem(0).child(0).setSelected(False)
+        act(f"取消勾选所选 {len(ids) - 1} 张")
+        self.assertEqual(frames.states(), {key: key == ids[0] for key in ids})
+        self.session.history_step()
+        self.controller._refresh()
+        self.assertEqual(frames.states(), dict.fromkeys(ids, True))
+        frames.topLevelItem(0).setCheckState(0, QtCore.Qt.Unchecked)  # the folder's own box
+        self.assertEqual(frames.states(), dict.fromkeys(ids, False))
+        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.No):
+            tools.remove_selected()
+        self.assertEqual(frames.count(), len(ids))
+        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes):
+            tools.remove_selected()
+        self.assertEqual([s["id"] for s in self.session.project["sources"]], ids[:1])
+        self.assertTrue(all(Path(path).exists() for path in self.files))
+        self.session.history_step()
+        self.assertEqual([s["id"] for s in self.session.project["sources"]], ids)
+
+    def test_sequence_frames_can_be_removed_on_the_base_step(self):
+        self.controller.start_sequence(self.files)
+        self.wait()
+        card = self.window._panorama.sequence
+        self.assertEqual((card.photos.count(), card.frames.count()), (len(self.files), len(self.files)))
+        card.photos.topLevelItem(0).child(0).setSelected(True)
+        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes):
+            card.tools.remove_selected()
+        self.assertEqual((card.photos.count(), card.frames.count()), (len(self.files) - 1, len(self.files) - 1))
+        card.photos.topLevelItem(0).child(0).setCheckState(0, QtCore.Qt.Unchecked)
+        self.assertEqual([s["meteor_enabled"] for s in self.session.project["sources"]].count(False), 1)
 
     def test_export_base_writes_the_base_only_with_accepted_meteors(self):
         self.controller.start_sequence(self.files)

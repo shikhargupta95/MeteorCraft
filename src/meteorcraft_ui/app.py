@@ -23,6 +23,7 @@ from .ui.frames_prompt import MeteorFramesDialog
 from .ui import working_folder
 from .ui.materials import is_raw, photo_filters, prefer_tiff
 from .ui.window import MainWindow, _collect_dropped_tiffs
+from .ui.working_folder import offer_working_folder
 from .ui.language import create_application
 from .processing import ProcessingController
 from .meteors import MeteorController
@@ -465,10 +466,13 @@ class ProjectController(QtCore.QObject):
 
     @QtCore.pyqtSlot(str, str, bool)
     def set_material_enabled(self, source_id: str, purpose: str, enabled: bool) -> None:
+        self.set_materials_enabled([source_id], purpose, enabled)
+
+    def set_materials_enabled(self, source_ids, purpose, enabled) -> None:
         if self.busy:
             return
         try:
-            self.session.set_material_enabled(source_id, purpose, enabled)
+            self.session.set_materials_enabled(source_ids, purpose, enabled)
             self._refresh()
         except ProjectError as error:
             self.window.show_error(str(error))
@@ -624,14 +628,17 @@ class ProjectController(QtCore.QObject):
         purpose = source.get("usage") if source.get("usage") in ("ha", "meteor") else "base"
         self.import_materials([raw], purpose, then=bind)
 
-    @QtCore.pyqtSlot(str, str, str)
-    def photo_action(self, name: str, purpose: str, source_id: str) -> None:
+    @QtCore.pyqtSlot(str, str, list)
+    def photo_action(self, name: str, purpose: str, source_ids: list) -> None:
+        source_id = source_ids[0] if source_ids else ""
         if name == "add":
             self.choose_materials(purpose)
         elif name == "usage":
             self.set_material_usage(source_id, "meteor" if purpose == "base" else "base")
         elif name == "remove":
-            self.remove_photos([source_id], purpose)
+            self.remove_photos(source_ids, purpose)
+        elif name in ("tick", "untick"):
+            self.set_materials_enabled(source_ids, purpose, name == "tick")
         elif name == "relink":
             self.relink_photo(source_id)
         elif name == "review":
@@ -876,4 +883,6 @@ def run(session: ProjectSession, project: Path | None = None) -> int:
     reopen = Reopen(controller)
     if reopen.crashed or project is not None:
         QtCore.QTimer.singleShot(0, lambda: reopen.start() or project is None or controller.open_project(project))
+    else:
+        QtCore.QTimer.singleShot(0, lambda: offer_working_folder(window))
     return app.exec_()

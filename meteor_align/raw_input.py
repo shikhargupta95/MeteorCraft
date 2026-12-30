@@ -1,34 +1,397 @@
-"""Develop camera raw files into the TIFF photos the rest of the app reads."""
+"""Develop camera raw files into the TIFF photos the rest of the app reads.
+
+LibRaw develops everything, in worker processes. A file it cannot decode (Nikon High Efficiency NEF) is first
+converted to a temporary lossless DNG by Adobe DNG Converter, when the user has one.
+No lens correction is applied. Every frame gets the same treatment: camera white balance, no auto brightness.
+"""
+import hashlib
+import io
+import json
+import logging
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import threading
+from contextlib import suppress
+from pathlib import Path
+
+from .i18n import tr
 
 RAW_SUFFIXES = frozenset((".nef", ".cr2", ".cr3", ".arw", ".dng"))
+# The TIFF Software tag: an editor that re-exports the photo replaces it, so it marks uncorrected pixels.
+SOFTWARE_PREFIX = "MeteorCraft raw develop"
+# Raise the number when the pixels of a developed TIFF would change.
+SOFTWARE = SOFTWARE_PREFIX + " 1"
+_BYTES_PER_PIXEL = 32  # measured peak of one worker: 23 per pixel developing, plus the crop and rotate copy
+_CONVERSIONS = 4       # parallel Adobe conversions; 1 in 80 then ends without a DNG, so each gets a second try
+_CONVERT_SECONDS = 300
+_UNSUPPORTED_NEF = (13, 14)  # Nikon High Efficiency and High Efficiency*
+_threads = 1
 
 
 def is_raw(path):
     """By file name only."""
-    raise NotImplementedError
+    return Path(path).suffix.lower() in RAW_SUFFIXES
+
+
+def _converter():
+    try:
+        from .raw_workspace import adobe_converter
+    except ImportError:
+        return None
+    return adobe_converter()
+
+
+def _ifd(stream, offset=None, group=None):
+    """One directory of a TIFF structure; IFD0 by default. Offsets are relative to the stream's start."""
+    from PIL.TiffImagePlugin import ImageFileDirectory_v2
+
+    stream.seek(0)
+    directory = ImageFileDirectory_v2(stream.read(8), group=group)
+    stream.seek(directory.next if offset is None else offset)
+    directory.load(stream)
+    return directory
+
+
+def _boxes(data):
+    """(type, payload) of the ISO media boxes in `data`."""
+    at = 0
+    while at + 8 <= len(data):
+        size, kind, head = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8], 8
+        if size == 1:
+            size, head = int.from_bytes(data[at + 8:at + 16], "big"), 16
+        if size < head:
+            return
+        yield kind, data[at + head:at + size]
+        at += size
+
+
+def _cr3_blocks(stream):
+    """Canon CR3 keeps IFD0 in box CMT1 and the Exif IFD in CMT2, each a small TIFF of its own."""
+    stream.seek(0)
+    while len(header := stream.read(8)) == 8:
+        size, kind, head = int.from_bytes(header[:4], "big"), header[4:], 8
+        if size == 1:
+            size, head = int.from_bytes(stream.read(8), "big"), 16
+        if size < head:
+            break
+        if kind != b"moov":
+            stream.seek(size - head, 1)
+            continue
+        for kind, payload in _boxes(stream.read(size - head)):
+            if kind == b"uuid":
+                return dict(_boxes(payload[16:]))
+        break
+    return {}
+
+
+def _metadata(path):
+    """(IFD0, Exif IFD, Nikon maker note) of a raw; empty where the file does not say."""
+    top, exif, nikon = {}, {}, {}
+    try:
+        with open(path, "rb") as stream:
+            if stream.read(8)[4:] == b"ftyp":
+                blocks = _cr3_blocks(stream)
+                top = _ifd(io.BytesIO(blocks[b"CMT1"]))
+                exif = _ifd(io.BytesIO(blocks[b"CMT2"]), group=34665)
+            else:
+                top = _ifd(stream)
+                if 34665 in top:
+                    exif = _ifd(stream, top[34665], 34665)
+                note = exif.get(37500, b"")
+                if note[:6] == b"Nikon\0":
+                    nikon = _ifd(io.BytesIO(note[10:]))
+    except (OSError, KeyError, TypeError, ValueError, SyntaxError, struct.error):
+        pass  # EXIF is extra: whether the file develops is LibRaw's answer
+    return top, exif, nikon
+
+
+def _truncated(path):
+    """A TIFF-based raw whose image data runs past the end: LibRaw fills the missing part without an error."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as stream:
+            if stream.read(2) not in (b"II", b"MM"):
+                return False  # CR3: LibRaw reports it
+            pending, seen = [None], set()
+            while pending:
+                offset = pending.pop()
+                if offset in seen:
+                    continue
+                seen.add(offset)
+                directory = _ifd(stream, offset)
+                for start, count in ((273, 279), (324, 325)):
+                    if start in directory and count in directory:
+                        ends = map(sum, zip(_values(directory[start]), _values(directory[count])))
+                        if max(ends, default=0) > size:
+                            return True
+                pending += _values(directory.get(330, ()))
+                if directory.next:
+                    pending.append(directory.next)
+    except (OSError, KeyError, TypeError, ValueError, SyntaxError, struct.error):
+        pass  # a layout this cannot walk is not proof of truncation: LibRaw decides
+    return False
+
+
+def _values(value):
+    return value if isinstance(value, tuple) else (value,)
+
+
+def _high_efficiency(path):
+    """Nikon names the compression in maker note tag 0x93, newer bodies at byte 10 of tag 0x51."""
+    nikon = _metadata(path)[2]
+    info = nikon.get(0x51)
+    if isinstance(info, bytes) and len(info) >= 12:
+        return struct.unpack_from("<H", info, 10)[0] in _UNSUPPORTED_NEF
+    return nikon.get(0x93) in _UNSUPPORTED_NEF
+
+
+def _no_converter(high_efficiency):
+    if high_efficiency and not _converter():
+        return tr("不支持此 NEF 的压缩方式（尼康高效压缩 High Efficiency）。安装 Adobe DNG Converter 或在“设置”中启用后，"
+                  "MeteorCraft 会自动使用它；也可自行转为无损 DNG（不加镜头校正），或改用无损压缩拍摄。")
+    if _converter():
+        return tr("无法显影此文件：文件已损坏，或 LibRaw 无法识别此格式。可尝试自行转为无损 DNG（不加镜头校正）或导出为 TIFF。")
+    return tr("无法显影此文件：压缩方式不受支持，或文件已损坏。安装 Adobe DNG Converter 或在“设置”中启用后，"
+              "MeteorCraft 会自动使用它；也可自行转为无损 DNG（不加镜头校正）或导出为 TIFF。")
+
+
+def _crop(sizes):
+    """(left, top, width, height) of the camera's default crop in LibRaw's unrotated output; else all of it."""
+    left, top = sizes.crop_left_margin - sizes.left_margin, sizes.crop_top_margin - sizes.top_margin
+    width, height = sizes.crop_width, sizes.crop_height
+    if width and height and left >= 0 and top >= 0 and left + width <= sizes.width and top + height <= sizes.height:
+        return left, top, width, height
+    return 0, 0, sizes.width, sizes.height
 
 
 def raw_info(path):
     """Header only: dict(width, height, bit_depth=16) of the upright developed photo.
 
+    A file that needs Adobe DNG Converter also has dng_bytes, the room its temporary DNG takes.
     Raises ValueError with a translated reason when the file cannot be developed.
     """
-    raise NotImplementedError
+    import rawpy
+
+    high_efficiency = Path(path).suffix.lower() == ".nef" and _high_efficiency(path)
+    if high_efficiency and not _converter():
+        raise ValueError(_no_converter(True))
+    try:
+        if _truncated(path):
+            raise ValueError(tr("RAW 文件不完整，可能是复制或下载中断，请重新从相机或备份复制。"))
+        with rawpy.imread(str(path)) as raw:
+            sizes = raw.sizes  # anything else of LibRaw's decodes the whole file
+    except (rawpy.LibRawError, OSError) as error:
+        raise ValueError(_no_converter(False)) from error
+    width, height = _crop(sizes)[2:]
+    if sizes.flip in (5, 6):
+        width, height = height, width
+    info = dict(width=width, height=height, bit_depth=16)
+    if high_efficiency:
+        info["dng_bytes"] = width * height * 2 + (4 << 20)
+    return info
 
 
 def estimated_bytes(info):
-    """Upper bound of the developed TIFF's size on disk."""
-    raise NotImplementedError
+    """Upper bound of the developed TIFF's size on disk, with its temporary DNG when one is needed."""
+    pixels = info["width"] * info["height"] * 6
+    return pixels + pixels // 1000 + (1 << 20) + info.get("dng_bytes", 0)  # deflate can grow noise slightly
 
 
 def developed_path(raw, folder):
     """Where `raw` is developed to: stable, and distinct for equal names from different folders."""
-    raise NotImplementedError
+    raw = Path(raw).resolve()
+    digest = hashlib.sha1(os.path.normcase(str(raw)).encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return Path(folder) / f"{raw.stem}-{digest}.tif"
+
+
+def _tag(path, code):
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(path) as image:
+            value = image.pages[0].tags.valueof(code)
+    except (OSError, ValueError, IndexError, struct.error, tifffile.TiffFileError):
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def is_developed(path):
+    """True for a TIFF written by develop(): its lens distortion is uncorrected."""
+    return _tag(path, 305).startswith(SOFTWARE_PREFIX)
 
 
 def is_current(raw, folder):
-    """True when developed_path exists and was made from this exact raw file by the current recipe."""
-    raise NotImplementedError
+    """True when developed_path exists and was made from this exact raw file by the current recipe.
+
+    How it was decoded does not count: a TIFF stays current when Adobe DNG Converter is added or removed.
+    """
+    target = developed_path(raw, folder)
+    if _tag(target, 305) != SOFTWARE:
+        return False
+    try:
+        record, stat = json.loads(_tag(target, 270)), os.stat(raw)
+        return record["raw_size"] == stat.st_size and record["raw_mtime_ns"] == stat.st_mtime_ns
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _srgb_profile():
+    from PIL import ImageCms
+
+    profile = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    # LittleCMS stamps the creation time; frames developed at different moments must carry one profile.
+    profile[24:36] = struct.pack(">6H", 2000, 1, 1, 0, 0, 0)
+    profile[84:100] = bytes(16)
+    return bytes(profile)
+
+
+def _text(value):
+    return str(value or "").strip("\0 ")
+
+
+def _exif(source, lens, other, size, rotated):
+    """The Exif IFD of the developed TIFF, from the raw's own tags; LibRaw fills what they lack."""
+    from PIL.TiffImagePlugin import ImageFileDirectory_v2, IFDRational
+    from .working_image import CAPTURE_TAGS
+
+    top, exif, nikon = source
+    result = ImageFileDirectory_v2(group=34665)
+    for code in CAPTURE_TAGS:
+        for directory in (exif, top):  # DNG and other TIFF/EP files may keep them in IFD0
+            if code in directory:
+                value = directory[code]
+                if isinstance(value, str):
+                    value = _text(value)
+                if value != "":
+                    result.tagtype[code] = directory.tagtype[code]
+                    result[code] = value
+                    break
+    fallbacks = {
+        42033: (2, _text(top.get(50735)) or _text(nikon.get(0x1d))),
+        42036: (2, _text(lens.model)),
+        37386: (5, IFDRational(round(other.focal_length * 10), 10) if other.focal_length > 0 else ""),
+        36867: (2, other.timestamp.strftime("%Y:%m:%d %H:%M:%S") if other.timestamp.year > 1980 else ""),
+    }
+    for code, (kind, value) in fallbacks.items():
+        if code not in result and value != "":
+            result.tagtype[code] = kind
+            result[code] = value
+    if rotated and 41486 in result and 41487 in result:
+        result[41486], result[41487] = result[41487], result[41486]
+    result[40961] = 1  # sRGB
+    for code, value in zip((40962, 40963), size):
+        result.tagtype[code] = 4
+        result[code] = value
+    return result
+
+
+def _decode(path):
+    """Upright 16-bit sRGB pixels, with LibRaw's lens, shot data and rotation."""
+    import numpy as np
+    import rawpy
+
+    with rawpy.imread(str(path)) as raw:
+        raw.unpack()
+        sizes = raw.sizes
+        pixels = raw.postprocess(use_camera_wb=True, no_auto_bright=True, adjust_maximum_thr=0,
+                                 output_color=rawpy.ColorSpace.sRGB, gamma=(2.4, 12.92), output_bps=16, user_flip=0)
+        lens, other = raw.lens, raw.other
+    left, top, width, height = _crop(sizes)
+    pixels = pixels[top:top + height, left:left + width]
+    pixels = np.ascontiguousarray(np.rot90(pixels, {3: 2, 5: 1, 6: -1}.get(sizes.flip, 0)))
+    if pixels.ndim != 3 or pixels.shape[2] != 3:
+        raise ValueError(tr("输入格式不支持：需要 RGB TIFF"))
+    return pixels, lens, other, sizes.flip in (5, 6)
+
+
+def _convert(converter, raw, folder):
+    """The raw as a lossless DNG in `folder`. The converter's exit code is not trusted."""
+    dng = Path(folder) / (Path(raw).stem + ".dng")
+    try:
+        subprocess.run([str(converter), "-c", "-p0", "-d", str(folder), str(Path(raw).resolve())],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=_CONVERT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(tr("Adobe DNG Converter 无法转换此文件。")) from error
+    if not dng.is_file():
+        raise ValueError(tr("Adobe DNG Converter 无法转换此文件。"))
+    return dng
+
+
+def _decode_converted(converter, raw, scratch):
+    import rawpy
+
+    with tempfile.TemporaryDirectory(dir=scratch, ignore_cleanup_errors=True) as folder:
+        try:
+            return _decode(_convert(converter, raw, folder))
+        except rawpy.LibRawError as error:
+            raise ValueError(tr("Adobe DNG Converter 无法转换此文件。")) from error
+
+
+def _write(raw, target, part, converter, scratch):
+    import rawpy
+    from .working_image import _write_srgb_tiff
+
+    before = os.stat(raw)
+    engine = "libraw"
+    try:
+        pixels, lens, other, rotated = _decode(raw)
+    except rawpy.LibRawFileUnsupportedError:
+        if not converter:
+            raise
+        engine = "adobe-dng+libraw"
+        try:
+            pixels, lens, other, rotated = _decode_converted(converter, raw, scratch)
+        except ValueError:  # parallel conversions occasionally end without a DNG and exit code 0
+            pixels, lens, other, rotated = _decode_converted(converter, raw, scratch)
+    source = _metadata(raw)
+    height, width = pixels.shape[:2]
+    names = [(code, "s", 0, _text(source[0].get(code)).encode("utf-8"), False) for code in (271, 272)]
+    record = dict(raw_size=before.st_size, raw_mtime_ns=before.st_mtime_ns, engine=engine)
+    with open(part, "w+b") as stream:
+        _write_srgb_tiff(stream, pixels, _srgb_profile(), [row for row in names if row[3]],
+                         _exif(source, lens, other, (width, height), rotated), record, software=SOFTWARE,
+                         compression="zlib", compressionargs=dict(level=1), predictor=True, rowsperstrip=64,
+                         maxworkers=_threads)
+    after = os.stat(raw)
+    if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+        raise ValueError(tr("读取期间源文件变化"))
+    os.replace(part, target)
+
+
+def _job(raw, target, part, converter, scratch):
+    """In a worker: None when the TIFF is published, else the reason as text (a raise would end the batch)."""
+    import rawpy
+
+    try:
+        _write(raw, target, part, converter, scratch)
+        return None
+    except rawpy.LibRawError:
+        return _no_converter(Path(raw).suffix.lower() == ".nef" and _high_efficiency(raw))
+    except ValueError as error:
+        return str(error)
+    except MemoryError:
+        return tr("内存不足，无法显影此文件。")
+    except OSError as error:
+        return tr("无法写入显影结果：{v0}", v0=error)
+    except Exception:
+        logging.getLogger(__name__).exception("raw development failed")
+        return _no_converter(False)
+    finally:
+        with suppress(OSError):
+            os.remove(part)
+
+
+def _init(parent, threads):
+    from .parallel_stars import _watch
+
+    global _threads
+    _threads = threads
+    os.environ["OMP_NUM_THREADS"] = str(threads)  # LibRaw's OpenMP reads it when rawpy is first imported
+    threading.Thread(target=_watch, args=(parent,), daemon=True).start()
 
 
 def develop(raws, folder, progress=None, cancelled=None):
@@ -37,9 +400,85 @@ def develop(raws, folder, progress=None, cancelled=None):
     Returns [dict(raw=str, path=str) or dict(raw=str, error=str)] in input order; unfinished rows are left out
     after cancellation. Each TIFF appears complete or not at all.
     """
-    raise NotImplementedError
+    from . import worker_pool
+    from .performance import workers
 
+    raws = [str(raw) for raw in raws]
+    folder = Path(folder).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    targets, failed, pending, pixels, converting = {}, {}, {}, 0, False
+    for raw in raws:
+        if cancelled and cancelled():
+            break
+        target = targets[raw] = str(developed_path(raw, folder))
+        if target in pending or is_current(raw, folder):
+            continue
+        try:
+            info = raw_info(raw)
+        except ValueError as error:
+            failed[raw] = str(error)
+            continue
+        pending[target] = raw
+        pixels = max(pixels, info["width"] * info["height"])
+        converting = converting or "dng_bytes" in info
+    outcomes = {}
+    settled = len(targets) - sum(raw not in failed and targets[raw] in pending for raw in targets)
 
-def is_developed(path):
-    """True for a TIFF written by develop(): its lens distortion is uncorrected."""
-    raise NotImplementedError
+    def report(count=0):
+        if progress:
+            done = min(len(raws), settled + len(outcomes) + count)
+            progress(done, len(raws), tr("正在显影 RAW 照片 {v0}/{v1}", v0=done, v1=len(raws)))
+
+    def check():
+        if cancelled and cancelled():
+            raise InterruptedError
+
+    report()
+    if pending:
+        processes = workers(pixels * _BYTES_PER_PIXEL, limit=len(pending))
+        if converting:
+            processes = min(processes, _CONVERSIONS)
+        threads = max(1, min(8, (os.cpu_count() or 1) // processes))
+        converter = _converter()
+        converter = converter and str(converter)
+        scratch = tempfile.mkdtemp(prefix=".dng-", dir=folder)
+        parts = {target: f"{target}.{os.getpid()}.part" for target in pending}
+
+        def run(keys, count):
+            jobs = [(key, _job, (pending[key], key, parts[key], converter, scratch)) for key in keys]
+            return worker_pool.run(jobs, count, _init, (os.getpid(), threads), check, report,
+                                   suspect=lambda value: value is not None)
+
+        try:
+            check()
+            try:
+                outcomes.update(run(list(pending), processes))
+            except (worker_pool.PoolFailed, worker_pool.WorkersCrashed) as error:
+                # One file that crashes its worker must not take the others: finish them one by one.
+                logging.getLogger(__name__).warning("raw development pool failed: %s", error)
+                for target, raw in pending.items():
+                    check()
+                    if is_current(raw, folder):
+                        continue
+                    try:
+                        outcomes.update(run([target], 1))
+                    except (worker_pool.PoolFailed, worker_pool.WorkersCrashed) as error:
+                        logging.getLogger(__name__).warning("raw development failed: %s", error)
+                        outcomes[target] = tr("显影进程异常退出，未能显影此文件。")
+                    report()
+        except InterruptedError:
+            pass
+        finally:
+            for part in parts.values():
+                with suppress(OSError):
+                    os.remove(part)
+            shutil.rmtree(scratch, ignore_errors=True)
+    rows = []
+    for raw in raws:
+        target = targets.get(raw)
+        error = failed.get(raw) or outcomes.get(target)
+        if error:
+            rows.append(dict(raw=raw, error=error))
+        elif target and (target in outcomes or is_current(raw, folder)):
+            rows.append(dict(raw=raw, path=target))
+    return rows

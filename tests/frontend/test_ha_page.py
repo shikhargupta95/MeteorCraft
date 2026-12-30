@@ -16,7 +16,7 @@ import numpy as np
 import tifffile
 from PyQt5.QtTest import QTest
 from PyQt5.QtCore import QPointF, Qt
-from PyQt5.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
+from PyQt5.QtWidgets import QApplication, QHBoxLayout, QMessageBox, QPushButton, QWidget
 
 from meteor_align import ha_image
 from meteorcraft_ui.qt_runtime import prepare_qt
@@ -571,11 +571,18 @@ class HaPageTests(unittest.TestCase):
             self.assertTrue(self.page.strip_panel.isVisible())
             stepper.next.click()
             self._wait()
-            self.page.remove_button.click()
-            self._wait()
-            self.assertEqual(stepper.filename.text(), gray.name)
-            self.assertTrue(self.page.include_photo.isChecked())
-            self.page.remove_button.click()
+            photos = self.page.photos
+            photos.item(1).setSelected(True)
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+                self.page.photo_tools.remove_selected()
+            self.assertEqual(photos.count(), 2)
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+                self.page.photo_tools.remove_selected()
+                self._wait()
+                self.assertEqual(stepper.filename.text(), gray.name)
+                self.assertTrue(self.page.include_photo.isChecked())
+                photos.selectAll()
+                self.page.photo_tools.remove_selected()
             self.assertFalse(stepper.isVisible())
             self.assertFalse(self.page.strip_panel.isVisible())
             self.assertTrue(self.page.empty_canvas.isVisible())

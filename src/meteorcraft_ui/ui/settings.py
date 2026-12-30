@@ -1,17 +1,20 @@
 """Application preferences, local help, and confirmed storage maintenance."""
 
-from PyQt5.QtCore import QSize, Qt, pyqtSignal
+from PyQt5.QtCore import QSize, Qt, QUrl, pyqtSignal
+from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit, QPlainTextEdit,
-    QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
+    QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from meteor_align import raw_workspace
 from meteor_align.i18n import LANGUAGES, language, tr
 from .. import __version__
 from .materials import detail_group
 from .motion import highlight
 from .theme import TOKENS
 from .widgets import bind_glyph, frame, label, scroll_area
+from .working_folder import gigabytes
 
 
 SECTIONS = {
@@ -19,6 +22,7 @@ SECTIONS = {
 }
 MODES = {"auto": tr("自动（推荐）"), "eco": tr("省资源"), "custom": tr("自定义")}
 SECTION_ICONS = {"appearance": "appearance", "performance": "performance", "storage": "storage", "about": "info"}
+ADOBE_PAGE = "https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/adobe-dng-converter.html"
 
 
 def _button(text, action=None, role=None):
@@ -196,12 +200,157 @@ class StorageCard(QWidget):
         self.open.setEnabled(loaded)
 
 
+class _ClickedChoice(QComboBox):
+    """For a choice saved at once: scrolling the page across it must not change it."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class RawFolderCard(QWidget):
+    """The working folder and the converter are applied at once, outside the page's save button."""
+
+    def __init__(self, owner):
+        super().__init__()
+        self._busy = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        card, box = _card(tr("RAW 照片文件夹"))
+        layout.addWidget(card)
+        form = _form()
+        box.addLayout(form)
+        row = QHBoxLayout()
+        row.setSpacing(7)
+        self.directory = QLineEdit()
+        self.directory.setReadOnly(True)
+        self.directory.setAccessibleName(tr("RAW 照片文件夹"))
+        self.directory.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        row.addWidget(self.directory, 1)
+        self.change = _button(tr("更换文件夹…"), self._change)
+        row.addWidget(self.change)
+        form.addRow(_field_label(tr("目录")), row)
+        self.free = label("—", "numeric")
+        form.addRow(_field_label(tr("剩余空间")), self.free)
+        actions = QHBoxLayout()
+        actions.setSpacing(7)
+        self.calculate = _button(tr("计算占用"), owner.raw_usage_requested.emit)
+        self.open = _button(tr("打开目录"), self._open, "subtle")
+        for action in (self.calculate, self.open):
+            actions.addWidget(action)
+        actions.addStretch()
+        form.addRow(_field_label(tr("当前占用")), actions)
+        self.usage = label(role="caption", wrap=True)
+        box.addWidget(self.usage)
+        self.usage.hide()
+        self.state = label(role="error", wrap=True)
+        box.addWidget(self.state)
+        self.state.hide()
+        box.addWidget(label(tr("更换文件夹只影响之后的转换；已转换的文件留在原处，软件不会删除。"), "caption", wrap=True))
+        self.calculate.setEnabled(False)
+        self.open.setEnabled(False)
+        self._converter(box)
+
+    def _converter(self, box):
+        form = _form()
+        box.addLayout(form)
+        self.decoder = _ClickedChoice()
+        self.decoder.setObjectName("settingsValue")
+        self.decoder.setAccessibleName(tr("RAW 解码"))
+        self.decoder.addItem(tr("LibRaw 读不了时用 Adobe DNG Converter（建议）"), True)
+        self.decoder.addItem(tr("仅使用 LibRaw"), False)
+        self.decoder.activated.connect(lambda: self._set_converter(self.decoder.currentData()))
+        form.addRow(_field_label(tr("RAW 解码")), self.decoder)
+        row = QHBoxLayout()
+        row.setSpacing(7)
+        self.converter = QLineEdit()
+        self.converter.setReadOnly(True)
+        self.converter.setAccessibleName(tr("DNG 转换器"))
+        self.converter.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        row.addWidget(self.converter, 1)
+        self.browse = _button(tr("选择程序…"), self._browse_converter)
+        row.addWidget(self.browse)
+        form.addRow(_field_label(tr("DNG 转换器")), row)
+        box.addWidget(label(tr("LibRaw 读不了的文件（如尼康高效压缩 NEF）需先由免费的 Adobe DNG Converter 转为临时 DNG。"),
+                            "caption", wrap=True))
+        self.download = _button(tr("打开 Adobe 下载页面"),
+                                lambda: QDesktopServices.openUrl(QUrl(ADOBE_PAGE)), "subtle")
+        box.addWidget(self.download, 0, Qt.AlignLeft)
+
+    def _set_converter(self, enabled, path=None):
+        try:
+            raw_workspace.set_adobe_converter(enabled, path)
+        except ValueError as error:
+            self.state.setText(str(error))
+            self.state.show()
+            return
+        self.refresh()
+
+    def _browse_converter(self):
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, tr("选择 Adobe DNG Converter"), str(raw_workspace.adobe_converter() or ""), tr("程序 (*.exe)"))
+        if chosen:
+            self._set_converter(True, chosen)
+
+    def refresh(self):
+        enabled = raw_workspace.adobe_enabled()
+        converter = raw_workspace.adobe_converter()
+        self.decoder.setCurrentIndex(self.decoder.findData(enabled))
+        self.converter.setText(str(converter or ""))
+        self.converter.setPlaceholderText(tr("未安装") if enabled else tr("未使用"))
+        self.converter.setCursorPosition(0)
+        self.converter.setToolTip(str(converter or ""))
+        folder = raw_workspace.saved_folder()
+        available = raw_workspace.working_folder() is not None
+        path = str(folder) if folder else ""
+        if path != self.directory.text():
+            self.usage.hide()
+        self.directory.setText(path)
+        self.directory.setPlaceholderText(tr("尚未选择"))
+        self.directory.setCursorPosition(0)
+        self.directory.setToolTip(path)
+        free = raw_workspace.free_bytes(folder) if available else None
+        self.free.setText("—" if free is None else gigabytes(free))
+        self.state.setText(tr("之前选择的文件夹当前不可用（磁盘未连接或文件夹已删除）。"))
+        self.state.setVisible(folder is not None and not available)
+        self.calculate.setEnabled(available and not self._busy)
+        self.open.setEnabled(available)
+
+    def set_busy(self, busy):
+        self._busy = busy
+        self.calculate.setEnabled(self.open.isEnabled() and not busy)
+
+    def set_usage(self, size):
+        self.usage.setText(tr("文件夹内全部文件共 {size}", size=gigabytes(size)))
+        self.usage.show()
+        highlight(self.usage)
+
+    def _change(self):
+        current = raw_workspace.working_folder()
+        chosen = QFileDialog.getExistingDirectory(
+            self, tr("选择 RAW 照片文件夹"), str(current) if current else "")
+        if not chosen:
+            return
+        try:
+            raw_workspace.set_working_folder(chosen)
+        except ValueError as error:
+            self.state.setText(str(error))
+            self.state.show()
+            return
+        self.refresh()
+
+    def _open(self):
+        folder = raw_workspace.working_folder()
+        if folder is None or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.refresh()
+
+
 class SettingsPage(QWidget):
     theme_requested = pyqtSignal(str)
     language_requested = pyqtSignal(str)
     save_requested = pyqtSignal(dict)
     usage_requested = pyqtSignal(str)
     cleanup_requested = pyqtSignal(str)
+    raw_usage_requested = pyqtSignal()
     directory_requested = pyqtSignal(str)
     export_logs_requested = pyqtSignal()
     notices_requested = pyqtSignal()
@@ -336,6 +485,8 @@ class SettingsPage(QWidget):
             "cache": StorageCard(tr("处理缓存"), "cache", self),
             "logs": StorageCard(tr("软件日志"), "logs", self),
         }
+        self.raw_folder = RawFolderCard(self)
+        space.addWidget(self.raw_folder)
         for card in self.storage.values():
             card.limit.valueChanged.connect(self._changed)
             space.addWidget(card)
@@ -469,6 +620,7 @@ class SettingsPage(QWidget):
         self.workers.setEnabled(loaded and not busy and custom)
         self.star_processes.setEnabled(loaded and not busy and self._mode != "eco")
         self.core_use.setEnabled(loaded and not busy)
+        self.raw_folder.set_busy(self._worker_busy or self._project_busy)
         for card in self.storage.values():
             card.set_access(loaded, busy)
             card.calculate.setEnabled(loaded and not self._worker_busy and not self._project_busy)
