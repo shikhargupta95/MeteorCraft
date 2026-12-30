@@ -547,13 +547,30 @@ def _solve_photometry(native, *args):
         logging.getLogger(__name__).warning('colour solve found no vignetting; solving again')
 
 
+def _seed_geometry(native, lines, seed, check):
+    """autooptimiser -a -l -s, but large sets start from the fast solve so Hugin only has to polish it."""
+    from . import fast_geometry
+    start = native.folder / 'seed-fast.pto'
+    if fast_geometry.solve(lines, start, check):
+        source = start.read_bytes()
+        preset = _PRESET.search(source).group(0)
+        start.write_bytes(_PRESET.sub(b'#hugin_optimizerMasterSwitch 0', source))  # -n must read the variables
+        try:
+            native.run('seed-geometry', 'autooptimiser', '-n', '-l', '-s', '-o', seed, start)
+            seed.write_bytes(_PRESET.sub(preset, seed.read_bytes()))
+            return
+        except (ValueError, FileNotFoundError):
+            check()
+    native.run('seed-geometry', 'autooptimiser', '-a', '-l', '-s', '-o', seed, lines)
+
+
 def _solve_prepared(native, paths, result, prepared, progress, check, hold_focal=False):
     from .panorama_control_geometry import refine_sky_orientation, verify_geometry
     progress(tr('优化相机姿态与镜头'))
     lines = native.folder / 'vertical.pto'
     seed = native.folder / 'seed-geometry.pto'
     native.run('seed-lines', 'linefind', '-o', lines, result)
-    native.run('seed-geometry', 'autooptimiser', '-a', '-l', '-s', '-o', seed, lines)
+    _seed_geometry(native, lines, seed, check)
     _validate_alignment(seed, paths)
     if hold_focal:
         seed = _hold_camera_focal(native, paths, lines, seed)
@@ -609,6 +626,7 @@ def _alignment(native, paths, reused, progress, *, timings=None, hold_focal=Fals
             pairs += matched
 
         from .panorama_matches import prepare_matches
+        from .repeated_views import RepeatedViews
         import cv2
 
         initial = result.read_bytes()
@@ -631,6 +649,8 @@ def _alignment(native, paths, reused, progress, *, timings=None, hold_focal=Fals
                         retained += sum(np.any(np.all(np.abs(actual - point) < .02, axis=1)) for point in points)
                     timings['faint_star_controls_in_solved_pto'] = int(retained)
                 return result, True
+        except RepeatedViews:
+            raise
         except (ValueError, FileNotFoundError, cv2.error) as error:
             _check_cancelled(native.cancelled)
             # The fallback needs far more memory than this path, so record why it is being taken.

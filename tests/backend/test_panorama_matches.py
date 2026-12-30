@@ -189,7 +189,7 @@ class CleanupFallbackTests(unittest.TestCase):
         self.project = Path(temp.name) / "p.pto"
         self.project.write_bytes(b"original")
         self.rows = [b"p f2", b'i w100 h100 n"a"', b'i w100 h100 n"b"']
-        self.native = Mock()
+        self.native = Mock(folder=Path(temp.name))
 
     def finish(self, validate, geometry):
         job = Mock()
