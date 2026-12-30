@@ -148,15 +148,32 @@ class MeteorDetectionTests(unittest.TestCase):
         self.assertEqual(len(np.unique(polygon, axis=0)), len(polygon))
         self.assertGreater(cv2.contourArea(polygon), 1000)
 
-    def test_reports_a_continuous_tail_at_the_tracking_limit(self):
+    def test_follows_a_trail_to_its_real_end_whatever_seed_found_it(self):
         noise = np.random.default_rng(3261).normal(0, 12, size=(240, 640))
         self.gray = np.uint16(np.rint(200 + noise))
         self.gray[99:102, 90:241] += 280
-        self.gray[99:102, 241:640] += 40
-        candidate, = self.detect(seed=[90, 100, 240, 100])['candidates']
-        self.assertGreater(candidate['end'][0], 450)
-        self.assertLessEqual(candidate['end'][0], 541)
-        self.assertIn('自动延伸达到上限', candidate['reason'])
+        self.gray[99:102, 241:600] += 40  # a faint tail, far past the first growth allowance
+        for seed in ([90, 100, 240, 100], [150, 100, 200, 100]):
+            with self.subTest(seed=seed):
+                candidate, = self.detect(seed=seed)['candidates']
+                self.assertLess(candidate['start'][0], 100)
+                self.assertGreater(candidate['end'][0], 590)
+                self.assertLess(candidate['end'][0], 606)
+                self.assertNotIn('自动延伸达到上限', candidate['reason'])
+
+    def test_following_stops_at_a_gap_and_does_not_walk_along_stars(self):
+        noise = np.random.default_rng(3261).normal(0, 12, size=(240, 640))
+        self.gray = np.uint16(np.rint(200 + noise))
+        self.gray[99:102, 90:241] += 280
+        separate = self.gray.copy()
+        separate[99:102, 262:600] += 280
+        stars = self.gray.copy()
+        for x in range(256, 600, 16):
+            cv2.circle(stars, (x, 100), 2, 1800, -1)
+        for self.gray in (separate, stars):
+            candidate, = self.detect(seed=[120, 100, 200, 100])['candidates']
+            self.assertLess(candidate['start'][0], 100)
+            self.assertLess(candidate['end'][0], 250)
 
     def test_long_seed_keeps_the_narrow_core_before_a_dark_tip(self):
         self.gray[99:101, 100:247] += 260

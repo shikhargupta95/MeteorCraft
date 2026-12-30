@@ -15,13 +15,15 @@ from scipy.optimize import least_squares
 from .ground_camera import pixels, rays
 from .relative_lens import sample_grid, warp
 from .scene_graph import fit_rotation
+from .tool_codepage import PATCHED, UPSTREAM
 
 
 def tool(name):
     exe = name + '.exe'
-    bundled = Path(__file__).resolve().parents[1] / '.local/project-dependencies/hugin-2026/Hugin/bin' / exe
-    if bundled.is_file():
-        return str(bundled)
+    bundled = UPSTREAM / exe
+    for path in (PATCHED / exe, bundled):  # the patched copy exists only in a source checkout
+        if path.is_file():
+            return str(path)
     candidates = []
     if env_dir := os.environ.get('HUGIN_BIN'):
         candidates.append(Path(env_dir) / exe)

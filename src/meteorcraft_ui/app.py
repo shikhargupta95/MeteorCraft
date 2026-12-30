@@ -13,6 +13,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from .application.ha import adopted_record, shared_state
 from .application.session import ProjectError, ProjectSession
 from .application.material_tasks import MaterialPreviewThread, MaterialScanThread
+from .application.raw_restore import developed
 from .ui.dialogs import NewProjectDialog, UnsavedChangesDialog
 from .ui.item_hover import HoverMenu
 from .ui.motion import highlight
@@ -174,6 +175,8 @@ class ProjectController(QtCore.QObject):
             self.window.show_home()
             return
         project = self.session.project or {}
+        if any(row.get("usage") != "meteor" for row in developed(project.get("sources", []))):
+            QtCore.QTimer.singleShot(0, lambda: raw_restore.restore_shown(self))
         self.window.show_project(
             self.session.name, str(self.session.path), self.session.dirty,
             page=self.session.last_page,
@@ -670,6 +673,7 @@ class ProjectController(QtCore.QObject):
             if error:
                 self.window.show_error(tr("无法另存项目：{error}", error=error))
                 return
+            remember(PROJECT, target)
             self._first_save = None
             self._refresh()
             self.window.set_save_state(False, datetime.now().strftime("%H:%M"), confirmed_change=was_dirty)
@@ -789,6 +793,7 @@ class ProjectController(QtCore.QObject):
                 from .application.project_package import package_path
                 if package_path(Path(target)).resolve() != self.session.path:
                     self.recovery.retire(self.session.save_as(target))
+                    remember(PROJECT, target)
                     self._refresh()
                 else:
                     self.session.save()

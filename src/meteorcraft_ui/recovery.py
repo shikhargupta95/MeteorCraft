@@ -17,10 +17,11 @@ LONGEST_WAIT_SECONDS = 120
 
 
 def _available_recovery_path(source: Path) -> Path:
-    candidate = source.with_name(f"{source.stem}-恢复.mcproj")
+    stem = source.stem + tr("-恢复")
+    candidate = source.with_name(f"{stem}.mcproj")
     number = 2
     while candidate.exists():
-        candidate = source.with_name(f"{source.stem}-恢复{number}.mcproj")
+        candidate = source.with_name(f"{stem}{number}.mcproj")
         number += 1
     return candidate
 
@@ -137,6 +138,7 @@ class RecoveryController(QtCore.QObject):
             if was_capturing:
                 self.controller.stitching.flush_mode()
                 self.controller.relative_tools.flush_choices()
+                self.controller.meteors.flush_decisions()
             QtCore.QTimer.singleShot(0, self.controller.meteors.flush)
             QtCore.QTimer.singleShot(0, self.controller.exports.flush)
             self.finished.emit()

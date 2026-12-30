@@ -41,6 +41,11 @@ class MeteorExtentTests(unittest.TestCase):
         self.assertLess(polygon[:, 0].max(), 735)
         self.assertAlmostEqual(polygon[:, 0].min(), 300, delta=8)
 
+    def test_a_trail_found_only_in_part_is_followed_to_its_end(self):
+        part = [[300, 291], [400, 291], [400, 309], [300, 309]]
+        polygon = np.asarray(self.outline(trail(end=900, brightness=40000), source=part))
+        self.assertGreater(polygon[:, 0].max(), 890)
+
     def test_a_star_beside_the_end_does_not_stretch_it(self):
         polygon = np.asarray(self.outline(trail(star=(625, 301))))
         self.assertLess(polygon[:, 0].max(), 615)
@@ -82,6 +87,44 @@ class MeteorExtentTests(unittest.TestCase):
         self.assertGreater(lifted[tip].mean(), 1.2 * plain[tip].mean())
         np.testing.assert_array_equal(lifted[330:], plain[330:])
 
+    def test_stars_and_grain_beside_a_trail_are_left_out_of_an_automatic_outline(self):
+        y, x = np.mgrid[0:400, 0:600].astype(np.float32)
+        axis = np.array([np.cos(.6), np.sin(.6)], np.float32)
+        along = (x - 100) * axis[0] + (y - 60) * axis[1]
+        across = -(x - 100) * axis[1] + (y - 60) * axis[0]
+        image = SKY + 12000 * np.exp(-across ** 2 / 8) * ((along >= 0) & (along <= 400))
+        stars = [np.array([100, 60]) + t * axis + d * np.array([-axis[1], axis[0]])
+                 for t, d in ((100, 8), (220, -8), (300, 7))]
+        for cx, cy in stars:
+            image = image + 20000 * np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / 6)
+        image += np.random.default_rng(2).normal(0, NOISE, image.shape)
+        pixels = np.repeat(np.clip(image, 0, 65535).astype(np.uint16)[..., None], 3, axis=2)
+        side = 12 * np.array([-axis[1], axis[0]])
+        start, end = np.array([100, 60]), np.array([100, 60]) + 400 * axis
+        polygon = np.array([start - side, end - side, end + side, start + side])
+
+        before = _sky_signal(pixels, polygon, False)[0][..., 0]
+        signal, mask = _sky_signal(pixels, polygon, False, automatic=True)
+        after = signal[..., 0]
+        for cx, cy in stars:
+            spot = np.s_[int(cy) - 1:int(cy) + 2, int(cx) - 1:int(cx) + 2]
+            self.assertGreater(before[spot].mean(), .05)
+            self.assertLess(after[spot].mean(), .15 * before[spot].mean())
+        inside, core = mask > 0, np.abs(across) <= 1.5
+        grain = inside & (np.abs(across) > 7)
+        for cx, cy in stars:
+            grain &= (x - cx) ** 2 + (y - cy) ** 2 > 100
+        self.assertLess(after[grain].sum(), .5 * before[grain].sum())
+        for part in ((along >= 0) & (along < 15), (along > 60) & (along < 340), (along > 385) & (along <= 400)):
+            np.testing.assert_allclose(after[inside & core & part], before[inside & core & part], rtol=.02)
+
+    def test_a_faint_trail_is_not_dimmed_by_leaving_stars_out(self):
+        polygon = np.array([[300, 291], [600, 291], [600, 309], [300, 309]], float)
+        pixels = trail(brightness=2 * NOISE)
+        before = _sky_signal(pixels, polygon, False)[0][298:303, 310:590, 0]
+        after = _sky_signal(pixels, polygon, False, automatic=True)[0][298:303, 310:590, 0]
+        self.assertGreater(after.sum(), .95 * before.sum())
+
     def test_one_trail_reported_twice_is_blended_once(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -96,7 +139,9 @@ class MeteorExtentTests(unittest.TestCase):
 
     def test_hand_drawn_and_edited_outlines_are_used_as_they_are(self):
         pixels = trail(taper=120, glow=9000, brightness=40000)
-        self.assertIs(self.outline(pixels, id="manual:1"), BAND)
+        manual = self.outline(pixels, id="manual:1")
+        self.assertIs(manual, BAND)
+        self.assertNotIsInstance(manual, meteor_extent.Outline)  # nothing is filtered out of it either
         edited = [[1, 1], [9, 1], [9, 9]]
         self.assertIs(self.outline(pixels, outline=edited), edited)
 

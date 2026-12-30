@@ -474,6 +474,7 @@ class PanoramaPreparation(QtCore.QObject):
         self.switch_canvas.setEnabled(not busy)
         self.mode_card.setVisible(not external)
         self.photos_card.setVisible(not external)
+        self.hold_focal.setVisible(not external)  # a stitching option
         self.photo_tools.set_busy(busy)
         self.sequence.set_busy(busy)
         self.start.setVisible(not external and count >= 2)
@@ -534,7 +535,7 @@ class PanoramaPreparation(QtCore.QObject):
         if external:
             from pathlib import Path
             title, message = tr("已采用外部全景"), Path(self._external_key[1][0]).name
-            message = re.sub(r"([_-])", "\\1\u200b", message)  # let a long file name wrap
+            message = re.sub(r"([_-]|[^\s_-]{24})", "\\1\u200b", message)  # let a long file name wrap
             for control in (self.local_card, self.rotation_card, self.projection_card, self.export_button):
                 control.hide()
         self.step.setText(title)

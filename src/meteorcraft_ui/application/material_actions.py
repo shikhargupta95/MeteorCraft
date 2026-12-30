@@ -1,5 +1,6 @@
 """Validate replacement material paths."""
 
+from meteor_align import raw_frames
 from meteor_align.i18n import tr
 import os
 from pathlib import Path
@@ -26,6 +27,8 @@ def replace_material_path(backend, source, path, sources):
     """Check TIFF geometry and current selection bounds before binding the new path."""
     signature = backend.signature(path)
     options = {"allow_ha": True} if source.get("usage") == "ha" else {}
+    if raw_frames.is_hollow(path):
+        raise ValueError(raw_frames.emptied_message())
     scanned = backend.scan_materials([path], **options)
     if scanned["issues"]:
         raise ValueError(scanned["issues"][0]["reason"])

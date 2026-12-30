@@ -1,7 +1,7 @@
 """Read-only material jobs. Session changes always happen on the GUI thread."""
 
 from meteor_align.i18n import tr
-from meteor_align import raw_input
+from meteor_align import raw_frames, raw_input
 import os
 from pathlib import Path
 from threading import Event
@@ -35,7 +35,11 @@ class MaterialScanThread(QtCore.QThread):
                 paths, progress=self.progress.emit,
                 cancelled=self.cancelled.is_set, **options,
             )
-            for item in result["items"]:
+            for item in list(result["items"]):
+                if raw_frames.is_hollow(item["path"]):  # it has no pixels, and no raw of its own to rebuild them
+                    result["items"].remove(item)
+                    result["issues"].append({"path": item["path"], "reason": raw_frames.emptied_message()})
+                    continue
                 if raw := raws.get(os.path.normcase(item["path"])):
                     item["original_path"] = raw
             for issue in result["issues"]:

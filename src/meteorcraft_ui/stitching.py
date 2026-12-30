@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from . import raw_restore
 from .application.panorama import PROJECTION_LABELS, panorama_parameters
 from .backend.preparation import panorama_mode
 from .stitch_export import StitchExportWorker
@@ -43,9 +44,13 @@ def _preview_percent(message, previous):
     return previous
 
 
+def _base_rows(project):
+    return [row for row in project.get("sources", [])
+            if row.get("usage") in ("base", "both") and row.get("base_enabled", row.get("enabled", True))]
+
+
 def _selection(project):
-    return tuple(Path(row["path"]) for row in project.get("sources", [])
-                 if row.get("usage") in ("base", "both") and row.get("base_enabled", row.get("enabled", True)))
+    return tuple(Path(row["path"]) for row in _base_rows(project))
 
 
 def _origin_seams(record, geometry, pixels, session):
@@ -758,6 +763,8 @@ class StitchController(QtCore.QObject):
         if self.composition is None:
             self.owner.window.show_error(tr("请先重新生成底图预览。"))
             return
+        if not raw_restore.ensure(self.owner, _base_rows(project)):
+            return
         try:
             self.owner.tasks.begin("stitch_export")
         except Exception as error:
@@ -803,7 +810,7 @@ class StitchController(QtCore.QObject):
         self.refresh(project)
         _, mode, projection, angle = self.view_key
         paths = _selection(project)
-        if not mode or len(paths) < 2:
+        if not mode or len(paths) < 2 or not raw_restore.ensure(self.owner, _base_rows(project)):
             return
         try:
             if _signature(paths) != self.geometry_key[1]:

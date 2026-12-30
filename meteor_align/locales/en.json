@@ -23,6 +23,7 @@
  " 选区跨越投影奇点，需调整构图": " has a selection that crosses a projection singularity; adjust the composition",
  "-全景": "-panorama",
  "-副本.mcproj": "-copy.mcproj",
+ "-恢复": "-recovered",
  "0% 保留全部星云与背景 · 50% 自动分离 · 100% 全不叠加": "0% keeps all nebula and background · 50% automatic separation · 100% overlays nothing",
  "100%（原尺寸）": "100% (original size)",
  "16 位": "16-bit",
@@ -724,6 +725,7 @@
  "天空": "Sky",
  "天空分割（DirectML）": "Sky Segmentation (DirectML)",
  "内存不足，{executable} 无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。": "Not enough memory for {executable} to finish. Close other programs that use a lot of memory, or use fewer photos, then try again.",
+"照片之间几乎完全重叠，选不出接缝。请去掉内容几乎相同的照片，保留拍摄方向不同、彼此部分重叠的照片后重试。": "The photos overlap almost completely, so no seam can be chosen. Remove photos that show nearly the same view, keep ones that point different ways and overlap only partly, and try again.",
  "详细运行记录": "Detailed Activity Log",
  "诊断": "Diagnostics",
  "关闭时只记录警告、错误和崩溃信息。排查问题时再开启。": "When off, only warnings, errors and crash details are recorded. Turn on to investigate a problem.",
@@ -2911,5 +2913,7 @@
  "其他工程可能也在使用这个 RAW 照片文件夹里的同一批照片；如果原始 RAW 以后丢失，这些像素无法找回。": "Other projects may use the same photos in this raw photo folder. If a raw file is lost later, these pixels cannot be recovered.",
  "释放空间：{count} 张未保留流星，约 {size}…": "Free space: {count} without a kept meteor, about {size}…",
  "无法读取 RAW 中的预览图：{v0}": "Cannot read the preview inside the raw file: {v0}",
- "{name}：{error}": "{name}: {error}"
+ "{name}：{error}": "{name}: {error}",
+ "这张照片的像素已清除以释放空间。请改为添加原始 RAW 文件。": "The pixels of this photo were removed to free space. Add its raw file instead.",
+ "流星选区完全超出画布或映射不可靠，请检查流星范围检查.json": "The meteor selections lie entirely outside the canvas, or their mapping is unreliable. Check 流星范围检查.json."
 }

@@ -59,6 +59,28 @@ def _wait(controller, parent, text, action):
     return worker
 
 
+def restore_shown(controller):
+    """Only a meteor frame may stay emptied: the base and Hα photos are read by too much to ask at each use.
+
+    One can still arrive emptied: undo, a restored snapshot, or another project that shares the raw folder
+    and uses the photo as a meteor frame.
+    """
+    token = controller.session.material_token
+    if controller.busy or token is None:
+        QtCore.QTimer.singleShot(500, lambda: restore_shown(controller))  # opening or saving; look again after it
+        return
+    if getattr(controller, "raw_shown", (None, None))[0] is not token:
+        controller.raw_shown = token, set()
+    tried = controller.raw_shown[1]  # a photo that cannot be rebuilt is reported once, not at every refresh
+    rows = [row for row in developed((controller.session.project or {}).get("sources", []))
+            if row.get("usage") != "meteor" and row["path"] not in tried and raw_frames.is_hollow(row["path"])]
+    if not rows:
+        return
+    tried.update(row["path"] for row in rows)
+    if ensure(controller, rows):
+        controller._refresh()
+
+
 def free_space(controller):
     """The "free space" action: empty the developed frames that hold no meteor, after confirming."""
     if controller.busy or controller.recovery.capturing or controller.session.path is None:
