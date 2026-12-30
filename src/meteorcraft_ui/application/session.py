@@ -1,6 +1,7 @@
 """Manage an open project and its frontend metadata."""
 
 from meteor_align.i18n import tr
+from meteor_align import raw_input
 import copy
 import hashlib
 import json
@@ -378,19 +379,23 @@ class ProjectSession:
 
             original_sources = list(active.original["sources"])
             loaded_sources = list(active.loaded["sources"])
-            by_path = {}
+            by_path, by_original = {}, {}
             for index, item in enumerate(loaded_sources):
                 by_path.setdefault(os.path.normcase(item["path"]), index)
+                if item.get("original_path"):
+                    by_original.setdefault(os.path.normcase(item["original_path"]), index)
             used_ids = {item["id"].casefold() for item in loaded_sources}
             for item in result["items"]:
                 path = item["path"]
                 path_key = os.path.normcase(path)
-                if path_key in by_path:
-                    index = by_path[path_key]
+                # Set for developed raws: the same raw may live in another working folder's TIFF.
+                original_key = os.path.normcase(item["original_path"]) if item.get("original_path") else None
+                index = by_path.get(path_key, by_original.get(original_key))
+                if index is not None:
                     existing = loaded_sources[index]
                     if self._backend.belongs(existing, purpose):
                         summary["duplicates"] += 1
-                        if purpose == "ha":
+                        if purpose == "ha" and os.path.normcase(existing["path"]) == path_key:
                             from .ha import refresh_reimport
                             stamp = self._backend.signature(path)[1:]
                             changed = False
@@ -426,6 +431,9 @@ class ProjectSession:
                     "image_size": [item["width"], item["height"]], "bit_depth": item["bit_depth"],
                 }
                 by_path[path_key] = len(loaded_sources)
+                if original_key:
+                    new["original_path"] = item["original_path"]
+                    by_original[original_key] = len(loaded_sources)
                 used_ids.add(source_id.casefold())
                 original_sources.append(new)
                 loaded_sources.append(copy.deepcopy(new))
@@ -493,15 +501,28 @@ class ProjectSession:
             self._apply_material_action(active, original, loaded, {purpose}, ids)
 
     @tracked
-    def relink_material(self, source_id: str, path: Path | str) -> bool:
+    def relink_material(self, source_id: str, path: Path | str, *, original_path: str | None = None,
+                        regenerated: bool = False) -> bool:
+        """Bind a moved photo. `original_path` is the raw that `path` was developed from;
+        `regenerated` means the TIFF was written again, possibly at the same path."""
         with self._mutex:
             active, index, source = self._find_material(source_id)
             try:
                 path = Path(path).resolve(strict=True)
                 previous = source["path"]
-                if path == Path(previous):
+                if path == Path(previous) and not regenerated:
                     return False
                 updates, signature = replace_material_path(self._backend, source, path, active.loaded["sources"])
+                forget_raw = False
+                if original_path:
+                    if any(row["id"] != source_id and row.get("original_path")
+                           and os.path.normcase(row["original_path"]) == os.path.normcase(original_path)
+                           for row in active.loaded["sources"]):
+                        raise ValueError(tr("该照片已在工程中。"))
+                    updates["original_path"] = str(original_path)
+                elif Path(source.get("original_path") or "").suffix.lower() in raw_input.RAW_SUFFIXES:
+                    # A TIFF from elsewhere replaces the developed one: the raw no longer describes it.
+                    forget_raw = not raw_input.is_developed(path)
             except (OSError, ValueError, TypeError) as error:
                 raise ProjectError(str(error)) from error
             if source.get("usage") == "ha":
@@ -509,7 +530,14 @@ class ProjectSession:
                 original = list(active.original["sources"])
                 loaded[index] = {**source, **updates}
                 original[index] = {**original[index], **updates}
+                if forget_raw:
+                    del loaded[index]["original_path"]
+                    original[index].pop("original_path", None)
                 self._replace_material_sources(active, original, loaded, set())
+                if regenerated:
+                    from .ha import refresh_reimport
+                    for document in (active.original, active.loaded):
+                        refresh_reimport(document, updates, signature[1:])
                 active.meteor_token = object()
                 active.export_token = object()
                 active.export_inspection = active.export_delivery = None
@@ -535,6 +563,8 @@ class ProjectSession:
                     if not current:
                         continue
                     item.update(updates)
+                    if forget_raw:
+                        item.pop("original_path", None)
                     item.pop("stitch_migration_error", None)
                     if review:
                         item["relinked_review"] = copy.deepcopy(review)

@@ -1,6 +1,7 @@
 """Three project-state recovery slots, independent of render checkpoints."""
 
 from meteor_align.i18n import tr
+from meteor_align.raw_input import RAW_SUFFIXES
 import copy
 import errno
 import hashlib
@@ -422,7 +423,11 @@ def _missing_sources(document, base):
         if reference and not generated and not reference.startswith("files/") and not Path(_absolute(reference, base)).is_file():
             return tr("原始参考图缺失，无法恢复：{v0}", v0=_absolute(reference, base))
         for source in document["sources"]:
-            paths = (source["path"], source.get("original_path"))
+            original = source.get("original_path")
+            # A developed raw works from its TIFF; the raw itself may have moved.
+            if original and Path(original).suffix.lower() in RAW_SUFFIXES:
+                original = None
+            paths = (source["path"], original)
             for path in (value for value in paths if value is not None):
                 if not path.startswith("files/") and not Path(_absolute(path, base)).is_file():
                     return tr("原始素材缺失，无法恢复：{v0}", v0=_absolute(path, base))

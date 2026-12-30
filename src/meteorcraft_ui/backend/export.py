@@ -221,7 +221,7 @@ class ExportBackend:
         return report, project, dependencies
 
     def _source_signatures(self, source):
-        return [self.signature(path) for path in {source["path"], source.get("original_path") or source["path"]}]
+        return [self.signature(path) for path in {source["path"], self.final.original_file(source)}]
 
     def _meteor_inputs(self, request, report, cancelled):
         adopted = request["adoption"]
@@ -309,7 +309,7 @@ class ExportBackend:
         if not all(_valid_polygon(polygon) and np.all((np.asarray(polygon) >= 0)
                                                      & (np.asarray(polygon) <= max_xy)) for polygon in polygons):
             raise ValueError(tr("流星选区坐标无效或超出原片。"))
-        item = dict(path=source["path"], original_path=source.get("original_path") or source["path"],
+        item = dict(path=source["path"], original_path=self.final.original_file(source),
                     astrometry=model, polygons=polygons, enabled=True, **parameters)
         transform = mapper(item)
         if transform.source.camera_calibration_profile.base_projection_type != "rectilinear":
