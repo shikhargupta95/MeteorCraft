@@ -123,8 +123,14 @@ class PageTests(unittest.TestCase):
         self.page._set_separation(50)
         self.page._set_separation(70)
         self.assertEqual(self.layer(1)["separation"], 70)
-        self.page._remove_layer()
-        self.assertEqual((len(self.page._state["layers"]), self.page._photo_index), (1, 0))
+        paths, count = [row["path"] for row in self.page._state["layers"]], len(self.saved)
+        self.page._photo_action("untick", "ha", paths)
+        self.assertEqual(([row["include"] for row in self.page._state["layers"]], len(self.saved)),
+                         ([False, False], count + 1))
+        self.page._photo_index = 1
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes):
+            self.page._photo_action("remove", "ha", paths[:1])  # the photo being viewed stays in view
+        self.assertEqual((self.page._current_layer()["path"], self.page._photo_index), (paths[1], 0))
 
     def test_importing_adds_new_and_replaces_changed_files(self):
         self.open()

@@ -5,6 +5,7 @@ from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import QHBoxLayout, QMenu, QShortcut
 
 from meteor_align.i18n import tr
+from .checklist import PhotoTree
 from .widgets import WrappedButton, label, set_action_height
 
 
@@ -35,9 +36,11 @@ class PhotoTools(QObject):
         delete = QShortcut(QKeySequence(Qt.Key_Delete), checklist, context=Qt.WidgetShortcut)
         delete.activated.connect(self.remove_selected)
         checklist.itemSelectionChanged.connect(lambda: self._timer.start(0))
+        if isinstance(checklist, PhotoTree):
+            checklist.folder_toggled.connect(lambda ids, on: self.action.emit("tick" if on else "untick", purpose, ids))
         checklist.setContextMenuPolicy(Qt.CustomContextMenu)
         checklist.customContextMenuRequested.connect(self._menu)
-        checklist.setToolTip(tr("Ctrl 或 Shift 选择多张照片，Delete 移出工程。右键可勾选、改用途或重关联原照片。"))
+        checklist.setToolTip(tr("Ctrl 或 Shift 选择多张照片，Delete 移出工程。右键可查看更多操作。"))
         self._timer = QTimer(self)  # one recount per batch of row changes, also for 800 rows
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.recount)
@@ -75,7 +78,9 @@ class PhotoTools(QObject):
         switch = tr("改作流星照片") if self.purpose == "base" else tr("改作底图照片")
         entries = []
         if len(source_ids) == 1:
-            entries = [("remove", tr("移出工程…")), ("relink", tr("重关联原照片…")), ("usage", switch)]
+            entries = [("remove", tr("移出工程…"))]
+            if self.purpose != "ha":
+                entries += [("relink", tr("重关联原照片…")), ("usage", switch)]
         elif source_ids:
             count = len(source_ids)
             entries = [("tick", tr("勾选所选 {count} 张", count=count)),
@@ -83,7 +88,8 @@ class PhotoTools(QObject):
                        ("remove", tr("移出所选 {count} 张…", count=count))]
         if self.purpose == "meteor":
             entries.append(("review", tr("复核照片类型…")))
-        entries.append(("report", tr("查看上次导入报告…")))
+        if self.purpose != "ha":
+            entries.append(("report", tr("查看上次导入报告…")))
         for name, text in entries:
             item = menu.addAction(text)
             item.setEnabled(not self.busy or name == "report")
@@ -96,5 +102,6 @@ class PhotoTools(QObject):
             self.checklist.clearSelection()
             item.setSelected(True)
         menu = self.menu_for(self.checklist.selected_keys() if item else [])
-        menu.exec_(self.checklist.viewport().mapToGlobal(point))
+        if not menu.isEmpty():
+            menu.exec_(self.checklist.viewport().mapToGlobal(point))
         menu.deleteLater()

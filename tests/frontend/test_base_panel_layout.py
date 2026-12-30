@@ -34,7 +34,7 @@ class BasePanelLayoutTests(unittest.TestCase):
         window.show()
         page = window._panorama
         area = page.context.findChild(QtWidgets.QScrollArea)
-        frames = [dict(path=f"frame_{i}.tif", usage="meteor") for i in range(3)]
+        frames = [dict(id=f"f{i}", path=f"frame_{i}.tif", usage="meteor") for i in range(3)]
         page.sequence.set_project(dict(sources=frames, meteorcraft_ui=dict(workflow="sequence")))
         thumbnail = QtGui.QImage(600, 400, QtGui.QImage.Format_RGB32)
         thumbnail.fill(0)

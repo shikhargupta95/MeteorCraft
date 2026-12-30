@@ -721,6 +721,9 @@ class MainWindow(QMainWindow):
         self._tasks.recover_project_requested.connect(self.recover_project_requested.emit)
         self._stage_pages.addWidget(self._tasks)
         self._panorama.photo_tools.action.connect(self.photo_action_requested)
+        self._panorama.sequence.tools.action.connect(self.photo_action_requested)
+        self._panorama.sequence.photos.toggled.connect(
+            lambda source_id, enabled: self.material_enabled_requested.emit(source_id, "meteor", enabled))
         body.addWidget(self._stage_pages, 1)
         self._inspector = self._build_inspector()
         body.addWidget(self._inspector)
