@@ -123,9 +123,10 @@ class MeteorControllerTests(unittest.TestCase):
         loader.page.frames = {"a": {"candidates": candidates}}
         loader.page._refresh = Mock()
         loader.decide("a", "c1", "accepted")
-        self.assertEqual([c["status"] for c in candidates], ["accepted", "pending"])
+        self.assertEqual([c["status"] for c in loader.page.frames["a"]["candidates"]], ["accepted", "pending"])
         loader.decide_many("", "rejected")
-        self.assertEqual([c["status"] for c in candidates], ["rejected", "rejected"])
+        self.assertEqual([c["status"] for c in loader.page.frames["a"]["candidates"]], ["rejected", "rejected"])
+        self.assertEqual([c["status"] for c in candidates], ["pending", "pending"])  # the snapshot is untouched
         owner.session.set_meteor_candidate_decision.assert_not_called()
         owner.busy = owner.recovery.capturing = False
         loader.flush_decisions()

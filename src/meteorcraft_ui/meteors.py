@@ -211,9 +211,9 @@ class MeteorController(QtCore.QObject):
         self._queued.append((method, args))  # applied after the snapshot, each as its own undo step
         for key, frame in self.page.frames.items():
             if source_id in ("", key):
-                for item in frame.get("candidates", []):
-                    if candidate_id in (None, item.get("id")):
-                        item["status"] = status
+                # New dicts: the old ones belong to the shared project snapshot.
+                frame["candidates"] = [dict(item, status=status) if candidate_id in (None, item.get("id")) else item
+                                       for item in frame.get("candidates", [])]
         self.page._refresh()
 
     def flush_decisions(self):
