@@ -121,9 +121,15 @@ def ensure(controller, rows):
     frames = {row["path"]: row["original_path"] for row in developed(rows)}
     if not frames:
         return True
+    if getattr(controller, "restoring", False):  # this wait runs events, which must not start a second one
+        return False
     parent = QtWidgets.QApplication.activeModalWidget() or controller.window
-    worker = _wait(controller, parent, tr("正在重新显影已释放空间的照片…"),
-                   lambda progress, cancelled: _restore(frames, progress, cancelled))
+    controller.restoring = True
+    try:
+        worker = _wait(controller, parent, tr("正在重新显影已释放空间的照片…"),
+                       lambda progress, cancelled: _restore(frames, progress, cancelled))
+    finally:
+        controller.restoring = False
     cancelled = worker.cancelled.is_set()
     if worker.error:
         controller.window.show_error(worker.error)

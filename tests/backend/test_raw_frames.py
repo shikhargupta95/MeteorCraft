@@ -137,6 +137,31 @@ class RawFramesTest(unittest.TestCase):
         self.assertNotEqual(self.path.stat().st_mtime_ns, self.signature[2])
         self.assertEqual(self.names(), [self.path.name])
 
+    def test_a_file_filled_meanwhile_is_left_alone(self):
+        self.hollow()
+        develop = raw_input.develop
+
+        def filled(*args, **kwargs):
+            rows = develop(*args, **kwargs)
+            self.path.write_bytes(self.full)  # someone else restored it first
+            os.utime(self.path, ns=(10**18, 10**18))
+            return rows
+
+        with patch.object(raw_input, "develop", filled):
+            self.assertEqual(raw_frames.restore({self.path: self.raw}), [dict(path=str(self.path))])
+        self.assertEqual((self.path.read_bytes(), signature(self.path)), (self.full, self.signature))
+        self.assertEqual(self.names(), [self.path.name])
+
+    def test_a_development_error_names_the_photo_and_publishes_nothing(self):
+        self.hollow()
+        emptied = self.path.read_bytes()
+        failed = [dict(raw=str(self.raw), error="no converter")]
+        with patch.object(raw_input, "develop", return_value=failed):
+            (row,) = raw_frames.restore({self.path: self.raw})
+        self.assertIn(self.path.name, row["error"])
+        self.assertIn("no converter", row["error"])
+        self.assertEqual(self.path.read_bytes(), emptied)
+
     def test_a_larger_rebuild_is_not_published_and_a_smaller_one_is_padded(self):
         self.hollow()
         os.truncate(self.path, len(self.full) - 4)

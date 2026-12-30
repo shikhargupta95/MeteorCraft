@@ -174,6 +174,10 @@ class RelativeTools(QtCore.QObject):
             chart, _, deps = stitch_meteor.geometry(record)
             identity = stitch_meteor.base_identity(record, chart, deps)
 
+            # The dialog composites the kept trails too; a radiant may have kept an emptied photo.
+            if not raw_restore.ensure(self.controller, raw_jobs.kept(project)):
+                return
+
             def load_source(key):
                 actions.check_current(self.session, captured)
                 source = actions.source_for(captured[2], key)

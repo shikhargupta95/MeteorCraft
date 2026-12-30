@@ -52,6 +52,12 @@ class RawRestoreTest(unittest.TestCase):
         self.assertTrue(raw_restore.ensure(self.controller, self.rows))
         self.assertEqual((Path(self.path).read_bytes(), self.errors, self.controller.busy), (self.full, [], False))
 
+    def test_a_second_restore_is_refused_while_one_is_waiting(self):
+        raw_frames.hollow(self.path)
+        self.controller.restoring = True
+        self.assertFalse(raw_restore.ensure(self.controller, self.rows))
+        self.assertTrue(raw_frames.is_hollow(self.path))
+
     def test_a_missing_raw_or_a_full_drive_stops_the_job(self):
         raw_frames.hollow(self.path)
         with patch.object(raw_restore.raw_workspace, "free_bytes", return_value=0):

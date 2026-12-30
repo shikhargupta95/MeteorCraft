@@ -218,19 +218,26 @@ def restore(frames, progress=None, cancelled=None):
                 if made is None:
                     continue
                 if "error" in made:
-                    rows.append(dict(path=path, error=made["error"]))
+                    rows.append(_failed(path, made["error"]))
                     continue
                 try:
                     rows.append(_publish(made["path"], path))
                 except OSError as error:
-                    rows.append(dict(path=path, error=tr("无法写入显影结果：{v0}", v0=error)))
+                    rows.append(_failed(path, tr("无法写入显影结果：{v0}", v0=error)))
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         done += len(group)
     return rows
 
 
+def _failed(path, error):
+    return dict(path=path, error=tr("{name}：{error}", name=Path(path).name, error=error))
+
+
 def _publish(made, path):
+    if not is_hollow(path):  # filled meanwhile, by another program or import: keep that, nothing changed
+        os.remove(made)
+        return dict(path=path)
     if _header(made)["shape"] != _header(path)["shape"]:
         return dict(path=path, error=tr("重新显影后的尺寸与原来不同，已保留原对齐结果：{v0}", v0=path))
     if keep_identity(made, path):
