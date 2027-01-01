@@ -1,6 +1,7 @@
 """Select, locate and view an external common TIFF for meteor processing."""
 
 from meteor_align.i18n import tr
+from meteor_align.raw_input import needs_tiff
 import os
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from .backend.preparation import mapping
 from .calibration_actions import CalibrationThread
 from .ui.item_hover import HoverMenu
 from .ui.last_folder import SOURCE, remember, start_folder
-from .ui.materials import is_raw, photo_filters, prefer_tiff
+from .ui.materials import photo_filters, prefer_tiff
 from .ui.panorama import PanoramaCanvas
 
 
@@ -464,7 +465,7 @@ class ReferenceActions(QtCore.QObject):
     def adopt_path(self, path):
         """Use one photo or panorama as the base, without a file dialog."""
         captured = self._capture()
-        if captured is not None and is_raw(path):
+        if captured is not None and needs_tiff(path):
             self.controller.import_materials([path], "base", then=lambda items: self.adopt_path(items[0]["path"]))
         elif captured is not None:
             rows = [row for row in captured[2]["sources"] if os.path.normcase(row["path"]) == os.path.normcase(str(path))]

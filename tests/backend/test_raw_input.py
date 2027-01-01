@@ -113,6 +113,44 @@ class RawInputTest(unittest.TestCase):
         raw_input.develop([first], self.out)
         self.assertTrue(raw_input.is_current(first, self.out))
 
+    def test_a_jpg_becomes_an_upright_8_bit_tiff_with_its_camera_facts(self):
+        from meteor_align.final_export import original_file
+        from meteorcraft_ui.ui.materials import prefer_tiff
+
+        photo = self.root / "a" / "IMG_1.JPG"
+        photo.parent.mkdir()
+        exif = Image.Exif()
+        exif[271], exif[272], exif[274] = "Maker", "Body", 6  # turned a quarter
+        exif.get_ifd(34665).update({36867: "2001:02:03 04:05:06", 42036: "20mm lens", 37386: 20.0, 41989: 20})
+        pixels = np.zeros((40, 56, 3), np.uint8)
+        pixels[:, :28] = 200
+        Image.fromarray(pixels).save(photo, exif=exif, quality=95)
+
+        info = raw_input.raw_info(photo)
+        self.assertEqual((info["width"], info["height"], info["bit_depth"]), (40, 56, 8))
+        row = raw_input.develop([photo], self.out, shadows=True)[0]
+        path = Path(row["path"])
+        self.assertEqual(path, raw_input.developed_path(photo, self.out, False))
+        with tifffile.TiffFile(path) as image:
+            validate_page(image.pages[0])
+            made = image.asarray()
+        self.assertEqual((made.shape, made.dtype), ((56, 40, 3), np.uint8))
+        self.assertGreater(made[:20].mean(), 150)  # the bright left half is now on top
+        self.assertLess(made[-20:].mean(), 50)
+        np.testing.assert_array_equal(_input_details([path])[0], [(40, 56)])
+        self.assertTrue(camera_match(path, camera_key(path)))
+        self.assertTrue(raw_input.is_current(photo, self.out))
+        self.assertTrue(raw_input.is_converted(path))
+        self.assertFalse(raw_input.is_developed(path))  # never treated as uncorrected, emptied or rebuilt
+        self.assertEqual(original_file(dict(path=str(path), original_path=str(photo))), str(path))
+
+        broken = self.root / "a" / "broken.jpg"
+        broken.write_bytes(photo.read_bytes()[:200])
+        self.assertIn("JPG", raw_input.develop([broken], self.out)[0]["error"])
+
+        names = [self.root / name for name in ("x.nef", "x.jpg", "y.tif", "y.jpeg", "z.jpg")]
+        self.assertEqual(prefer_tiff(names)[0], [names[0], names[2], names[4]])
+
     def test_clipped_shadow_noise_does_not_tint_dark_areas_or_touch_bright_ones(self):
         clean, noisy = (raw_input._decode(night_dng(self.root / f"{noise}.dng", noise), True)[0] for noise in (0, 60))
 

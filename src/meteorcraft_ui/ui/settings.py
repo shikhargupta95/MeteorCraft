@@ -215,7 +215,7 @@ class RawFolderCard(QWidget):
         self._busy = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        card, box = _card(tr("RAW 照片文件夹"))
+        card, box = _card(tr("RAW／JPG 照片文件夹"))
         layout.addWidget(card)
         form = _form()
         box.addLayout(form)
@@ -223,7 +223,7 @@ class RawFolderCard(QWidget):
         row.setSpacing(7)
         self.directory = QLineEdit()
         self.directory.setReadOnly(True)
-        self.directory.setAccessibleName(tr("RAW 照片文件夹"))
+        self.directory.setAccessibleName(tr("RAW／JPG 照片文件夹"))
         self.directory.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(self.directory, 1)
         self.change = _button(tr("更换文件夹…"), self._change)
@@ -333,7 +333,7 @@ class RawFolderCard(QWidget):
     def _change(self):
         current = raw_workspace.working_folder()
         chosen = QFileDialog.getExistingDirectory(
-            self, tr("选择 RAW 照片文件夹"), str(current) if current else "")
+            self, tr("选择 RAW／JPG 照片文件夹"), str(current) if current else "")
         if not chosen:
             return
         try:

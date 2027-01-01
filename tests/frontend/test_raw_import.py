@@ -76,6 +76,39 @@ class FakeDeveloper:
         return rows
 
 
+class JpegImportTest(unittest.TestCase):
+    """The real converter and session: a JPG is accepted for every purpose."""
+
+    def test_base_meteor_and_ha_imports_keep_the_jpg_as_original(self):
+        from PIL import Image
+        from meteorcraft_ui.application.material_tasks import MaterialScanThread
+
+        temp = TemporaryDirectory(prefix="jpg-", dir=cache_root())
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name).resolve()
+        isolation = patch.dict(os.environ, {"METEOR_CONFIG_HOME": str(folder / "config"),
+                                            "METEOR_CACHE_ROOT": str(folder / "cache")})
+        isolation.start()
+        self.addCleanup(isolation.stop)
+        session = ProjectSession(ROOT)
+        self.addCleanup(session.close)
+        session.create("jpg", folder)
+        for level, purpose in enumerate(("base", "meteor", "ha")):
+            photo = folder / f"{purpose}.jpg"
+            Image.new("RGB", (72, 48), (40 * level + 20,) * 3).save(photo)
+            worker = MaterialScanThread(session, [str(photo)], purpose, session.material_token,
+                                        folder=folder / "made")
+            worker.space_requested.connect(lambda *_: worker.space_answered.set(), QtCore.Qt.DirectConnection)
+            worker.run()
+            self.assertEqual((worker.error, worker.result["issues"]), ("", []))
+            session.apply_material_import(worker.result, purpose, session.material_token)
+            source = session.project["sources"][-1]
+            self.assertEqual(source["original_path"], str(photo))
+            self.assertEqual(Path(source["path"]).parent, folder / "made")
+            self.assertEqual(session.read_material_preview(source["path"]).shape, (48, 72, 3))
+        self.assertEqual(len(session.project["sources"]), 3)
+
+
 class RawSessionTest(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="raw-", dir=cache_root())

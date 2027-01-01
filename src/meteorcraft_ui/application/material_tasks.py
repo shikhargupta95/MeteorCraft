@@ -51,9 +51,9 @@ class MaterialScanThread(QtCore.QThread):
 
     def _develop(self):
         """Develop the raws: (paths to scan, {developed TIFF: raw}, issues)."""
-        batch = [str(Path(path).resolve()) if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES else path
+        batch = [str(Path(path).resolve()) if raw_input.needs_tiff(path) else path
                  for path in self.paths]
-        raws = [path for path in batch if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES]
+        raws = [path for path in batch if raw_input.needs_tiff(path)]
         usable, failed, developed = [], [], {}
         for index, raw in enumerate(raws, 1):
             if self.cancelled.is_set():
@@ -62,7 +62,7 @@ class MaterialScanThread(QtCore.QThread):
                 usable.append((raw, raw_input.raw_info(raw)))
             except (OSError, ValueError) as error:
                 usable.append((raw, error))  # only matters if it still has to be developed
-            self.progress.emit(index, len(raws), tr("正在读取 RAW 原片"))
+            self.progress.emit(index, len(raws), tr("正在读取原照片"))
         while not self.cancelled.is_set():
             folder = self.folder
             pending = []
@@ -94,7 +94,7 @@ class MaterialScanThread(QtCore.QThread):
                     developed[os.path.normcase(row["raw"])] = str(Path(row["path"]).resolve())
         paths, origins = [], {}
         for path in batch:
-            if Path(path).suffix.lower() not in raw_input.RAW_SUFFIXES:
+            if not raw_input.needs_tiff(path):
                 paths.append(path)
             elif tiff := developed.get(os.path.normcase(path)):
                 paths.append(tiff)

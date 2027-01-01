@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from meteor_align.i18n import tr
-from meteor_align import raw_workspace
+from meteor_align import raw_input, raw_workspace
 from datetime import datetime
 import os
 from pathlib import Path
@@ -23,7 +23,7 @@ from .ui.last_folder import PROJECT, SOURCE, remember, start_folder
 from .ui.frames_prompt import MeteorFramesDialog
 from . import raw_restore
 from .ui import working_folder
-from .ui.materials import is_raw, photo_filters, prefer_tiff
+from .ui.materials import photo_filters, prefer_tiff
 from .ui.window import MainWindow, _collect_dropped_tiffs
 from .ui.working_folder import offer_working_folder
 from .ui.language import create_application
@@ -264,7 +264,7 @@ class ProjectController(QtCore.QObject):
         if files:
             self.start_sequence(files)
         else:
-            self.window.show_error(tr("仅支持导入 TIFF 或 RAW 照片。"))
+            self.window.show_error(tr("仅支持导入 TIFF、RAW 或 JPG 照片。"))
 
     @QtCore.pyqtSlot(list)
     def start_sequence(self, files) -> None:
@@ -319,7 +319,7 @@ class ProjectController(QtCore.QObject):
             self.window.show_error(tr("请选择素材用途。"))
             return False
         folder = None
-        if any(map(is_raw, paths)):
+        if any(map(raw_input.needs_tiff, paths)):
             token = self.session.material_token
             folder = working_folder.ensure_working_folder(self.window)
             if folder is None or self.busy or self.session.material_token is not token:
@@ -339,7 +339,7 @@ class ProjectController(QtCore.QObject):
         worker.progress.connect(self._import_progress)
         worker.finished.connect(self._import_finished)
         self.window.set_import_state(
-            True, 0, len(worker.paths), tr("正在读取 RAW 原片") if folder else tr("正在检查 TIFF 素材…"))
+            True, 0, len(worker.paths), tr("正在读取原照片") if folder else tr("正在检查 TIFF 素材…"))
         self.window.show_error("")
         worker.start()
         return True
@@ -405,7 +405,7 @@ class ProjectController(QtCore.QObject):
                 if worker.token is self.session.material_token:
                     issues = worker.result["issues"]
                     state = "completed" if worker.result["items"] else "failed"
-                    message = tr("RAW 原片已显影。") if state == "completed" else tr("RAW 原片无法使用，工程未改动。")
+                    message = tr("原照片已转换。") if state == "completed" else tr("原照片无法使用，工程未改动。")
             else:
                 report = self.session.apply_material_import(
                     worker.result, worker.purpose, worker.token,
@@ -591,7 +591,7 @@ class ProjectController(QtCore.QObject):
         name = Path(source["path"]).name
         start = Path(source["path"]).parent
         raw = source.get("original_path")
-        if not Path(source["path"]).is_file() and raw and is_raw(raw) and Path(raw).is_file():
+        if not Path(source["path"]).is_file() and raw and raw_input.needs_tiff(raw) and Path(raw).is_file():
             start = Path(raw)  # preselected, so confirming develops the missing TIFF again
         target, _ = QtWidgets.QFileDialog.getOpenFileName(
             self.window, tr("选择移动后的原照片"), str(start), photo_filters(),
@@ -605,7 +605,7 @@ class ProjectController(QtCore.QObject):
         )
         if answer != QtWidgets.QMessageBox.Yes or self.busy:
             return
-        if is_raw(target):
+        if raw_input.needs_tiff(target):
             self._relink_raw(source, target)
             return
         try:

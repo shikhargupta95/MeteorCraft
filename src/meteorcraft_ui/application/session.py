@@ -548,9 +548,9 @@ class ProjectSession:
                            for row in active.loaded["sources"]):
                         raise ValueError(tr("该照片已在工程中。"))
                     updates["original_path"] = str(original_path)
-                elif Path(source.get("original_path") or "").suffix.lower() in raw_input.RAW_SUFFIXES:
+                elif raw_input.needs_tiff(source.get("original_path") or ""):
                     # A TIFF from elsewhere replaces the developed one: the raw no longer describes it.
-                    forget_raw = not raw_input.is_developed(path)
+                    forget_raw = not raw_input.is_converted(path)
             except (OSError, ValueError, TypeError) as error:
                 raise ProjectError(str(error)) from error
             if source.get("usage") == "ha":
