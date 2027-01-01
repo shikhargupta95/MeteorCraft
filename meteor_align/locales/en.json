@@ -1946,7 +1946,7 @@
  "渲染块顺序与任务不一致。": "The render tile order does not match the task.",
  "渲染采用接缝的底图 · {v0}%": "Rendering the base image with applied seams · {v0}%",
  "源图与模型尺寸不符": "The source image and the model have different sizes",
- "滚轮放大时显示高清细节": "High Detail Appears When Zooming With The Wheel",
+ "滚轮放大时显示高清细节": "Sharp Detail On Wheel Zoom",
  "滚轮高清预览设置必须为布尔值。": "The scroll-wheel HD preview setting must be a boolean.",
  "灰度遮罩 (*.png)": "Grayscale Mask (*.png)",
  "点击矩形的对角。": "Click the opposite corner of the rectangle.",
