@@ -481,11 +481,25 @@ class ProjectController(QtCore.QObject):
         except ProjectError as error:
             self.window.show_error(str(error))
 
+    def raw_behind(self, path):
+        """The raw of a JPEG meteor frame, to develop as TIFF16; None, after saying why, when it is gone."""
+        for row in (self.session.project or {}).get("sources", []):
+            raw = row.get("original_path")
+            if os.path.normcase(row["path"]) == os.path.normcase(str(path)) and raw and Path(raw).is_file():
+                return raw
+        self.window.show_error(tr("{name} 是 JPEG 流星帧，作为底图前需从原 RAW 生成 16 位 TIFF，但找不到原 RAW。工程未改动。",
+                                  name=Path(path).name))
+        return None
+
     @QtCore.pyqtSlot(str, str)
     def set_material_usage(self, source_id: str, usage: str) -> None:
         if self.busy:
             return
-        rows = [row for row in (self.session.project or {}).get("sources", []) if row.get("id") == source_id]
+        source = next((row for row in (self.session.project or {}).get("sources", []) if row.get("id") == source_id), None)
+        if source and usage != "meteor" and raw_input.is_jpeg_frame(source["path"]):
+            self._develop_master(source, usage)
+            return
+        rows = [source] if source else []
         if usage != "meteor" and not raw_restore.ensure(self, rows):  # an emptied photo may only stay a meteor frame
             return
         try:
@@ -493,6 +507,22 @@ class ProjectController(QtCore.QObject):
             self._refresh()
         except ProjectError as error:
             self.window.show_error(str(error))
+
+    def _develop_master(self, source, usage) -> None:
+        """A JPEG meteor frame changes use: bind it to the TIFF16 of its raw first, or change nothing."""
+        raw = self.raw_behind(source["path"])
+        if raw is None:
+            return
+
+        def bind(items):
+            try:
+                self.session.relink_material(source["id"], items[0]["path"], original_path=items[0]["original_path"])
+                self.session.set_material_usage(source["id"], usage)
+            except (OSError, ValueError, ProjectError) as error:
+                self.window.show_error(str(error))
+            self._refresh()
+
+        self.import_materials([raw], "base", then=bind)
 
     @QtCore.pyqtSlot(str)
     def request_material_preview(self, source_id: str) -> None:

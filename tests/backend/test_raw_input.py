@@ -16,6 +16,7 @@ from meteor_align.camera_lens import camera_key, camera_match
 from meteor_align.desktop_stitch import _input_details
 from meteor_align.duplicate_meteors import same_meteors
 from meteor_align.image_input import validate_page
+from meteor_align.stitch_meteor import is_base_frame
 
 SAMPLES = os.environ.get("METEOR_RAW_SAMPLES", "")
 
@@ -252,6 +253,55 @@ class RawInputTest(unittest.TestCase):
             target.unlink()
             self.assertIn("Adobe DNG Converter", raw_input._job(*job, "converter.exe", str(self.out)))
         self.assertEqual(self.names(), [])
+
+    def test_jpeg_meteor_frames_live_beside_the_tiff16(self):
+        raw = tiny_dng(self.root / "frame.dng")
+        rows = raw_input.develop([raw], self.out, encoding=raw_input.JPEG)
+        jpeg = raw_input.developed_path(raw, self.out, encoding=raw_input.JPEG)
+        self.assertEqual(rows, [dict(raw=str(raw), path=str(jpeg))])
+        self.assertTrue(raw_input.is_current(raw, self.out, encoding=raw_input.JPEG))
+        self.assertFalse(raw_input.is_current(raw, self.out))  # a base photo cannot be JPEG
+        stamp = jpeg.stat().st_mtime_ns
+        master = Path(raw_input.develop([raw], self.out)[0]["path"])
+        self.assertEqual(master, raw_input.developed_path(raw, self.out))
+        self.assertEqual(self.names(), sorted((jpeg.name, master.name)))
+        self.assertEqual(jpeg.stat().st_mtime_ns, stamp)
+        with tifffile.TiffFile(jpeg) as small, tifffile.TiffFile(master) as full:
+            page = small.pages[0]
+            self.assertEqual((int(page.compression), int(page.photometric), page.rowsperstrip, page.dtype),
+                             (7, 2, 40, np.uint8))
+            small.filehandle.seek(page.dataoffsets[0])
+            data = small.filehandle.read(page.databytecounts[0])
+            start = data.find(b"\xff\xc0")
+            self.assertEqual([data[start + 11 + 3 * channel] for channel in range(3)], [0x11] * 3)  # 4:4:4
+            expected = ((full.pages[0].asarray().astype(np.uint32) + 128) // 257).astype(int)
+            self.assertLess(np.abs(page.asarray().astype(int) - expected).mean(axis=(0, 1)).max(), 1)  # colours survive
+            for code in (305, 34675):
+                self.assertEqual(page.tags[code].value, full.pages[0].tags[code].value)
+        with tifffile.TiffFile(jpeg) as image:
+            self.assertEqual(validate_page(image.pages[0])[1::-1], (56, 40))
+        self.assertEqual(camera_key(jpeg), camera_key(master))
+        self.assertLess(jpeg.stat().st_size, raw_input.estimated_bytes(raw_input.raw_info(raw), raw_input.JPEG))
+        # A meteor request now has its own file, and falls back to the TIFF16 when that is gone.
+        self.assertEqual(raw_input.current_path(raw, self.out, encoding=raw_input.JPEG), jpeg)
+        jpeg.unlink()
+        self.assertEqual(raw_input.develop([raw], self.out, encoding=raw_input.JPEG)[0]["path"], str(master))
+        self.assertEqual(self.names(), [master.name])
+
+    def test_the_jpeg_frame_and_tiff16_base_of_one_raw_are_the_same_photo(self):
+        first = tiny_dng(self.root / "first.dng")
+        other = tiny_dng(self.root / "other.dng", value=5000)
+        os.utime(first, ns=(10**18, 10**18))
+        os.utime(other, ns=(10**18 + 10**10, 10**18 + 10**10))
+        small = [row["path"] for row in raw_input.develop([first, other], self.out, encoding=raw_input.JPEG)]
+        record = dict(image=raw_input.develop([first], self.out)[0]["path"])
+        self.assertTrue(is_base_frame(dict(path=small[0]), record))
+        self.assertTrue(is_base_frame(dict(path=str(self.root / "gone.tif"), original_path=small[0]), record))
+        self.assertFalse(is_base_frame(dict(path=small[1]), record))
+        plain = self.root / "plain.tif"
+        tifffile.imwrite(plain, np.zeros((40, 56, 3), np.uint16), photometric="rgb")
+        self.assertFalse(is_base_frame(dict(path=str(plain)), record))
+        self.assertFalse(is_base_frame(dict(path=small[0]), dict(image=str(plain))))
 
     def test_a_developed_raw_never_shares_a_lens_with_another_tiff_of_its_camera(self):
         raw = tiny_dng(self.root / "frame.dng")

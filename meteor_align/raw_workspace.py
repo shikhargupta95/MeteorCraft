@@ -9,6 +9,7 @@ from pathlib import Path
 from . import raw_frames, storage
 from .i18n import tr
 from .project import save_project
+from .raw_input import JPEG, TIFF16
 
 # Kept free after writing: on the Windows drive, stitching work and the page file need room too.
 RESERVE = 2048 * storage.MIB
@@ -117,6 +118,19 @@ def set_adobe_converter(enabled, path=None):
         _write(**changes)
     except OSError as error:
         raise ValueError(tr("无法保存转换器设置：{error}", error=error)) from error
+
+
+def meteor_encoding():
+    """How raw meteor frames are stored: raw_input.TIFF16 (default) or JPEG. Base photos are always TIFF16."""
+    return JPEG if _record().get("meteor_encoding") == JPEG else TIFF16
+
+
+def set_meteor_encoding(encoding):
+    """Remember the choice. Raises ValueError with a translated reason."""
+    try:
+        _write(meteor_encoding=JPEG if encoding == JPEG else TIFF16)
+    except OSError as error:
+        raise ValueError(tr("无法保存流星帧格式设置：{error}", error=error)) from error
 
 
 def free_bytes(folder):
