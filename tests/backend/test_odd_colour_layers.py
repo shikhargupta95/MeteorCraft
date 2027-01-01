@@ -40,8 +40,8 @@ class OddColourLayerTests(TestCase):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             layers = write_layers(folder, [1, 1, 2.2, 1, 1])
-            native = Mock(folder=folder, cancelled=lambda: False, on_composition_frame=None)
-            layout = Mock(crop=(0, 64, 0, 64), wrap=False)
+            native = Mock(find_redundant=False, folder=folder, cancelled=lambda: False, on_composition_frame=None)
+            layout = Mock(ground=None, crop=(0, 64, 0, 64), wrap=False)
             prefix = 'meteor_align.desktop_stitch.'
             with patch(prefix + '_remap_layers', return_value=layers), \
                     patch(prefix + '_remap_coverage', return_value=nullcontext(((0, 0), (0, 0), None, [], []))), \
