@@ -254,11 +254,12 @@ class _Native:
             with log.open(encoding='utf8', errors='replace') as stream:
                 tail = ' '.join(deque((line.strip() for line in stream if line.strip()), maxlen=3))
             if 'bad allocation' in tail:
-                raise ValueError(tr("内存不足，{executable} 无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。", executable=executable))
+                raise ValueError(tr("内存不足，全景拼接器无法完成。请关闭其他占用内存的程序，或减少照片数量后重试。"))
             if 'excessive image overlap' in tail:
                 logging.getLogger(__name__).warning('%s: %s', executable, tail)
                 raise ValueError(tr("照片之间几乎完全重叠，选不出接缝。请去掉内容几乎相同的照片，保留拍摄方向不同、彼此部分重叠的照片后重试。"))
-            raise ValueError(tr("{executable} 运行失败（{v1}）。{tail}", executable=executable, v1=task.returncode, tail=tail))
+            logging.getLogger(__name__).warning('%s failed (%s): %s', executable, task.returncode, tail)
+            raise ValueError(tr("全景拼接器运行失败（{v1}）。{tail}", v1=task.returncode, tail=tail))
         self.check_space()
         return output
 
@@ -597,6 +598,24 @@ def _solve_prepared(native, paths, result, prepared, progress, check, hold_focal
     verify_geometry(geometry, result)
 
 
+def _separate_groups(log, paths):
+    """Name the photos behind the stitcher's "[0, 1], [2]" report of sets it could not join, or None."""
+    found = re.findall(r'Image groups:\s*((?:\[[\d, ]+\][,\s]*)+)', log)  # one group per line
+    if not found:
+        return None
+    groups = [[int(index) for index in group.split(',')] for group in re.findall(r'\[([\d, ]+)\]', found[-1])]
+    if any(index >= len(paths) for group in groups for index in group):
+        return None
+    lines = []
+    for number, group in enumerate(sorted(groups, key=len, reverse=True), 1):
+        names = [paths[index].name for index in group]
+        if len(names) > 4:
+            names = [names[0], '…', names[-1]]
+        lines.append(tr("第 {v0} 组（{v1} 张）：{v2}", v0=number, v1=len(group), v2=tr('、').join(names)))
+    return tr("全景拼接器无法把全部照片连在一起，它们分成了互不相连的几组：\n{groups}\n请只保留同一幅全景的照片；单独成组的照片（例如几乎全黑、没有可匹配内容的）请取消勾选后重试。",
+              groups='\n'.join(lines))
+
+
 def _alignment(native, paths, reused, progress, *, timings=None, hold_focal=False):
     if reused is not None:
         existing = Path(reused).resolve(strict=True)
@@ -660,7 +679,14 @@ def _alignment(native, paths, reused, progress, *, timings=None, hold_focal=Fals
                 native.composition_shown = False
         progress(tr('快速匹配未完成，正在从原片执行完整匹配'))
         result.write_bytes(initial)
-        native.run('solve', 'hugin_executor', '--assistant', result, progress=report)
+        try:
+            native.run('solve', 'hugin_executor', '--assistant', result, progress=report)
+        except ValueError:
+            log = native.folder / 'solve.log'
+            separate = _separate_groups(log.read_text(encoding='utf8', errors='replace') if log.is_file() else '', paths)
+            if separate:
+                raise ValueError(separate) from None
+            raise
     _validate_alignment(result, paths)
     return result, False
 
