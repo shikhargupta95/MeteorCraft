@@ -2937,7 +2937,7 @@
   "JPG 照片 (*.jpg *.jpeg)": "JPG Photos (*.jpg *.jpeg)",
   "RAW → JPEG（实验）": "RAW → JPEG (experimental)",
   "JPEG 精度说明": "About JPEG accuracy",
-  "实验功能。JPEG 只有 8 位，精度低于 16 位 TIFF：暗弱流星可能漏检或只检出一段，检测结果可能与 TIFF 不同；大幅提亮时暗部可能出现色阶和压缩痕迹。重要素材请用 TIFF。": "Experimental. JPEG is 8-bit and less accurate than 16-bit TIFF: faint meteors may be missed or only partly found, and detection can differ from TIFF. Dark areas may show banding and compression marks when brightened strongly. Use TIFF for photos that matter.",
+  "实验功能。JPEG 只有 8 位，精度低于 16 位 TIFF。在 67 张照片的测试中，约四分之一的检测结果与 TIFF 不同：多为很暗的痕迹，但也漏掉过一条清晰可见的轨迹。大幅提亮时暗部还可能出现色阶。重要素材请用 TIFF。": "Experimental. JPEG is 8-bit and less accurate than 16-bit TIFF. In a test on 67 photos, about one detection in four differed from TIFF: mostly very faint trails, but one clearly visible trail was also missed. Dark areas may show banding when brightened strongly. Use TIFF for photos that matter.",
   "流星帧格式": "Frame format",
   "TIFF，16 位（默认）": "TIFF, 16-bit (default)",
   "JPEG（实验功能，约小 5 倍，8 位）": "JPEG (experimental, about 5 times smaller, 8-bit)",

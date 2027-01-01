@@ -209,7 +209,7 @@ class _ClickedChoice(QComboBox):
 
 def _jpeg_hint():
     """The "?" beside the frame format: what choosing JPEG can cost, shown on hover."""
-    text = tr("实验功能。JPEG 只有 8 位，精度低于 16 位 TIFF：暗弱流星可能漏检或只检出一段，检测结果可能与 TIFF 不同；大幅提亮时暗部可能出现色阶和压缩痕迹。重要素材请用 TIFF。")
+    text = tr("实验功能。JPEG 只有 8 位，精度低于 16 位 TIFF。在 67 张照片的测试中，约四分之一的检测结果与 TIFF 不同：多为很暗的痕迹，但也漏掉过一条清晰可见的轨迹。大幅提亮时暗部还可能出现色阶。重要素材请用 TIFF。")
     mark = QLabel("?")
     mark.setObjectName("jpegHint")
     mark.setAccessibleName(tr("JPEG 精度说明"))
