@@ -1325,6 +1325,47 @@ def _odd_colour_layers(layers, cancelled, block=8, deviation=.30, share=.10):
     return odd
 
 
+def _redundant_frames(native, layers, options):
+    """Positions of the fewest nearly-covered layers to remove so that Enblend accepts the rest, or []."""
+    def failed(log, text):
+        path = native.folder / log
+        return path.is_file() and text in path.read_bytes()
+
+    if not failed('blend.log', b'excessive image overlap'):
+        return []
+    placed = []
+    for layer in layers:
+        _check_cancelled(native.cancelled)
+        with tifffile.TiffFile(layer) as tiff:
+            page = tiff.pages[0]
+            placed.append((_position(page, 'X') // 4, _position(page, 'Y') // 4, page.asarray()[::4, ::4, 3] > 0))
+    height = max(y + mask.shape[0] for _, y, mask in placed)
+    width = max(x + mask.shape[1] for x, _, mask in placed)
+    cover = np.zeros((len(layers), height, width), bool)
+    for plane, (x, y, mask) in zip(cover, placed):
+        plane[y:y + mask.shape[0], x:x + mask.shape[1]] = mask
+    area = cover.sum((1, 2))
+    keep = list(range(len(layers)))
+    while len(keep) > 2:
+        count = cover[keep].sum(0)
+        # Under half a percent of its own: removing it loses no visible coverage.
+        spare = [i for i in keep if (cover[i] & (count == 1)).sum() <= .005 * area[i]]
+        if not spare:
+            break
+        keep.remove(max(spare, key=lambda i: max((cover[i] & cover[j]).sum() for j in keep if j != i)
+                        / max(area[i], 1)))
+        try:
+            native.run('blend-check', 'enblend', *options, '--', *(layers[i].name for i in keep))
+        except ValueError:
+            if failed('blend-check.log', b'excessive image overlap'):
+                continue
+            # The real blend retries an all-black mask by itself; anything else is not about overlap.
+            if not failed('blend-check.log', b'mask is entirely black'):
+                return []
+        return sorted(set(range(len(layers))) - set(keep))
+    return []
+
+
 def _blend(native, layout, count, profile, progress, *, compression='LZW', preview_seams=None, paths=()):
     left, right, top, bottom = layout.crop
     width, height = right - left, bottom - top
@@ -1367,14 +1408,27 @@ def _blend(native, layout, count, profile, progress, *, compression='LZW', previ
             else:
                 preview_seams.blend(native, args)
         try:
-            blend(args)
-        except ValueError:
-            log = native.folder / 'blend.log'
-            if not log.is_file() or b'mask is entirely black' not in log.read_bytes():
+            try:
+                blend(args)
+            except ValueError:
+                log = native.folder / 'blend.log'
+                if not log.is_file() or b'mask is entirely black' not in log.read_bytes():
+                    raise
+                # Layers that a second pass leaves almost fully covered add a sliver Enblend's 1/8 mask grid drops.
+                _check_cancelled(native.cancelled)
+                blend(('--fine-mask', *args))
+        except ValueError as error:
+            # Only a fresh preview may change the photo set; an export or replay is bound to its composition.
+            if not getattr(native, 'find_redundant', False):
                 raise
-            # Layers that a second pass leaves almost fully covered add a sliver Enblend's 1/8 mask grid drops.
-            _check_cancelled(native.cancelled)
-            blend(('--fine-mask', *args))
+            progress(tr('部分照片内容重复，正在找出需要略过的照片'))
+            options = list(args[:args.index('--')])
+            options[options.index('-o') + 1] = native.folder / 'overlap-check.tif'
+            left_out = _redundant_frames(native, layers, options)
+            if not left_out:
+                raise
+            from .repeated_views import RedundantFrames
+            raise RedundantFrames(str(error), left_out) from None
         stage(progress, 80, tr('核对融合输出的透明覆盖与色彩配置'))
         _verify_blend(output, (width, height), profile, union, position, native.cancelled, native.timings)
     if preview_seams is not None:
@@ -1638,6 +1692,7 @@ def render_preview(paths, mode, projection, workdir, progress, cancelled, *, ali
     with TemporaryDirectory(prefix='stitch-', dir=workdir) as temp:
         native = _Native(Path(temp), cancelled, timings=timings)
         native.on_composition_frame = on_composition_frame
+        native.find_redundant = True
         if on_composition_frame is not None and alignment is None:
             def preview_geometry(geometry):
                 try:

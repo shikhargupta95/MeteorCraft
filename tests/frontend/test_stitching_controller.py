@@ -13,6 +13,7 @@ import tifffile
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from meteor_align import desktop_stitch, storage
+from meteor_align.repeated_views import RedundantFrames
 from meteorcraft_ui import stitching
 from meteorcraft_ui.backend.preparation import panorama_mode
 from meteorcraft_ui.ui import stitch_export_dialog
@@ -87,6 +88,27 @@ class PreviewTests(Harness):
         self.assertIsNotNone(self.stitch.alignment)
         self.assertIn("已恢复工程预览 · 96 × 64 像素", self.stitch.outcome[1])
         self.assertTrue(self.window._panorama.export_button.isEnabled())
+
+    def test_redundant_photos_are_left_out_unticked_and_explained(self):
+        fake, calls = self.fake_render(), []
+        def once(paths, *args, **kwargs):
+            calls.append(len(paths))
+            if len(calls) == 1:
+                raise RedundantFrames("overlap", [1])
+            return fake(paths, *args, **kwargs)
+        before = stitching._selection(self.session.project)
+        self.run_preview(once)
+        kept = stitching._selection(self.session.project)
+        self.assertEqual(calls, [len(before), len(before) - 1])
+        self.assertEqual(kept, before[:1] + before[2:])
+        self.assertEqual(self.stitch.outcome[0], "检查底图预览")
+        self.assertIsNotNone(self.stitch.composition)
+        dropped = next(row for row in self.session.project["sources"] if Path(row["path"]) == before[1])
+        self.assertFalse(dropped["base_enabled"])
+        self.assertIn(before[1].stem, self.stitch._display_outcome()[1])
+        self.reopen()
+        self.assertIsNotNone(self.stitch.composition)
+        self.assertIn(before[1].stem, self.stitch._display_outcome()[1])
 
     def test_reset_forgets_the_saved_solve_and_stitches_afresh(self):
         self.run_preview()

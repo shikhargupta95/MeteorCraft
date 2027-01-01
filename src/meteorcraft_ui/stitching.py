@@ -129,6 +129,7 @@ class StitchWorker(QtCore.QThread):
         self.chosen = ""
         self.composition = self.native_size = None
         self.colour_outliers = None
+        self.left_out = []  # photos the preview was made without; self.paths holds the rest
         self.error = ""
 
     def run(self):
@@ -171,11 +172,23 @@ class StitchWorker(QtCore.QThread):
                             self.chosen = self.projection
                             self.reused_alignment = True
                             return
-                        result = render_preview(self.paths, self.mode, self.projection, work,
-                                                self.progress.emit, self.cancelled.is_set,
-                                                alignment=previous, rotation=self.rotation,
-                                                on_composition_frame=self.publish_frame,
-                                                preview_seams=self.preview_seams, hold_focal=self.hold_focal)
+                        from meteor_align.repeated_views import RedundantFrames
+                        while True:
+                            try:
+                                result = render_preview(self.paths, self.mode, self.projection, work,
+                                                        self.progress.emit, self.cancelled.is_set,
+                                                        alignment=previous, rotation=self.rotation,
+                                                        on_composition_frame=self.publish_frame,
+                                                        preview_seams=self.preview_seams, hold_focal=self.hold_focal)
+                                break
+                            except RedundantFrames as error:
+                                kept = tuple(p for i, p in enumerate(self.paths) if i not in set(error.left_out))
+                                if len(kept) < 2 or len(kept) == len(self.paths):
+                                    raise
+                                self.left_out += [p for p in self.paths if p not in kept]
+                                self.paths, previous = kept, None
+                                self.preview_seams = PreviewSeams(kept)
+                                self.progress.emit(tr("略过 {count} 张内容重复的照片后重新拼接", count=len(self.left_out)))
                         if self.cancelled.is_set():
                             return
                         self.image = QtGui.QImage(str(result["image"]))
@@ -263,6 +276,7 @@ class StitchController(QtCore.QObject):
         self.preview_tiff = None
         self.outcome = None
         self.colour_outliers = None  # None: no verdict; []: the preview has no outliers
+        self.left_out = []  # paths unticked because the preview could not be seamed with them
         self.preview_seams = None
         self.page.mode.activated.connect(self.set_mode)
         self.page.projection.activated.connect(self.set_projection)
@@ -408,7 +422,7 @@ class StitchController(QtCore.QObject):
                                      [row[:3] for row in self.geometry_key[1]])
             record.update(mode="surround", projection="surround", rotation=angle, native_size=list(native),
                           source_profile=self.source_profile_name, rotation_ready=True,
-                          colour_outliers=self.colour_outliers)
+                          colour_outliers=self.colour_outliers, left_out=self.left_out)
             if original_record:
                 record["rotation_origin"] = original_record
             seams = None
@@ -540,6 +554,7 @@ class StitchController(QtCore.QObject):
             self.preview_tiff = None
             self.preview_image = None
             self.outcome = self.colour_outliers = None
+            self.left_out = []
             self.composition = self.native_size = None
             self.view_key = view
             self._restore_preview(project, signatures, mode, projection)
@@ -560,6 +575,11 @@ class StitchController(QtCore.QObject):
         if self.colour_outliers:
             names = tr("、").join(Path(row["path"]).stem for row in self.colour_outliers)
             notices.append(tr("色彩异常原片：{names}", names=names))
+        if self.left_out:
+            from meteor_align.repeated_views import shown_name
+            names = [shown_name(path) for path in self.left_out]
+            notices.append(tr("已取消勾选 {count} 张内容重复的照片：{names}。它们拍到的画面其他照片已经覆盖，保留会让拼接器选不出接缝。",
+                              count=len(names), names=tr("、").join(names[:20]) + (" …" if len(names) > 20 else "")))
         notices = list(filter(None, notices))
         if self.outcome and notices:
             title, message = self.outcome
@@ -570,6 +590,7 @@ class StitchController(QtCore.QObject):
         # By position in the selection, which the shown verdicts always belong to; paths may be spelled differently.
         selection = _selection(project)
         shares = {selection[row["index"]]: row["share"] for row in self.colour_outliers or ()}
+        left_out = {Path(path) for path in self.left_out}
         rows = []
         for source in project.get("sources", []):
             if source.get("usage") not in ("base", "both"):
@@ -582,6 +603,8 @@ class StitchController(QtCore.QObject):
             tip = str(path)
             if status == "warning":
                 tip = tr("色彩与相邻原片不一致，涉及 {percent}% 的重叠区域", percent=round(share * 100)) + "\n" + tip
+            if not checked and path in left_out:
+                status, tip = "warning", tr("内容与其他照片重复，拼接时已自动取消勾选") + "\n" + tip
             rows.append((source["id"], path.name, checked, status, tip))
         self.page.photos.set_rows(rows)
 
@@ -644,6 +667,8 @@ class StitchController(QtCore.QObject):
             self.source_profile_name = record.get("source_profile")
             self.frame_record = record
             self.colour_outliers = record.get("colour_outliers")
+            self.left_out = record.get("left_out") or []
+            self._show_photos(project)
             from meteor_align.preview_seams import PreviewSeams
             archive = None
             if record.get("preview_ownership"):
@@ -845,6 +870,7 @@ class StitchController(QtCore.QObject):
             if _composition_parts(self.composition)[-1]:
                 self.worker.replay_geometry = self.composition, self.native_size, self.source_profile_name
                 self.worker.colour_outliers = self.colour_outliers  # same composition, not re-checked
+                self.worker.left_out = [Path(path) for path in self.left_out]
         self.worker.previous_frame = self.page.view._source_image, self.page.view.frame_scale
         self.worker.rotation = angle
         self.worker.hold_focal = self.page.hold_focal.isChecked()
@@ -892,6 +918,15 @@ class StitchController(QtCore.QObject):
             self.owner.tasks.progress(0, 0, tr("正在停止拼接…"), True)
             self.owner.window.set_processing_state(True, message=tr("正在停止拼接…"), stopping=True)
 
+    def _untick_left_out(self, worker):
+        """Make the ticked photos match the ones in the finished preview; only their panorama tick changes."""
+        left_out = set(worker.left_out)
+        ids = [row["id"] for row in _base_rows(self.owner.session.project) if Path(row["path"]) in left_out]
+        self.owner.set_materials_enabled(ids, "base", False)
+        self.refresh(self.owner.session.project or {})
+        if _selection(self.owner.session.project) == tuple(worker.paths):
+            self.job_key = self.view_key  # the new selection is the one this preview was made from
+
     def finished(self):
         worker = self.worker
         worker.wait()
@@ -899,6 +934,8 @@ class StitchController(QtCore.QObject):
         self.worker = None
         self.owner.busy = False
         self.refresh(self.owner.session.project or {})
+        if worker.left_out and not cancelled and not worker.error and self.view_key == self.job_key:
+            self._untick_left_out(worker)
         if cancelled:
             state, title, message = "cancelled", tr("预览已停止"), tr("可重新生成预览。")
         elif self.view_key != self.job_key:
@@ -915,6 +952,8 @@ class StitchController(QtCore.QObject):
             self.source_profile_name = worker.source_profile_name
             self.preview_tiff = worker.preview_tiff
             self.colour_outliers = worker.colour_outliers
+            self.left_out = [str(path) for path in worker.left_out]
+            self._show_photos(self.owner.session.project or {})
             if not worker.reused_alignment:
                 self.owner.session.store_camera_solution({
                     "solver": worker.solver, "sources": [list(item) for item in self.geometry_key[1]],
@@ -931,7 +970,8 @@ class StitchController(QtCore.QObject):
                                          worker.composition, [row[:3] for row in self.geometry_key[1]])
                 self.frame_record = dict(record, mode=self.view_key[1], projection=self.view_key[2],
                     rotation=worker.rotation, rotation_ready=True, native_size=list(worker.native_size),
-                    source_profile=worker.source_profile_name, colour_outliers=worker.colour_outliers)
+                    source_profile=worker.source_profile_name, colour_outliers=worker.colour_outliers,
+                    left_out=self.left_out)
                 if self.preview_seams is not None and self.preview_seams.owners is not None:
                     from .application.reference_actions import save_preview_ownership
                     try:

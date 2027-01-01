@@ -201,7 +201,7 @@ class LocalComposition(QtCore.QObject):
                 record.update(mode="local",projection=original["projection"],rotation=0.,
                               native_size=spec["native"],local_framing=values,local_origin=original,
                               source_profile=original.get("source_profile"),
-                              colour_outliers=s.colour_outliers)
+                              colour_outliers=s.colour_outliers, left_out=s.left_out)
                 if seams is not None and seams.owners is not None:
                     seams = copy(seams)
                     seams.report = dict(seams.report)

@@ -2947,5 +2947,9 @@
   "JPEG 流星帧不能作为底图或 Hα 照片；请从原 RAW 导入为 16 位 TIFF。": "A JPEG meteor frame cannot be the base or a hydrogen-alpha photo. Import it from its raw as a 16-bit TIFF.",
   "{name} 是 JPEG 流星帧，作为底图前需从原 RAW 生成 16 位 TIFF，但找不到原 RAW。工程未改动。": "{name} is a JPEG meteor frame. Using it for the base needs a 16-bit TIFF from its raw, and the raw cannot be found. The project was not changed.",
   "第 {v0} 组（{v1} 张）：{v2}": "Group {v0}, {v1} photo(s): {v2}",
-  "全景拼接器无法把全部照片连在一起，它们分成了互不相连的几组：\n{groups}\n请只保留同一幅全景的照片；单独成组的照片（例如几乎全黑、没有可匹配内容的）请取消勾选后重试。": "The panorama stitcher could not join all the photos. They fall into separate groups:\n{groups}\nKeep only photos of one panorama, and untick any photo left on its own (for example one that is nearly black, with nothing to match), then try again."
+  "全景拼接器无法把全部照片连在一起，它们分成了互不相连的几组：\n{groups}\n请只保留同一幅全景的照片；单独成组的照片（例如几乎全黑、没有可匹配内容的）请取消勾选后重试。": "The panorama stitcher could not join all the photos. They fall into separate groups:\n{groups}\nKeep only photos of one panorama, and untick any photo left on its own (for example one that is nearly black, with nothing to match), then try again.",
+  "部分照片内容重复，正在找出需要略过的照片": "Some photos repeat each other; finding which ones to leave out",
+  "略过 {count} 张内容重复的照片后重新拼接": "Stitching again without {count} repeated photo(s)",
+  "已取消勾选 {count} 张内容重复的照片：{names}。它们拍到的画面其他照片已经覆盖，保留会让拼接器选不出接缝。": "Unticked {count} repeated photo(s): {names}. Other photos already cover what they show, and keeping them stopped the panorama stitcher from finding a seam.",
+  "内容与其他照片重复，拼接时已自动取消勾选": "Unticked automatically when stitching: other photos already cover this view"
 }

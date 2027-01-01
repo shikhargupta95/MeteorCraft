@@ -13,8 +13,21 @@ _SAME_VIEW = .1
 _PHOTOS_PER_VIEW = 3
 
 
-class RepeatedViews(ValueError):
+class RedundantFrames(ValueError):
+    """The panorama needs fewer photos; `left_out` lists the positions of the ones to leave out."""
+
+    def __init__(self, message, left_out):
+        super().__init__(message)
+        self.left_out = sorted(left_out)
+
+
+class RepeatedViews(RedundantFrames):
     """The full Hugin assistant cannot help with this, so it must not be tried."""
+
+
+def shown_name(path):
+    """The name the user knows (without the developed-raw suffix)."""
+    return re.sub(r'-[0-9a-f]{8}(-shadow)?$', '', Path(path).stem)
 
 
 def views(pto):
@@ -41,9 +54,9 @@ def check(pto, paths):
     groups = views(pto)
     if len(groups) < 2 or len(paths) < _PHOTOS_PER_VIEW * len(groups):
         return
-    # The middle photo of each group, by the name the user knows (without the developed-raw suffix).
-    keep = [re.sub(r'-[0-9a-f]{8}(-shadow)?$', '', Path(paths[group[len(group) // 2]]).stem)
-            for group in groups]
+    middle = [group[len(group) // 2] for group in groups]
+    keep = [shown_name(paths[number]) for number in middle]
     names = ', '.join(keep[:20]) + (' …' if len(keep) > 20 else '')
     raise RepeatedViews(tr("{count} 张照片只拍到 {views} 个不同画面，重复的照片选不出接缝。请每个画面只保留一张后重试，例如：{names}",
-                           count=len(paths), views=len(groups), names=names))
+                           count=len(paths), views=len(groups), names=names),
+                        set(range(len(paths))) - set(middle))

@@ -22,6 +22,7 @@ class RepeatedViewsTests(unittest.TestCase):
             self.check(*[(0, 0)] * 3, *[(40, 0)] * 3)
         self.assertIn('TTL_0001, TTL_0004', str(caught.exception))
         self.assertNotIn('99eebfbd', str(caught.exception))
+        self.assertEqual(caught.exception.left_out, [0, 2, 3, 5])
 
     def test_leaves_normal_retaken_and_rotated_sets_alone(self):
         self.check((0, 0), (25, 0), (50, 0))
