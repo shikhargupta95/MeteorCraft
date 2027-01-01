@@ -799,6 +799,8 @@ class StitchController(QtCore.QObject):
         self.owner.window.set_processing_state(False)
         self.owner._refresh()
         self.owner.processing.flush_pending()
+        if state == "failed":
+            self.owner.window.show_error(message)
         worker.deleteLater()
 
     def start(self):
@@ -956,4 +958,6 @@ class StitchController(QtCore.QObject):
         if state == "completed" and self.owner.window.current_page == "panorama":
             self.owner.window._toggle_drawer(True)
         self.owner.processing.flush_pending()
+        if state == "failed":
+            self.owner.window.show_error(message)
         worker.deleteLater()
