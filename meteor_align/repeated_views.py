@@ -22,7 +22,10 @@ def views(pto):
     rows = [row for row in Path(pto).read_text('utf-8', 'surrogateescape').splitlines() if row.startswith('i ')]
     turns = fast_geometry._rotations(np.radians(
         [[fast_geometry._value(row, key) for key in 'ypr'] for row in rows]))
-    limit = np.cos(np.radians(_SAME_VIEW * fast_geometry._value(rows[0], 'v')))
+    # The narrowest lens in the set: a stitched panorama left among the frames must not set the yardstick.
+    # Linked values (v=1) repeat another row and are skipped.
+    field = min(float(value) for row in rows for value in re.findall(r' v([\d.]+)', row))
+    limit = np.cos(np.radians(_SAME_VIEW * field))
     groups = []
     for number, turn in enumerate(turns):
         for group in groups:

@@ -29,6 +29,12 @@ class RepeatedViewsTests(unittest.TestCase):
         self.check((0, 0), (0, 90), (40, 0), (40, 90))  # portrait and landscape
         self.check(*[(0, 0)] * 6)  # one view: no list to offer
 
+    def test_a_stitched_panorama_among_the_frames_does_not_widen_the_yardstick(self):
+        rows = ['i w10707 h5806 f4 v206 y0 p0 r0 n"pano.tif"', 'i w4000 h6000 f0 v72 y0 p0 r0 n"a.tif"']
+        rows += [f'i w4000 h6000 f0 v=1 y{yaw} p0 r0 n"{yaw}.tif"' for yaw in (16, 32, 48, 64, 80)]
+        self.pto.write_text('\n'.join(rows), encoding='utf-8')
+        self.assertEqual(len(repeated_views.views(self.pto)), 6)  # only the first two look the same way
+
 
 if __name__ == '__main__':
     unittest.main()
