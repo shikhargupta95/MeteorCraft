@@ -2962,5 +2962,6 @@
   "已对齐地面（实验功能）；圆镜不可用，请放大检查地平线。": "Ground aligned (experimental). The loupe is unavailable; zoom in to check the horizon.",
   "这组照片的地面没有错位，未做地面对齐。": "The ground in this set is not out of place, so it was left as it is.",
   "照片缺少拍摄时间，无法对齐地面。": "The photos have no capture time, so the ground cannot be aligned.",
-  "地面对齐未成功，显示的是普通拼接结果。": "Ground alignment did not work; this is the ordinary stitch."
+  "地面对齐未成功，显示的是普通拼接结果。": "Ground alignment did not work; this is the ordinary stitch.",
+  "将丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。": "This discards the saved camera and colour solve and the previews, and stitches from the start. Your meteor decisions and exported files are kept."
 }
