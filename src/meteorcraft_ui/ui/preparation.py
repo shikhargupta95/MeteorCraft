@@ -323,6 +323,9 @@ class PanoramaPreparation(QtCore.QObject):
         self.hold_focal = WrappedCheckBox(tr("按相机记录的焦距拼接（流星照片无法对齐到全景时可尝试）"))
         self.hold_focal.setToolTip(tr("保持原片记录的焦距，使星点位置更准确，利于流星对齐；拼接误差略增，勾选后会重新求解。"))
         options.addWidget(self.hold_focal)
+        self.lock_ground = WrappedCheckBox(tr("对齐地面（实验功能）"))
+        self.lock_ground.setToolTip(tr("仅当连续拍摄很多分钟、全景按星点对齐后地平线出现台阶或错位时勾选。会把地面单独对齐后叠加上去；预览和导出耗时约增加一倍，地面与天空交界处可能略糊，圆镜不可用。普通全景无需勾选。"))
+        options.addWidget(self.lock_ground)
         self.rotation_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.rotation_slider.setProperty("role", "panoramaParameter")
         self.rotation_slider.setRange(-1800, 1800)
@@ -493,6 +496,7 @@ class PanoramaPreparation(QtCore.QObject):
         self.mode_card.setVisible(not external)
         self.photos_card.setVisible(not external)
         self.hold_focal.setVisible(not external)  # a stitching option
+        self.lock_ground.setVisible(not external)
         self.photo_tools.set_busy(busy)
         self.sequence.set_busy(busy)
         self.start.setVisible(not external and count >= 2)

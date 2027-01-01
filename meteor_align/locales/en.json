@@ -2951,5 +2951,16 @@
   "部分照片内容重复，正在找出需要略过的照片": "Some photos repeat each other; finding which ones to leave out",
   "略过 {count} 张内容重复的照片后重新拼接": "Stitching again without {count} repeated photo(s)",
   "已取消勾选 {count} 张内容重复的照片：{names}。它们拍到的画面其他照片已经覆盖，保留会让拼接器选不出接缝。": "Unticked {count} repeated photo(s): {names}. Other photos already cover what they show, and keeping them stopped the panorama stitcher from finding a seam.",
-  "内容与其他照片重复，拼接时已自动取消勾选": "Unticked automatically when stitching: other photos already cover this view"
+  "内容与其他照片重复，拼接时已自动取消勾选": "Unticked automatically when stitching: other photos already cover this view",
+  "天空识别模型缺失。": "The sky detection model is missing.",
+  "对齐地面：按天空转动回转各机位": "Aligning ground: turning each camera back by the sky motion",
+  "对齐地面：融合地面": "Aligning ground: blending the ground",
+  "对齐地面：检查地面是否错位": "Aligning ground: checking whether the ground is out of place",
+  "这个尺寸暂不支持“对齐地面”。请降低导出尺寸，或取消勾选后重新生成预览。": "\"Align ground\" is not supported at this size yet. Export smaller, or untick it and generate the preview again.",
+  "对齐地面（实验功能）": "Align ground (experimental)",
+  "仅当连续拍摄很多分钟、全景按星点对齐后地平线出现台阶或错位时勾选。会把地面单独对齐后叠加上去；预览和导出耗时约增加一倍，地面与天空交界处可能略糊，圆镜不可用。普通全景无需勾选。": "Tick only when a set shot over many minutes shows a stepped or broken horizon. The ground is aligned separately and laid over the stitch. Preview and export take about twice as long, the skyline may look slightly soft, and the loupe is unavailable. Ordinary panoramas do not need it.",
+  "已对齐地面（实验功能）；圆镜不可用，请放大检查地平线。": "Ground aligned (experimental). The loupe is unavailable; zoom in to check the horizon.",
+  "这组照片的地面没有错位，未做地面对齐。": "The ground in this set is not out of place, so it was left as it is.",
+  "照片缺少拍摄时间，无法对齐地面。": "The photos have no capture time, so the ground cannot be aligned.",
+  "地面对齐未成功，显示的是普通拼接结果。": "Ground alignment did not work; this is the ordinary stitch."
 }

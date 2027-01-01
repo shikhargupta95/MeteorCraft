@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 import ctypes
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import io
 import json
 import logging
@@ -177,6 +177,9 @@ class _Native:
     budget_root: Path | None = None
     on_geometry: Callable[[Path], None] | None = None
     on_composition_frame: Callable[[np.ndarray | None], None] | None = None
+    find_redundant: bool = False  # only a fresh preview may change the photo set or drop the ground pass
+    ground_applied: bool = False
+    ground_failed: bool = False
     composition_shown: bool = False
     timings: dict | None = None
     straight_input_bytes: int = 0
@@ -751,6 +754,7 @@ class _Layout:
     projected_min: np.ndarray
     projected_max: np.ndarray
     wrap: bool = False
+    ground: dict | None = None  # ground_lock record, carried in the composition
 
 
 def _canvas(native, name, source, projection, field, extent):
@@ -1366,6 +1370,42 @@ def _redundant_frames(native, layers, options):
     return []
 
 
+def _lock_ground(native, layout, count, profile, progress, compression, paths, layers, output, origin, args):
+    """Blend the turned-back cameras and lay their ground over `output`; on failure keep the normal blend."""
+    from . import ground_lock
+    progress(tr('对齐地面：按天空转动回转各机位'))
+    folder = native.folder / 'ground'
+    folder.mkdir()
+    work = _Native(folder, native.cancelled, native.budget, native.budget_root, timings=native.timings)
+    try:
+        pto = ground_lock.turned_project(layout.pto, folder / 'ground.pto', layout.ground)
+        turned_layers = _remap_layers(work, replace(layout, pto=pto), count, compression)
+        turned_output = folder / 'panorama.tif'
+        options = list(args[:args.index('--')])
+        options[options.index('-o') + 1] = turned_output
+        names = ('--', *(layer.name for layer in turned_layers))
+        progress(tr('对齐地面：融合地面'))
+        try:
+            work.run('blend', 'enblend', *options, *names)
+        except ValueError:
+            log = folder / 'blend.log'
+            if not log.is_file() or b'mask is entirely black' not in log.read_bytes():
+                raise
+            work.run('blend', 'enblend', '--fine-mask', *options, *names)
+        ground_lock.composite(native, work, layout, pto, paths, layers, turned_layers, output,
+                              turned_output, origin)
+    except InterruptedError:
+        raise
+    except (ValueError, OSError, RuntimeError, MemoryError) as error:
+        _check_cancelled(native.cancelled)
+        if not native.find_redundant:  # an export must not differ silently from its preview
+            raise
+        logging.getLogger(__name__).warning('ground lock failed: %s', error)
+        native.ground_failed = True
+        return
+    native.ground_applied = True
+
+
 def _blend(native, layout, count, profile, progress, *, compression='LZW', preview_seams=None, paths=()):
     left, right, top, bottom = layout.crop
     width, height = right - left, bottom - top
@@ -1419,7 +1459,7 @@ def _blend(native, layout, count, profile, progress, *, compression='LZW', previ
                 blend(('--fine-mask', *args))
         except ValueError as error:
             # Only a fresh preview may change the photo set; an export or replay is bound to its composition.
-            if not getattr(native, 'find_redundant', False):
+            if not native.find_redundant:
                 raise
             progress(tr('部分照片内容重复，正在找出需要略过的照片'))
             options = list(args[:args.index('--')])
@@ -1431,7 +1471,9 @@ def _blend(native, layout, count, profile, progress, *, compression='LZW', previ
             raise RedundantFrames(str(error), left_out) from None
         stage(progress, 80, tr('核对融合输出的透明覆盖与色彩配置'))
         _verify_blend(output, (width, height), profile, union, position, native.cancelled, native.timings)
-    if preview_seams is not None:
+    if layout.ground:
+        _lock_ground(native, layout, count, profile, progress, compression, paths, layers, output, (x0, y0), args)
+    if preview_seams is not None and not native.ground_applied:  # seams would show the unturned ground
         preview_seams.collect(native, layout, profile, (width, height, x0, y0),
                               _saved_composition(layout, bounds, sizes, native.straight_input_bytes))
     return output, bounds, sizes
@@ -1473,6 +1515,8 @@ def _native_size(native, layout):
 
 def _saved_composition(layout, bounds, sizes, straight_bytes=0):
     details = dict(bounds=[point.tolist() for point in bounds], layers=sizes, wrap=layout.wrap)
+    if getattr(layout, 'ground', None):  # tests and older callers pass a bare layout
+        details['ground'] = layout.ground
     if straight_bytes:
         details['straight_input_bytes'] = straight_bytes
     return (layout.pto.read_bytes().rstrip(b'\r\n') + b'\n' + _COMPOSITION_INFO
@@ -1520,6 +1564,12 @@ def _composition_parts(composition):
     return pto, crop, np.stack((low, high)), layer_sizes, info['wrap']
 
 
+def composition_ground(composition):
+    """The ground-lock record saved with a composition, or None."""
+    details = [line[len(_COMPOSITION_INFO):] for line in composition.splitlines() if line.startswith(_COMPOSITION_INFO)]
+    return json.loads(details[0]).get('ground') if details else None
+
+
 def _uses_partitioned(size, wrap):
     # On a periodic canvas both ends must share the phase of the six-level pyramid.
     return needs_bigtiff(size, 16) and (not wrap or size[0] % 64 == 0)
@@ -1538,6 +1588,8 @@ def export_requirements(composition, native_size, options=None):
     layer_pixels = [min(width, math.ceil((w + 8) * scale) + 2)
                     * min(height, math.ceil((h + 8) * scale) + 2) for w, h in layers]
     work_bytes = 16_000_000 + 9 * sum(layer_pixels) + 10 * pixels + composition_input_bytes(raw)
+    if composition_ground(raw):  # a second set of layers and a second blend
+        work_bytes += 9 * sum(layer_pixels) + 10 * pixels
     values = normalize(options)
     if values['format'] == 'jpeg' and max(width, height) > 65500:
         raise ValueError(tr('JPEG 最长边不能超过 65500 像素，请降低导出尺寸或选择 TIFF。'))
@@ -1595,7 +1647,7 @@ def _export_layout(composition, destination, size):
     destination.write_bytes(composition.replace(pto, remapped, 1))
     shifted = (bounds + .5 - np.array((width, height)) / 2) * chart_scale
     shifted += np.array((canvas_width, canvas_height)) / 2 - .5
-    return _Layout(destination, render_crop, shifted[0], shifted[1], wrap)
+    return _Layout(destination, render_crop, shifted[0], shifted[1], wrap, composition_ground(composition))
 
 
 def render_export(paths, composition, native_size, options, workdir, destination, progress, cancelled, *, timings=None):
@@ -1626,6 +1678,8 @@ def render_export(paths, composition, native_size, options, workdir, destination
         dims = framing.raw_size(spec,size) if spec else size
         wrap = _composition_parts(raw)[-1]
         if _uses_partitioned(dims, wrap):
+            if composition_ground(raw):
+                raise ValueError(tr('这个尺寸暂不支持“对齐地面”。请降低导出尺寸，或取消勾选后重新生成预览。'))
             from .partitioned_panorama import render_partitioned
             tiff = render_partitioned(native.folder, paths, raw, dims, profile, progress,
                                       cancelled, budget=work_bytes)
@@ -1663,7 +1717,8 @@ def _preview_layout(native, solved, sizes, paths, mode, projection, rotation, pr
 
 
 def render_preview(paths, mode, projection, workdir, progress, cancelled, *, alignment=None, rotation=0,
-                   on_composition_frame=None, preview_seams=None, timings=None, hold_focal=False):
+                   on_composition_frame=None, preview_seams=None, timings=None, hold_focal=False,
+                   lock_ground=False):
     """Render a private desktop preview and return display PNG, TIFF, and solved PTO paths."""
     _check_cancelled(cancelled)
     paths = tuple(Path(path).resolve(strict=True) for path in paths)
@@ -1716,8 +1771,20 @@ def render_preview(paths, mode, projection, workdir, progress, cancelled, *, ali
         progress(tr('测量原片覆盖和投影范围'))
         layout, selected = _preview_layout(native, solved, sizes, paths, mode, projection, rotation, progress)
         native_size = _native_size(native, layout)
+        ground_status = None
+        if lock_ground:
+            from . import ground_lock
+            progress(tr('对齐地面：检查地面是否错位'))
+            try:
+                layout.ground, ground_status = ground_lock.measure(native, solved, paths)
+            except (ValueError, OSError, MemoryError) as error:
+                _check_cancelled(cancelled)
+                logging.getLogger(__name__).warning('ground lock failed: %s', error)
+                ground_status = 'failed'
         tiff, bounds, layer_sizes = _blend(native, layout, len(paths), profile, progress,
                                            paths=paths, **({'preview_seams': preview_seams} if preview_seams is not None else {}))
+        if native.ground_failed:
+            layout.ground, ground_status = None, 'failed'
         composition = _saved_composition(layout, bounds, layer_sizes, native.straight_input_bytes)
         progress(tr('生成色彩管理预览并核对覆盖'))
         image = native.folder / 'preview.png'
@@ -1740,5 +1807,5 @@ def render_preview(paths, mode, projection, workdir, progress, cancelled, *, ali
     profile_name = ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(profile))).strip()
     return dict(source_profile_name=profile_name, alignment=published[0], tiff=published[1], image=published[2], projection=selected,
                 composition=composition, native_size=native_size, used_proxy_matches=used_proxy_matches,
-                colour_outliers=getattr(native, 'colour_outliers', []))
+                colour_outliers=getattr(native, 'colour_outliers', []), ground=ground_status)
 

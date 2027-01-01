@@ -118,6 +118,8 @@ class StitchWorker(QtCore.QThread):
         self.alignment = alignment
         self.rotation = 0.
         self.hold_focal = False
+        self.lock_ground = False
+        self.ground = None  # ground_lock status of this preview
         self.reused_alignment = False
         self.preview_seams = None
         self.replay_geometry = None
@@ -179,7 +181,8 @@ class StitchWorker(QtCore.QThread):
                                                         self.progress.emit, self.cancelled.is_set,
                                                         alignment=previous, rotation=self.rotation,
                                                         on_composition_frame=self.publish_frame,
-                                                        preview_seams=self.preview_seams, hold_focal=self.hold_focal)
+                                                        preview_seams=self.preview_seams, hold_focal=self.hold_focal,
+                                                        lock_ground=self.lock_ground)
                                 break
                             except RedundantFrames as error:
                                 kept = tuple(p for i, p in enumerate(self.paths) if i not in set(error.left_out))
@@ -202,6 +205,7 @@ class StitchWorker(QtCore.QThread):
                         self.chosen = result["projection"]
                         self.colour_outliers = result.get("colour_outliers", [])
                         self.composition = result["composition"]
+                        self.ground = result.get("ground")
                         self.native_size = result["native_size"]
                         if self.preview_seams is not None:
                             try:
@@ -254,6 +258,7 @@ class StitchController(QtCore.QObject):
         self.overview_worker = None
         self.page.rotation.editingFinished.connect(self._rotate)
         self.page.hold_focal.toggled.connect(self._hold_focal_changed)
+        self.page.lock_ground.toggled.connect(self._lock_ground_changed)
         slider = self.page.rotation_slider
         slider.valueChanged.connect(self._slide)
         slider.sliderReleased.connect(self._rotate)
@@ -373,6 +378,18 @@ class StitchController(QtCore.QObject):
         self.page.rotation.setValue(angle)
         with QtCore.QSignalBlocker(self.page.rotation_slider):
             self.page.rotation_slider.setValue(round(angle*10))
+
+    def _lock_ground_changed(self):
+        if not self.owner.busy and self.composition is not None:
+            self._start_preview()
+
+    def _show_ground(self, composition):
+        """The box follows the preview on screen, whose export uses what that preview was made with."""
+        from meteor_align.desktop_stitch import composition_ground
+        box = self.page.lock_ground
+        box.blockSignals(True)
+        box.setChecked(bool(composition_ground(composition)))
+        box.blockSignals(False)
 
     def _hold_focal_changed(self):
         if self.owner.busy or not self.view_key:
@@ -664,6 +681,7 @@ class StitchController(QtCore.QObject):
                     _export_layout(composition, directory / "layout.pto", record["size"]))
             self.preview_tiff, self.preview_image = pixels, image
             self.composition, self.native_size = composition, tuple(native)
+            self._show_ground(composition)
             self.source_profile_name = record.get("source_profile")
             self.frame_record = record
             self.colour_outliers = record.get("colour_outliers")
@@ -867,13 +885,16 @@ class StitchController(QtCore.QObject):
         self.worker.local_values = framing if mode == "local" else None
         if self.composition and self.native_size and self.preview_seams is None and not (self.frame_record or {}).get("local_framing"):
             from meteor_align.desktop_stitch import _composition_parts
-            if _composition_parts(self.composition)[-1]:
+            from meteor_align.desktop_stitch import composition_ground
+            if (_composition_parts(self.composition)[-1] and not self.page.lock_ground.isChecked()
+                    and not composition_ground(self.composition)):
                 self.worker.replay_geometry = self.composition, self.native_size, self.source_profile_name
                 self.worker.colour_outliers = self.colour_outliers  # same composition, not re-checked
                 self.worker.left_out = [Path(path) for path in self.left_out]
         self.worker.previous_frame = self.page.view._source_image, self.page.view.frame_scale
         self.worker.rotation = angle
         self.worker.hold_focal = self.page.hold_focal.isChecked()
+        self.worker.lock_ground = self.page.lock_ground.isChecked()
         self.preview_percent = 1
         self.worker.project_path = self.owner.session.path
         self.worker.progress.connect(self.progress)
@@ -964,6 +985,13 @@ class StitchController(QtCore.QObject):
             self.loupe.reset()
             self.preview_seams = getattr(worker, "preview_seams", None)
             self.composition, self.native_size = worker.composition, worker.native_size
+            ground = {"applied": tr("已对齐地面（实验功能）；圆镜不可用，请放大检查地平线。"),
+                      "not_needed": tr("这组照片的地面没有错位，未做地面对齐。"),
+                      "no_times": tr("照片缺少拍摄时间，无法对齐地面。"),
+                      "failed": tr("地面对齐未成功，显示的是普通拼接结果。")}.get(getattr(worker, "ground", None))
+            if ground:
+                message += " · " + ground
+                self._show_ground(self.composition)
             try:
                 from .application.reference_actions import generated_image
                 record = generated_image(self.owner.session, (None, self.owner.session.path), worker.preview_tiff,
