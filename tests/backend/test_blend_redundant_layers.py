@@ -18,9 +18,9 @@ class RedundantLayerBlendTests(TestCase):
                 (folder / 'blend.log').write_text(failure)
                 raise ValueError('enblend failed')
 
-        native = Mock(folder=folder, cancelled=lambda: False, on_composition_frame=None)
+        native = Mock(folder=folder, cancelled=lambda: False, on_composition_frame=None, find_redundant=False)
         native.run.side_effect = run
-        layout = Mock(crop=(0, 64, 0, 64), wrap=False)
+        layout = Mock(crop=(0, 64, 0, 64), wrap=False, ground=None)
         prefix = 'meteor_align.desktop_stitch.'
         with patch(prefix + '_remap_layers', return_value=[folder / 'layer-0000.tif']), \
                 patch(prefix + '_remap_coverage', return_value=nullcontext(((0, 0), (0, 0), None, [], []))), \
