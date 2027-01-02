@@ -893,6 +893,7 @@ class ProjectController(QtCore.QObject):
             self.meteors.detail.stop()
             self.meteors.dialog_detail.stop()
         self.stitching.detail.stop()
+        self.stitching._stop_overview()
         self.window._ha.detail.stop()
         self.reference_actions.sky_masks.stop()  # a running QThread aborts the process if destroyed
         self._thumbnail_timer.stop()
