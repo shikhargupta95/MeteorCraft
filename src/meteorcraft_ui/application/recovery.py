@@ -235,7 +235,7 @@ class RecoveryStore:
         source = Path(row["source_path"])
         name = row["document"].get("name")
         return dict(id=row["id"], source_path=str(source), name=name if isinstance(name, str) and name else source.stem,
-                    updated_at=row["updated_at"], can_restore=can_restore, message=message)
+                    updated_at=row["updated_at"], pid=row["pid"], can_restore=can_restore, message=message)
 
     def _describe(self, row):
         source = Path(row["source_path"])

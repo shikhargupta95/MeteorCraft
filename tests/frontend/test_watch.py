@@ -72,7 +72,7 @@ class ReopenTests(unittest.TestCase):
         self.folder = Path(temp.name)
         self.project, self.file = self.folder / "night.mcproj", self.folder / "session.txt"
         self.project.write_bytes(b"project")
-        self.file.write_text(str(self.project), encoding="utf-8")
+        self.file.write_text(f"{self.project}\n7", encoding="utf-8")
         self.rows = []
         self.controller = QtCore.QObject()
         self.controller.busy, self.controller.window = False, Mock()
@@ -86,8 +86,8 @@ class ReopenTests(unittest.TestCase):
             return reopen.Reopen(self.controller)
 
     def test_unsaved_changes_are_restored_to_a_new_file(self):
-        self.rows = [dict(id="other", can_restore=True, source_path=str(self.folder / "other.mcproj")),
-                     dict(id="mine", can_restore=True, source_path=str(self.project))]
+        self.rows = [dict(id="other", pid=7, can_restore=True, source_path=str(self.folder / "other.mcproj")),
+                     dict(id="mine", pid=7, can_restore=True, source_path=str(self.project))]
         self.assertTrue(self.make().start())
         snapshot, target = self.controller.recovery.restore.call_args.args
         self.assertEqual((snapshot, target.parent, target.exists()), ("mine", self.folder, False))
@@ -96,6 +96,12 @@ class ReopenTests(unittest.TestCase):
 
     def test_a_saved_project_is_opened_again(self):
         self.assertTrue(self.make().start())
+        self.controller.open_project.assert_called_once_with(self.project)
+
+    def test_another_sessions_snapshot_does_not_replace_the_saved_project(self):
+        self.rows = [dict(id="earlier", pid=6, can_restore=True, source_path=str(self.project))]
+        self.assertTrue(self.make().start())
+        self.controller.recovery.restore.assert_not_called()
         self.controller.open_project.assert_called_once_with(self.project)
 
     def test_nothing_to_reopen_without_a_crash_or_a_project(self):
@@ -108,7 +114,7 @@ class ReopenTests(unittest.TestCase):
         note = self.make(crashed=False)
         self.controller.session.path = self.folder / "Hα 夜.mcproj"
         note._note()
-        self.assertEqual(self.file.read_text(encoding="utf-8"), str(self.folder / "Hα 夜.mcproj"))
+        self.assertEqual(self.file.read_text(encoding="utf-8"), f"{self.folder / 'Hα 夜.mcproj'}\n{os.getpid()}")
 
 
 if __name__ == "__main__":
