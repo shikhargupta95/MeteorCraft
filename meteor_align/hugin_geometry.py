@@ -5,7 +5,6 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import time
 
@@ -27,8 +26,8 @@ def tool(name):
     candidates = []
     if env_dir := os.environ.get('HUGIN_BIN'):
         candidates.append(Path(env_dir) / exe)
-    if found := shutil.which(exe) or shutil.which(name):
-        candidates.append(Path(found))
+    # Not shutil.which: on Windows it looks in the current folder first, which may be a downloaded photo folder.
+    candidates.extend(Path(folder) / exe for folder in os.get_exec_path() if os.path.isabs(folder))
     for root in (os.environ.get('ProgramFiles'), os.environ.get('ProgramFiles(x86)')):
         if root:
             candidates.append(Path(root) / 'Hugin/bin' / exe)
