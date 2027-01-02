@@ -125,6 +125,11 @@ internal sealed class SetupWizard : Form {
                 location.ReadOnly = installed != null;
                 browse.Enabled = installed == null;
                 next.Text = installed == null ? Lang.T("安装", "Install") : Lang.T("修复", "Repair");
+                if (SetupProduct.FinalCode.Length > 0 && Installer.InstalledFolder(SetupProduct.FinalCode) != null) {
+                    description.Text = Lang.T("此版本的正式版已安装。如需安装测试版，请先通过 Windows「已安装的应用」卸载正式版。", "The final release of this version is already installed. To install a test build, uninstall it from Windows Installed apps first.");
+                    location.ReadOnly = true;
+                    browse.Enabled = next.Enabled = false;
+                }
                 location.Focus();
                 break;
             case 2:
