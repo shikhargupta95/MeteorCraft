@@ -2963,5 +2963,7 @@
   "这组照片的地面没有错位，未做地面对齐。": "The ground in this set is not out of place, so it was left as it is.",
   "照片缺少拍摄时间，无法对齐地面。": "The photos have no capture time, so the ground cannot be aligned.",
   "地面对齐未成功，显示的是普通拼接结果。": "Ground alignment did not work; this is the ordinary stitch.",
-  "将丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。": "This discards the saved camera and colour solve and the previews, and stitches from the start. Your meteor decisions and exported files are kept."
+  "将丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。": "This discards the saved camera and colour solve and the previews, and stitches from the start. Your meteor decisions and exported files are kept.",
+ "连接网络位置": "Connect to network location",
+ "此工程引用了其他网络电脑上的文件：\n\n{hosts}\n\n打开工程会连接这些电脑，并可能向其发送你的 Windows 登录凭据。仅在认识并信任它们时继续。要打开吗？": "This project refers to files on other network computers:\n\n{hosts}\n\nOpening it connects to them, and Windows may send them your sign-in details. Continue only if you know and trust them. Open it?"
 }
