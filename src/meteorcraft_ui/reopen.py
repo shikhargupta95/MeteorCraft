@@ -28,7 +28,7 @@ class Reopen:
         path = str(self.controller.session.path or "")
         if path != self._written:
             try:
-                self.file.write_text(path, encoding="utf-8")
+                self.file.write_text(f"{path}\n{os.getpid()}" if path else "", encoding="utf-8")
                 self._written = path
             except OSError:  # only the automatic reopening depends on it
                 self._timer.stop()
@@ -43,10 +43,13 @@ class Reopen:
             self._timer.start()
         if not text:
             return False
-        source, recovery = Path(text), self.controller.recovery
+        path, _, pid = text.rpartition("\n")
+        source, recovery = Path(path), self.controller.recovery
 
         def listed(rows, error):
-            row = next((row for row in rows or () if row["can_restore"] and Path(row["source_path"]) == source), None)
+            # Only what the crashed process wrote: another session's snapshot may be older than the saved project.
+            row = next((row for row in rows or () if row["can_restore"] and str(row["pid"]) == pid
+                        and Path(row["source_path"]) == source), None)
             if row is not None:
                 target = _available_recovery_path(source)  # a new file next to the project; nothing is overwritten
                 recovery.restore(row["id"], target)
