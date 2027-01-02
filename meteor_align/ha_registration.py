@@ -1,4 +1,5 @@
 """Register H-alpha photographs to immutable, zero-based TIFF pixel centres."""
+from .i18n import tr
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ import numpy as np
 import tifffile
 from scipy.spatial import cKDTree
 
-from . import analysis_cache, stitch_meteor
+from . import analysis_cache, cores, stitch_meteor
 from .centroids import native_star_tile
 from .image_input import validate_page
 from .performance import workers
@@ -44,7 +45,7 @@ def prepare_target(base_path, stitch_record=None, cancelled=lambda: False):
         target = _Target(path, (page.imagewidth, page.imagelength), stitch_record)
     if stitch_record is not None:
         if signature(stitch_record['image']) != stitch_record['image_signature']:
-            raise ValueError("已采用底图发生变化，请重新选择工程底图。")
+            raise ValueError(tr("已采用底图发生变化，请重新选择工程底图。"))
         chart, pto, _ = stitch_meteor.geometry(stitch_record)
         target.chart = chart
         target.pitch, offset = coordinates(pto.read_bytes(), target.size)
@@ -52,12 +53,12 @@ def prepare_target(base_path, stitch_record=None, cancelled=lambda: False):
     return target
 
 
-def _parallel_tiles(tiles, count, cancelled):
+def _parallel_tiles(tiles, count, cancelled, mask=None):
     """Bound live tile copies and keep raster order independent of completion order."""
     chunks = []
     pending = {}
     try:
-        pool = ProcessPoolExecutor(max_workers=count)
+        pool = ProcessPoolExecutor(max_workers=count, **(dict(initializer=cores.pin, initargs=(mask,)) if mask else {}))
     except OSError:
         return None
     with pool:
@@ -98,11 +99,16 @@ def _catalog(pixels, cancelled, limit):
     count = workers(bytes_per_job=256*1024**2, limit=6) if tile_count >= 16 else 1
     chunks = None
     if count > 1:
-        try:
-            chunks = _parallel_tiles(tiles(), count, cancelled)
-        except BrokenProcessPool:
-            # Restricted or low-resource Windows sessions can deny process creation.
-            check(cancelled)
+        for mask, _ in cores.attempts():
+            try:
+                chunks = _parallel_tiles(tiles(), count, cancelled, mask)
+                break
+            except Exception as error:
+                # A crashed worker is replaced. Restricted or low-resource Windows sessions can deny
+                # process creation and end up serial. Any error on a fast core is checked on another.
+                check(cancelled)
+                if not isinstance(error, BrokenProcessPool) and not cores.is_fast(mask):
+                    raise
     if chunks is None:
         chunks = [native_star_tile(*tile) for tile in tiles()]
     check(cancelled)
@@ -142,7 +148,7 @@ def _measured_catalog(path, size, role, cancelled):
             points = _catalog(pixels, cancelled, limit)
     check(cancelled)
     if signature(path) != before:
-        raise ValueError("星点测量期间输入图像已改变，请重试。")
+        raise ValueError(tr("星点测量期间输入图像已改变，请重试。"))
     if not valid:
         analysis_cache.put(kind, path, key, points)
     return points
@@ -157,7 +163,7 @@ def _target_catalog(target, cancelled):
 def _patterns(points):
     """Scale/rotation invariant asterisms: record two stars relative to a third star."""
     if len(points) < 8:
-        raise ValueError("可辨星点不足，请补选至少 8 对分散的同名星。")
+        raise ValueError(tr("可辨星点不足，请补选至少 8 对分散的同名星。"))
     neighbors = cKDTree(points).query(points, k=7)[1][:, 1:]
     offsets = points[neighbors] - points[:, None]
     ids = np.asarray(list(combinations(range(6), 3)))
@@ -196,7 +202,7 @@ def _seed_candidates(source, target, cancelled):
                 valid = np.isfinite(distance[:, rank])
                 all_votes.append(ids[valid]*len(tp) + index[neighbor[valid, rank]])
     if not all_votes:
-        raise ValueError("底图缺少可用的星群。")
+        raise ValueError(tr("底图缺少可用的星群。"))
     pairs, votes = np.unique(np.concatenate(all_votes), return_counts=True)
     order = np.argsort(-votes, kind="stable")
     order = order[votes[order] >= 2][:300]
@@ -215,7 +221,7 @@ def _seed_candidates(source, target, cancelled):
                     return [H, np.vstack((other, [0., 0., 1.]))]
             if support >= 6:
                 return [H]
-    raise ValueError("未找到可靠的重叠星群，请在两图补选同名星。")
+    raise ValueError(tr("未找到可靠的重叠星群，请在两图补选同名星。"))
 
 
 def _apply(matrix, points):
@@ -263,10 +269,10 @@ def _plane_model(a, b, size, *, robust):
     method = cv2.RANSAC if robust else 0
     H, mask = cv2.findHomography(a, b, method, 3.)
     if H is None or np.linalg.matrix_rank(H) != 3:
-        raise ValueError("无法拟合稳定的星场投影。")
+        raise ValueError(tr("无法拟合稳定的星场投影。"))
     keep = mask.ravel().astype(bool)
     if keep.sum() < (12 if robust else 4) or not _spread(a[keep], size, .07):
-        raise ValueError("匹配星点过少或集中在局部，请在重叠区四周补点。")
+        raise ValueError(tr("匹配星点过少或集中在局部，请在重叠区四周补点。"))
     # Residual distortion uses the same training pairs in both directions.
     # Reserve the independent set entirely for final acceptance.
     if robust:
@@ -275,7 +281,7 @@ def _plane_model(a, b, size, *, robust):
     a, b = a[keep], b[keep]
     H, _ = cv2.findHomography(a, b, 0)
     if H is None or np.linalg.matrix_rank(H) != 3:
-        raise ValueError("无法拟合稳定的星场投影。")
+        raise ValueError(tr("无法拟合稳定的星场投影。"))
     inv = np.linalg.inv(H)
     model = dict(kind='plane', H=H.tolist(), inverse=inv.tolist(), size=list(size))
     center = b.mean(axis=0)
@@ -291,7 +297,7 @@ def _plane_model(a, b, size, *, robust):
     corners = np.array([[0,0], [size[0]-1,0], [0,size[1]-1], np.asarray(size)-1])
     divisor = corners@H[2,:2]+H[2,2]
     if np.min(divisor)*np.max(divisor) <= 0:
-        raise ValueError("投影奇点穿过素材，请检查点序。")
+        raise ValueError(tr("投影奇点穿过素材，请检查点序。"))
     edges = _apply(H, corners)
     pad = np.ptp(edges, axis=0)*.20 + 5
     model['bounds'] = [*(edges.min(0)-pad), *(edges.max(0)+pad)]
@@ -303,14 +309,14 @@ def _manual_pairs(pairs, size, target_size):
         source = np.asarray([p['source'] for p in pairs], dtype=float)
         target = np.asarray([p['target'] for p in pairs], dtype=float)
     except (KeyError, ValueError, TypeError) as ex:
-        raise ValueError("手工星点需要成对的素材与底图坐标。") from ex
+        raise ValueError(tr("手工星点需要成对的素材与底图坐标。")) from ex
     if source.shape != (len(source), 2) or target.shape != source.shape or len(source) < 8:
-        raise ValueError("请至少补选 8 对分散的同名星。")
+        raise ValueError(tr("请至少补选 8 对分散的同名星。"))
     for p, extent in ((source, size), (target, target_size)):
         if not np.isfinite(p).all() or (p < 0).any() or (p > np.asarray(extent)-1).any():
-            raise ValueError("点选坐标超出图像。")
+            raise ValueError(tr("点选坐标超出图像。"))
         if np.min(cKDTree(p).query(p, k=2)[0][:, 1]) < 2:
-            raise ValueError("星点重复或距离过近。")
+            raise ValueError(tr("星点重复或距离过近。"))
     return source, target
 
 
@@ -345,7 +351,7 @@ def _shared_stars(reference, candidate):
     distance, index = cKDTree(a).query(other_a)
     common = distance < 1.
     if np.any(np.linalg.norm(b[index[common]] - other_b[common], axis=1) >= 3.):
-        raise ValueError("底图中出现多个可能的星群位置，请手工指定重叠区。")
+        raise ValueError(tr("底图中出现多个可能的星群位置，请手工指定重叠区。"))
     return other_a[common]
 
 
@@ -375,14 +381,14 @@ def _check_field_coverage(source, held, size, target_size, predict):
     def counts(points):
         return np.histogram2d(*points.T, bins=bins, range=extent)[0]
     if np.any((counts(source[inside]) >= 6) & (counts(held) == 0)):
-        raise ValueError("重叠区部分区域缺少独立核对星，请在该区域补选同名星。")
+        raise ValueError(tr("重叠区部分区域缺少独立核对星，请在该区域补选同名星。"))
 
 
 def _select_verified_seed(candidates, source_path, target, train, size, cancelled):
     """Compare measured identities at the same source stars in each candidate."""
     from .ha_neighborhood import verified_pairs
 
-    ambiguous = "底图中出现多个可能的星群位置，请手工指定重叠区。"
+    ambiguous = tr("底图中出现多个可能的星群位置，请手工指定重叠区。")
     probes = np.array([[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5]]) * (np.asarray(size)-1)
     projected = [_apply(matrix, probes) for matrix in candidates]
     for first, second in combinations(projected, 2):
@@ -445,7 +451,7 @@ def _select_verified_seed(candidates, source_path, target, train, size, cancelle
 
 def _match_stars(source, size, target, cancelled, source_path):
     if len(source) < 18:
-        raise ValueError("Hα 中可辨星点不足，请补选同名星。")
+        raise ValueError(tr("Hα 中可辨星点不足，请补选同名星。"))
     hold = _holdout(source)
     train = source[~hold]
 
@@ -454,24 +460,24 @@ def _match_stars(source, size, target, cancelled, source_path):
         _, controls = _select_verified_seed(candidates, source_path, target, train, size, cancelled)
         a, b, aa, bb = controls
         if len(aa) < max(5, .16*min(len(a), len(source[hold]))):
-            raise ValueError("重叠区没有足够独立核对星。")
+            raise ValueError(tr("重叠区没有足够独立核对星。"))
         return None, len(a), a, b, aa, bb, controls
     model = dict(H=candidates[0])
     for radius in (12., 7.):
         check(cancelled)
         a, b = _correspond(train, target.stars, _predict(model, train), radius)
         if len(a) < 12:
-            raise ValueError("重叠星场可靠对应不足，请补选同名星。")
+            raise ValueError(tr("重叠星场可靠对应不足，请补选同名星。"))
         model, fitted = _plane_model(a, b, size, robust=True)
     # Remove training endpoints from the validation candidates.
     dist = cKDTree(b).query(target.stars)[0]
     available = target.stars[dist > .1]
     if len(available) < 8:
-        raise ValueError("重叠区没有足够独立核对星。")
+        raise ValueError(tr("重叠区没有足够独立核对星。"))
     aa, bb = _correspond(source[hold], available, _predict(model, source[hold]), 8.)
     # The independent sources and their measured target endpoints did not enter the fit.
     if len(aa) < max(5, .16*min(len(a), len(source[hold]))):
-        raise ValueError("独立核对星不足，请在重叠区补点。")
+        raise ValueError(tr("独立核对星不足，请在重叠区补点。"))
     return model, fitted, a, b, aa, bb, None
 
 
@@ -495,7 +501,7 @@ def _relative(source_path, source, size, target, cancelled, pairs):
         a, b = _manual_pairs(pairs, size, target.size)
         hold = _holdout(a)
         if hold.sum() < 3 or (~hold).sum() < 4:
-            raise ValueError("同名星分布太集中，请在四周补点。")
+            raise ValueError(tr("同名星分布太集中，请在四周补点。"))
         model, fitted = _plane_model(a[~hold], b[~hold], size, robust=False)
         aa, bb = a[hold], b[hold]
     else:
@@ -520,7 +526,7 @@ def _relative(source_path, source, size, target, cancelled, pairs):
             if prediction is not None:
                 from .ha_local_warp import fit_local_warp
                 return fit_local_warp(prediction, size, target.size, a[~hold], b[~hold], aa, bb, 2.5, cancelled)
-        raise ValueError("独立星点分布或残差未通过，请检查点序或增加同名星。")
+        raise ValueError(tr("独立星点分布或残差未通过，请检查点序或增加同名星。"))
     return model, dict(method='manual_stars' if manual else 'relative_stars', fit_inliers=fitted,
                        holdout_stars=len(aa), holdout_median_px=float(np.median(errors)),
                        holdout_p95_px=float(np.percentile(errors, 95)))
@@ -574,7 +580,7 @@ def register(source_path, target, cancelled=lambda: False, pairs=None):
         if refined is not None:
             return refined
         if metrics['holdout_p95_px'] > 3*chart['size'][0]/1600:
-            raise ValueError(f"星群复核覆盖不足，初步投影核对星 P95 为 {metrics['holdout_p95_px']:.2f} 像素。请补选同名星。")
+            raise ValueError(tr("星群复核覆盖不足，初步投影核对星 P95 为 {v0:.2f} 像素。请补选同名星。", v0=metrics['holdout_p95_px']))
     else:
         sphere, metrics = stitch_meteor.manual_fit(a, b, size, chart, holdout=hold, estimate_focal=True)
     return _accept_sphere(_sphere_candidate(sphere, metrics, size, 1., (0., 0.), method))
@@ -583,7 +589,7 @@ def register(source_path, target, cancelled=lambda: False, pairs=None):
 def _sphere_candidate(sphere, metrics, size, pitch, offset, method):
     held = np.asarray([p['source'] for p in sphere['holdout']])
     if not _spread(held, size, .02):
-        raise ValueError("独立核对星过于集中，请在重叠区四周补点。")
+        raise ValueError(tr("独立核对星过于集中，请在重叠区四周补点。"))
     metrics = {**metrics, 'method':method}
     for key in ('holdout_p95_px', 'holdout_median_px'):
         metrics[key] /= pitch
@@ -599,7 +605,7 @@ def _sphere_candidate(sphere, metrics, size, pitch, offset, method):
 def _accept_sphere(candidate):
     _, metrics = candidate
     if not np.isfinite(metrics['holdout_p95_px']) or metrics['holdout_p95_px'] > 3.:
-        raise ValueError("原尺寸画布独立核对星残差超过 3 像素，请在重叠区补点。")
+        raise ValueError(tr("原尺寸画布独立核对星残差超过 3 像素，请在重叠区补点。"))
     return candidate
 
 
@@ -623,7 +629,7 @@ def _sphere_inverse(points, model):
     theta = np.linspace(0., limit, 4096)
     mapped = theta*(1+params[6]*theta**2+params[7]*theta**4)
     if np.any(np.diff(mapped) <= 0) or mapped[-1] >= np.pi:
-        raise ValueError("镜头在素材边界的投影不可逆。")
+        raise ValueError(tr("镜头在素材边界的投影不可逆。"))
     lateral = np.linalg.norm(rays[:, :2], axis=1)
     angle = np.arctan2(lateral, rays[:, 2])
     valid &= angle <= mapped[-1]
@@ -656,5 +662,5 @@ def inverse_map(model, x, y):
         inside = ((points >= bounds[:2]) & (points <= bounds[2:])).all(axis=1)
         result[~inside | ~np.isfinite(result).all(axis=1)] = -1
     else:
-        raise ValueError("未知的 Hα 配准模型。")
+        raise ValueError(tr("未知的 Hα 配准模型。"))
     return result[:, 0].reshape(x.shape), result[:, 1].reshape(y.shape)

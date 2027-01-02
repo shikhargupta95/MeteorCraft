@@ -76,5 +76,23 @@ class EmissionTests(unittest.TestCase):
         self.assertLess(protect[100, 145], .01)
 
 
+class EmissionGuardTests(unittest.TestCase):
+    def test_empty_coverage_has_no_star_protection(self):
+        halos = prepare_star_protection(np.zeros((40, 60, 4), np.uint16))
+        np.testing.assert_array_equal(halos, 0)
+
+    def test_manual_sky_samples_move_the_floor_and_ignore_unusable_points(self):
+        y, x = np.indices((100, 120))
+        pixels = (9000 + 40 * x + 20 * y).astype(np.uint16)
+        pixels[30:60, 40:80] += 8000
+        plain = prepare_emission(pixels, None)
+        sky = np.ones(pixels.shape, np.float32)
+        sky[:, :10] = 0
+        one = prepare_emission(pixels, sky, [(30, 20), (-5, 4), (2, 50)])
+        self.assertFalse(np.array_equal(plain.floor, one.floor))
+        spread = prepare_emission(pixels, None, [(20, 15), (100, 15), (20, 85), (100, 85)])
+        self.assertEqual(spread.floor.shape, plain.floor.shape)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -71,6 +71,15 @@ class ExportUiTests(unittest.TestCase):
         self.assertFalse(self.page.choose_directory.isEnabled())
         self.assertFalse(self.page.background.isEnabled())
 
+    def test_progress_ticks_announce_project_busy_only_when_it_changes(self):
+        # Listeners re-read the whole project on this signal; one per tick lagged the GUI during exports.
+        busy = QSignalSpy(self.window.settings_project_busy_changed)
+        for done in range(5):
+            self.window.set_processing_state(True, done, 5, "正在导出")
+        self.window.set_processing_state(False)
+        self.window.set_processing_state(False)
+        self.assertEqual([list(args) for args in busy], [[True], [False]])
+
     def test_preview_and_issue_navigation_use_current_view_and_real_bounds(self):
         previews = QSignalSpy(self.window.export_preview_requested)
         navigation = QSignalSpy(self.window.export_navigation_requested)
@@ -133,6 +142,23 @@ class ExportUiTests(unittest.TestCase):
             colors = {pixels.pixelColor(int(x * ratio), int(y * ratio)).name()
                       for x in range(32, 64)}
             self.assertEqual(colors, {TOKENS["canvas"], TOKENS["canvas_checker"]})
+
+    def test_group_export_offers_the_meteor_layer_alone(self):
+        context = dict(route="B", stitch_group=True, can_preview=True, bits=16, percent=100, include_base=True)
+        self.window.set_export_context(context)
+        rows = self.page.output_rows
+        self.assertFalse(self.page.layer_tiff.isChecked())
+        self.assertTrue(self.page.layer_tiff_note.isHidden())
+        self.assertEqual([key for key, row in rows.items() if not row.isHidden()], ["base", "meteors", "composite"])
+        requests = QSignalSpy(self.page.settings_requested)
+        self.page.layer_tiff.click()
+        self.assertEqual(list(requests), [[{"layer_only_tiff": True}]])
+        self.window.set_export_context(dict(context, layer_only_tiff=True))
+        self.assertFalse(self.page.layer_tiff_note.isHidden())
+        self.assertFalse(self.page.include_base.isEnabled())
+        self.assertEqual([key for key, row in rows.items() if not row.isHidden()], ["meteors"])
+        self.window.set_export_context(dict(context, stitch_group=False))
+        self.assertTrue(self.page.group_spec.isHidden())
 
     def test_group_preview_survives_output_checks_until_content_changes(self):
         context = dict(route="B", stitch_group=True, inspection_key="100%",

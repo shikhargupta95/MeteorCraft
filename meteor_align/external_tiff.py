@@ -1,4 +1,5 @@
 """Resample the adopted TIFF on the same centered pixel grid as its spherical chart."""
+from .i18n import tr
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import tifffile
 from .display_color import tiff_color_options
 from .image_input import associated_alpha, normalize, validate_page
 from .imagecodecs_runtime import require_codec
+from .panorama_encoding import needs_bigtiff
 from .stitch_stars import check
 
 
@@ -97,7 +99,7 @@ def viewport_rgba(path, native, size, box, cancelled):
 
     left, top, right, bottom = box
     if not (0 <= left < right <= size[0] and 0 <= top < bottom <= size[1]):
-        raise ValueError("局部预览范围超出外部底图。")
+        raise ValueError(tr("局部预览范围超出外部底图。"))
     check(cancelled)
     if tuple(native) == tuple(size):
         return _rgba(read_window(path, box), False)
@@ -227,5 +229,5 @@ def prepare_base(path, output, size, work, cancelled):
             tifffile.imwrite(output, strips,
                              shape=(size[1], size[0], 4), dtype=np.uint16, rowsperstrip=rows,
                              compression="lzw", photometric="rgb", extrasamples="unassalpha",
-                             bigtiff=True, resolution=resolution, resolutionunit=page.resolutionunit,
+                             bigtiff=needs_bigtiff(size, 16), resolution=resolution, resolutionunit=page.resolutionunit,
                              maxworkers=1, **tiff_color_options(page))

@@ -179,3 +179,82 @@ class PanoramaOutputTests(unittest.TestCase):
                                 if bits == 8:
                                     expected = np.rint(expected / 257).astype(np.uint8)
                                 np.testing.assert_array_equal(page.asarray(), expected)
+
+
+class ExportSettingsTests(unittest.TestCase):
+    def test_each_invalid_setting_is_named(self):
+        from meteor_align.panorama_output import filename, normalize
+        for options, text in (([], "规格"), (dict(extra=1), "规格"), (dict(percent=30), "25%"),
+                              (dict(width=1), "至少 2"), (dict(acceleration="gpu"), "仅 CPU"),
+                              (dict(format="gif"), "色彩空间"), (dict(color="p3"), "色彩空间"),
+                              (dict(format="png"), "8 位"), (dict(quality=0), "JPEG 质量"),
+                              (dict(background="black"), "背景颜色")):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, text):
+                normalize(options)
+        self.assertEqual(normalize(dict(background="#abcdef"))["background"], "#ABCDEF")
+        self.assertEqual(filename(dict(format="jpeg", bits=8)), "全景图.jpg")
+        self.assertEqual(filename(), "全景图.tif")
+
+
+class EncodingRefusalTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+
+    def source(self, name, pixels, **options):
+        path = self.root / name
+        options.setdefault("iccprofile", self.icc)
+        extra = dict(extrasamples="unassalpha") if pixels.shape[-1] == 4 else {}
+        tifffile.imwrite(path, pixels, photometric="rgb", **extra, **options)
+        return path
+
+    def test_unusable_sources_leave_no_output(self):
+        rgba = np.zeros((8, 8, 4), np.uint16)
+        two = self.source("two.tif", rgba)
+        tifffile.imwrite(two, rgba, photometric="rgb", append=True)
+        lab = ImageCms.ImageCmsProfile(ImageCms.createProfile("LAB")).tobytes()
+        cases = dict(pages=two, channels=self.source("rgb.tif", rgba[..., :3]),
+                     untagged=self.source("bare.tif", rgba, iccprofile=None),
+                     lab=self.source("lab.tif", rgba, iccprofile=lab),
+                     damaged=self.source("bad.tif", rgba, iccprofile=b"not a profile"))
+        for name, path in cases.items():
+            target = self.root / f"{name}.png"
+            with self.subTest(name), self.assertRaises(ValueError):
+                encode_panorama(path, target, dict(format="png", bits=8))
+            self.assertFalse(target.exists())
+
+    def test_cancelled_png_and_existing_destination(self):
+        source = self.source("a.tif", np.zeros((8, 8, 4), np.uint16))
+        target = self.root / "a.png"
+        with self.assertRaises(InterruptedError):
+            encode_panorama(source, target, dict(format="png", bits=8), cancelled=lambda: True)
+        self.assertFalse(target.exists())
+        target.write_bytes(b"keep")
+        with self.assertRaises(FileExistsError):
+            encode_panorama(source, target, dict(format="png", bits=8))
+        self.assertEqual(b"keep", target.read_bytes())
+
+    def test_colour_conversion_time_is_reported(self):
+        source = self.source("a.tif", np.zeros((8, 8, 4), np.uint16))
+        timings = {}
+        encode_panorama(source, self.root / "a.png", dict(format="png", bits=8), timings=timings)
+        self.assertGreaterEqual(timings["color_conversion_s"], 0)
+
+    def test_display_window_matches_the_chosen_output(self):
+        from meteor_align.panorama_encoding import display_output_window
+
+        pixels = np.zeros((2, 2, 4), np.uint16)
+        pixels[0] = [13107, 13107, 13107, 65535]
+        plain = display_output_window(pixels, False, self.icc, None)
+        self.assertEqual([51, 51, 51, 255], plain[0, 0].tolist())
+        jpeg = display_output_window(pixels, False, self.icc, dict(format="jpeg", bits=8, background="#FF0000"))
+        self.assertEqual([255, 0, 0], jpeg[1, 0, :3].tolist())
+        linear = display_output_window(pixels, True, self.icc, dict(format="png", bits=8))
+        self.assertGreater(int(linear[0, 0, 0]), 100)
+        self.assertEqual(13107, pixels[0, 0, 0])
+
+
+if __name__ == '__main__':
+    unittest.main()

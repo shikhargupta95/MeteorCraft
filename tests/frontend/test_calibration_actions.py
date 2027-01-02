@@ -149,6 +149,51 @@ class CalibrationActionsTests(unittest.TestCase):
         self.assertEqual(json.loads(model_file.read_bytes()), restored["astrometry"]["payload"])
         self.assertEqual(restored["role_confirmed_by"], "user")
 
+    def test_old_regions_are_reported_and_unreadable_originals_refused(self):
+        source = self._photo("sky", content_role="sky")
+        signature = self.backend.project.signature(self.directory / source["path"])
+        source["calibration_sky_region"] = {"source_signature": signature, "polygon_px": [[0, 0]]}
+        self._open(source)
+        captured = actions.capture(self.session)
+        invalid = actions.read_region_editor(self.session, captured, "sky")
+        self.assertIn("旧区域无效", invalid[4])
+        captured[2]["sources"][0]["calibration_sky_region"] = {"source_signature": "other"}
+        self.assertIn("照片已变化", actions.read_region_editor(self.session, captured, "sky")[4])
+        with self.assertRaises(ProjectError):
+            actions.read_region_editor(self.session, captured, "missing")
+        with patch.object(self.session._backend, "scan_materials", return_value={"issues": [{"reason": "坏图"}]}):
+            with self.assertRaisesRegex(ProjectError, "坏图"):
+                actions.read_region_editor(self.session, captured, "sky")
+        with patch.object(self.session._backend, "signature", side_effect=[signature, "changed"]):
+            with self.assertRaisesRegex(ProjectError, "原图已变化"):
+                actions.read_region_editor(self.session, captured, "sky")
+        with self.assertRaises(ProjectError):
+            actions.validate_regional_model(
+                self.session, actions.capture(self.session), "missing", {}, {}, lambda: False)
+
+    def test_reports_coverage_and_reuse_refuse_bad_targets(self):
+        sky, ground = self._photo("sky", content_role="sky"), self._photo("ground", content_role="ground")
+        sky["astrometry"] = {"payload": {}, "kind": "native_panorama_v1", "reused_from_project": "old.mcproj",
+                             "validation": {"heldout": 7, "median_px": 0.5, "p95_px": 1.0, "max_px": 2.0}}
+        self._open(sky, ground)
+        captured = actions.capture(self.session)
+        text = actions.details(self.session, captured, "sky")
+        for part in ("保留星 7 颗", "2.00 像素", "old.mcproj", "内部全景", "共同底图 · 无定位记录"):
+            self.assertIn(part, text)
+        with self.assertRaises(ProjectError):
+            actions.reuse_models(self.session, captured, self.path, False, lambda: False)
+        out = self.directory / "coverage.json"
+        self.assertIsNone(actions.export_coverage(self.session, captured, out, lambda: True))
+        with self.assertRaises(ProjectError):
+            actions.export_coverage(self.session, captured, self.directory / "coverage.txt", lambda: False)
+        stops = iter([False, False, True])
+        self.assertIsNone(actions.export_coverage(self.session, captured, out, lambda: next(stops)))
+        self.assertEqual(list(self.directory.glob("*.tmp")), [])
+        self.assertIn("未提供覆盖 2 张", actions.export_coverage(self.session, captured, out, lambda: False))
+        self.session.close()
+        with self.assertRaises(ProjectError):
+            actions.capture(self.session)
+
     def test_material_pages_have_no_calibration_or_sky_hint_entry(self):
         from PyQt5.QtWidgets import QApplication, QPushButton
         from meteorcraft_ui.ui.window import MainWindow

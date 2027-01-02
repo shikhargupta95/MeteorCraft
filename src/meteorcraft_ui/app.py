@@ -1,7 +1,9 @@
 """Project lifecycle controller. Widgets never write project files."""
 from __future__ import annotations
 
+from meteor_align.i18n import tr
 from datetime import datetime
+import os
 from pathlib import Path
 import sys
 
@@ -15,14 +17,17 @@ from .ui.item_hover import HoverMenu
 from .ui.motion import highlight
 from .ui.theme import apply_theme
 from .ui.appearance import saved_theme
-from .ui.window import MainWindow
-from .qt_runtime import prepare_qt
+from .ui.last_folder import PROJECT, SOURCE, remember, start_folder
+from .ui.frames_prompt import MeteorFramesDialog
+from .ui.window import MainWindow, _collect_dropped_tiffs
+from .ui.language import create_application
 from .processing import ProcessingController
 from .meteors import MeteorController
 from .exports import ExportController
 from .stitching import StitchController
 from .tasks import TaskController
 from .settings import SettingsController
+from .core_offer import CoreOffer
 from .recovery import RecoveryController
 from .reference_actions import install as install_reference_actions
 from .reference_calibration import install as install_reference_calibration
@@ -41,6 +46,7 @@ class ProjectController(QtCore.QObject):
         self._preview_request = None
         self._shown_material_token = None
         self._import_report = None
+        self._sequence = None  # files of a sequence being imported, to take its middle frame as base
         window.new_requested.connect(self.new_project)
         window.open_requested.connect(self.choose_project)
         window.save_requested.connect(self.save)
@@ -48,12 +54,17 @@ class ProjectController(QtCore.QObject):
         window.history_requested.connect(self.history_step)
         window.remove_materials_requested.connect(self.remove_material_selection)
         window.relink_material_requested.connect(self.relink_material_selection)
+        window.photo_action_requested.connect(self.photo_action)
+        window.sequence_requested.connect(self.choose_sequence)
+        window.sequence_files_requested.connect(self.start_sequence)
+        window.base_mode_requested.connect(self.start_base_meteors)
         window.home_requested.connect(self.return_home)
         window.page_requested.connect(self.page_changed)
         window._ha.adoption_requested.connect(self._apply_ha)
         window._ha.panorama_requested.connect(lambda: window._navigate("panorama"))
         window._ha.export_requested.connect(lambda: window._navigate("export"))
         window._ha.skip_requested.connect(lambda: window._navigate("meteors"))
+        window._ha.output_requested.connect(lambda key: self.reference_actions.export_output(key))
         window._ha.import_requested.connect(lambda paths: self.import_materials(paths, "ha"))
         window._ha.state_changed.connect(self._save_ha_state)
         window.import_materials_requested.connect(self.choose_materials)
@@ -67,17 +78,18 @@ class ProjectController(QtCore.QObject):
         self.reference_actions = install_reference_actions(self)
         self._refresh_reference_calibration = install_reference_calibration(self)
         self.relative_tools = install_relative_tools(self)
-        self.window._materials.manage_menu.addAction("查看上次导入报告…", self.show_last_import_report)
+        self.window._materials.manage_menu.addAction(tr("查看上次导入报告…"), self.show_last_import_report)
         empty = self.window._materials.empty
         empty.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         empty.customContextMenuRequested.connect(lambda point: self._import_report_menu(empty, point))
-        empty.setToolTip("右键查看上次导入报告。")
+        empty.setToolTip(tr("右键查看上次导入报告。"))
         self.meteors = MeteorController(self)
         self.exports = ExportController(self)
         self.tasks = TaskController(self)
         self.stitching = StitchController(self)
         self.settings = SettingsController(self)
         self.recovery = RecoveryController(self)
+        self.core_offer = CoreOffer(self)
         table = self.window._materials.table
         table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         table.customContextMenuRequested.connect(self._material_menu)
@@ -192,19 +204,19 @@ class ProjectController(QtCore.QObject):
         if self.window._meteors.block_manual_draft():
             return False
         if self.busy:
-            self.window.show_error("当前任务仍在运行，请等待结束后再离开工程。")
+            self.window.show_error(tr("当前任务仍在运行，请等待结束后再离开工程。"))
             return False
         if self.tasks.running:
-            self.window.show_error("恢复资料仍在检查，请等待结束后再离开工程。")
+            self.window.show_error(tr("恢复资料仍在检查，请等待结束后再离开工程。"))
             return False
         if self._preview_thread is not None:
-            self.window.show_error("照片预览仍在读取，请等待结束后再离开工程。")
+            self.window.show_error(tr("照片预览仍在读取，请等待结束后再离开工程。"))
             return False
         if self.meteors.running or self.meteors.pending is not None:
-            self.window.show_error("流星预览仍在读取，请等待结束后再离开工程。")
+            self.window.show_error(tr("流星预览仍在读取，请等待结束后再离开工程。"))
             return False
         if self.exports.pending:
-            self.window.show_error("输出检查或预览仍在等待处理，请完成后再离开工程。")
+            self.window.show_error(tr("输出检查或预览仍在等待处理，请完成后再离开工程。"))
             return False
         self._recovery_to_retire = None
         if not self.session.dirty:
@@ -226,17 +238,62 @@ class ProjectController(QtCore.QObject):
         if self.busy or self.session.path is None:
             return
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
-            self.window, {"base": "导入底图照片", "ha": "导入 Hα 照片", "meteor": "导入流星照片"}[purpose],
-            str(self.session.path.parent), "TIFF 照片 (*.tif *.tiff)",
+            self.window, {"base": tr("导入底图照片"), "ha": tr("导入 Hα 照片"), "meteor": tr("导入流星照片")}[purpose],
+            start_folder(SOURCE, self.session.path.parent), tr("TIFF 照片 (*.tif *.tiff)"),
         )
         if paths:
+            remember(SOURCE, paths[0])
             self.import_materials(paths, purpose)
+
+    @QtCore.pyqtSlot()
+    def choose_sequence(self) -> None:
+        if self.busy or self.session.path is None:
+            return
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择序列文件夹"), str(self.session.path.parent))
+        if not folder:
+            return
+        files = _collect_dropped_tiffs([Path(folder)])
+        if files:
+            self.start_sequence(files)
+        else:
+            self.window.show_error(tr("仅支持导入 .tif / .tiff 照片。"))
+
+    @QtCore.pyqtSlot(list)
+    def start_sequence(self, files) -> None:
+        """Every frame is a meteor frame; the middle one also becomes the base."""
+        ordered = sorted((str(path) for path in files), key=lambda path: (Path(path).name.lower(), path))
+        if self.import_materials(ordered, "meteor"):
+            self._sequence = ordered
+
+    @QtCore.pyqtSlot()
+    def start_base_meteors(self) -> None:
+        if self.busy or self.session.path is None:
+            return
+        self._set_workflow("base_meteors")
+        self.window._navigate("panorama")
+
+    def _set_workflow(self, mode: str) -> None:
+        try:
+            self.session.set_workflow(mode)
+        except ProjectError as error:
+            self.window.show_error(str(error))
+            return
+        self._refresh()
+
+    def _adopt_sequence_base(self, ordered) -> None:
+        known = {os.path.normcase(row["path"]) for row in (self.session.project or {}).get("sources", [])}
+        frames = [path for path in ordered if os.path.normcase(path) in known]
+        if not frames:
+            return
+        self._set_workflow("sequence")
+        self.window._navigate("panorama")
+        self.reference_actions.adopt_path(frames[len(frames) // 2])
 
     def import_materials(self, paths, purpose: str) -> bool:
         if self.busy or self.session.path is None or not paths:
             return False
         if purpose not in ("base", "ha", "meteor"):
-            self.window.show_error("请选择素材用途。")
+            self.window.show_error(tr("请选择素材用途。"))
             return False
         try:
             self.tasks.begin("import")
@@ -250,7 +307,7 @@ class ProjectController(QtCore.QObject):
         self._import_thread = worker
         worker.progress.connect(self._import_progress)
         worker.finished.connect(self._import_finished)
-        self.window.set_import_state(True, 0, len(worker.paths), "正在检查 TIFF 素材…")
+        self.window.set_import_state(True, 0, len(worker.paths), tr("正在检查 TIFF 素材…"))
         self.window.show_error("")
         worker.start()
         return True
@@ -262,7 +319,7 @@ class ProjectController(QtCore.QObject):
             stopping = worker.cancelled.is_set()
             self.tasks.progress(done, total, message, stopping)
             self.window.set_import_state(
-                True, done, total, "正在停止，本批次不会加入工程…" if stopping else message,
+                True, done, total, tr("正在停止，本批次不会加入工程…") if stopping else message,
                 stopping=stopping,
             )
 
@@ -270,9 +327,9 @@ class ProjectController(QtCore.QObject):
     def cancel_import(self) -> None:
         if self._import_thread is not None:
             self._import_thread.cancelled.set()
-            self.tasks.progress(0, 0, "正在停止，本批次不会加入工程…", True)
+            self.tasks.progress(0, 0, tr("正在停止，本批次不会加入工程…"), True)
             self.window.set_import_state(
-                True, message="正在停止，本批次不会加入工程…", stopping=True,
+                True, message=tr("正在停止，本批次不会加入工程…"), stopping=True,
             )
 
     @QtCore.pyqtSlot()
@@ -284,7 +341,8 @@ class ProjectController(QtCore.QObject):
         worker.wait()
         self._import_thread = None
         self.busy = False
-        message = "导入已取消，本批次未加入工程。"
+        sequence, self._sequence = self._sequence, None
+        message = tr("导入已取消，本批次未加入工程。")
         issues = []
         applied = False
         affected_ids = []
@@ -304,13 +362,12 @@ class ProjectController(QtCore.QObject):
                 if not report.get("cancelled"):
                     affected_ids = report["affected_ids"]
                     message = (
-                        f"新增 {report['added']} 张 · 共用 {report['shared']} 张 · "
-                        f"重复 {report['duplicates']} 张 · 未导入 {len(issues)} 项"
+                        tr("新增 {v0} 张 · 共用 {v1} 张 · 重复 {v2} 张 · 未导入 {v3} 项", v0=report['added'], v1=report['shared'], v2=report['duplicates'], v3=len(issues))
                     )
             self._refresh()
         except Exception as error:
             state = "failed"
-            message = "导入检查已结束，但界面更新失败。" if applied else "导入失败，本批次未加入工程。"
+            message = tr("导入检查已结束，但界面更新失败。") if applied else tr("导入失败，本批次未加入工程。")
             self.window.show_error(f"{message}\n{error}")
         finally:
             self.tasks.finish({"state": state, "message": message})
@@ -320,13 +377,15 @@ class ProjectController(QtCore.QObject):
             self.window._materials.import_completed(worker.purpose, affected_ids)
         if issues:
             self._show_import_issues(issues)
-        if (state == "completed" and affected_ids and worker.purpose == "meteor"
+        if sequence and state == "completed":
+            QtCore.QTimer.singleShot(0, lambda: self._adopt_sequence_base(sequence))
+        elif (state == "completed" and affected_ids and worker.purpose == "meteor"
                 and self.window.current_page != "meteors"):
             self.processing.flow.classify_import(worker.purpose, affected_ids)
         QtCore.QTimer.singleShot(0, self.meteors.flush)
         QtCore.QTimer.singleShot(0, self.exports.flush)
 
-    def _show_import_issues(self, issues, title="未导入的素材", caption_text="以下文件未加入工程；原文件保持不变。") -> None:
+    def _show_import_issues(self, issues, title=tr("未导入的素材"), caption_text=tr("以下文件未加入工程；原文件保持不变。")) -> None:
         self._close_import_report()
         dialog = QtWidgets.QDialog(self.window)
         dialog.setWindowTitle(title)
@@ -341,7 +400,7 @@ class ProjectController(QtCore.QObject):
             f"{item.get('path', '')}\n{item.get('reason', '无法导入')}" for item in issues
         ))
         layout.addWidget(details)
-        close = QtWidgets.QPushButton("关闭")
+        close = QtWidgets.QPushButton(tr("关闭"))
         close.clicked.connect(dialog.close)
         layout.addWidget(close, 0, QtCore.Qt.AlignRight)
         self._import_report = dialog
@@ -432,19 +491,19 @@ class ProjectController(QtCore.QObject):
         page = self.window._materials
         if self.busy or self.session.path is None:
             return
-        source_ids = page.selected_material_ids()
-        if not source_ids or page._purpose not in ("base", "ha", "meteor"):
+        self.remove_photos(page.selected_material_ids(), page._purpose)
+
+    def remove_photos(self, source_ids, purpose) -> None:
+        if self.busy or not source_ids or purpose not in ("base", "ha", "meteor"):
             return
-        purpose = page._purpose
-        entries = {item.source_id: item.name for item in page.model.rows}
+        entries = {row["id"]: Path(row["path"]).name for row in (self.session.project or {}).get("sources", [])}
         listing = "\n".join(entries[item] for item in source_ids[:10])
         if len(source_ids) > 10:
-            listing += f"\n……共 {len(source_ids)} 张"
-        scope = {"base": "底图照片", "ha": "Hα 照片", "meteor": "流星照片"}[purpose]
+            listing += tr("\n……共 {v0} 张", v0=len(source_ids))
+        scope = {"base": tr("底图照片"), "ha": tr("Hα 照片"), "meteor": tr("流星照片")}[purpose]
         answer = QtWidgets.QMessageBox.question(
-            self.window, "移出所选素材",
-            f"从{scope}中移出所选 {len(source_ids)} 张照片？\n\n{listing}\n\n"
-            "共用素材仍保留另一用途及选区，只有当前用途的素材会移出工程。磁盘原片保持不变。",
+            self.window, tr("移出所选素材"),
+            tr("从{scope}中移出所选 {v1} 张照片？\n\n{listing}\n\n共用素材仍保留另一用途及选区，只有当前用途的素材会移出工程。磁盘原片保持不变。", scope=scope, v1=len(source_ids), listing=listing),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No,
         )
         if answer != QtWidgets.QMessageBox.Yes or self.busy:
@@ -458,41 +517,61 @@ class ProjectController(QtCore.QObject):
     def relink_material_selection(self) -> None:
         page = self.window._materials
         ids = page.selected_material_ids()
-        if self.busy or self.session.path is None or len(ids) != 1:
+        if len(ids) == 1:
+            self.relink_photo(ids[0])
+
+    def relink_photo(self, source_id) -> None:
+        if self.busy or self.session.path is None:
             return
-        material = next(item for item in page.model.rows if item.source_id == ids[0])
+        source = next((row for row in (self.session.project or {}).get("sources", []) if row["id"] == source_id), None)
+        if source is None:
+            return
+        name = Path(source["path"]).name
         target, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self.window, "选择移动后的原照片", str(Path(material.path).parent),
-            "TIFF 照片 (*.tif *.tiff)",
+            self.window, tr("选择移动后的原照片"), str(Path(source["path"]).parent),
+            tr("TIFF 照片 (*.tif *.tiff)"),
         )
         if not target:
             return
         answer = QtWidgets.QMessageBox.question(
-            self.window, "确认重关联照片",
-            f"{material.name}\n\n请确认选中了同一张原照片，未改变裁剪、方向或像素尺寸。"
-            "尺寸相同不能证明照片相同。流星选区、外扩和羽化会保留，重新定位后请核对落点。"
-            "Hα 图层会保留手工点位，需重新配准并采用。此前受影响的处理结果将失效。",
+            self.window, tr("确认重关联照片"),
+            tr("{v0}\n\n请确认选中了同一张原照片，未改变裁剪、方向或像素尺寸。尺寸相同不能证明照片相同。流星选区、外扩和羽化会保留，重新定位后请核对落点。Hα 图层会保留手工点位，需重新配准并采用。此前受影响的处理结果将失效。", v0=name),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No,
         )
         if answer != QtWidgets.QMessageBox.Yes or self.busy:
             return
         try:
-            if self.session.relink_material(material.source_id, target):
+            if self.session.relink_material(source_id, target):
                 self._refresh()
         except ProjectError as error:
             self.window.show_error(str(error))
+
+    @QtCore.pyqtSlot(str, str, str)
+    def photo_action(self, name: str, purpose: str, source_id: str) -> None:
+        if name == "add":
+            self.choose_materials(purpose)
+        elif name == "usage":
+            self.set_material_usage(source_id, "meteor" if purpose == "base" else "base")
+        elif name == "remove":
+            self.remove_photos([source_id], purpose)
+        elif name == "relink":
+            self.relink_photo(source_id)
+        elif name == "review":
+            self.window._materials.inspector.review_requested.emit(purpose)
+        elif name == "report":
+            self.show_last_import_report()
 
     def choose_save_as(self) -> None:
         if self.session.path is None or self.window._meteors.block_manual_draft():
             return
         if (self.busy or self.tasks.running or self._preview_thread is not None
                 or self.meteors.running or self.meteors.pending is not None or self.exports.pending):
-            self.window.show_error("当前工程任务仍在运行，暂不能另存。")
+            self.window.show_error(tr("当前工程任务仍在运行，暂不能另存。"))
             return
         source = self.session.path
-        suggested = source.with_name(source.stem + "-副本.mcproj")
+        suggested = source.with_name(source.stem + tr("-副本.mcproj"))
         target, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self.window, "另存项目", str(suggested), "MeteorCraft 工程 (*.mcproj)",
+            self.window, tr("另存项目"), str(suggested), tr("MeteorCraft 工程 (*.mcproj)"),
             options=QtWidgets.QFileDialog.DontConfirmOverwrite,
         )
         if not target:
@@ -500,7 +579,7 @@ class ProjectController(QtCore.QObject):
         was_dirty = self.session.dirty
         def finished(retirement, error):
             if error:
-                self.window.show_error(f"无法另存项目：{error}")
+                self.window.show_error(tr("无法另存项目：{error}", error=error))
                 return
             self._first_save = None
             self._refresh()
@@ -508,7 +587,7 @@ class ProjectController(QtCore.QObject):
             self.recovery.retire(retirement)
 
         if self.recovery._start(lambda: self.session.save_as(target), finished, loading=True):
-            self.window.set_loading(True, "正在保存工程副本…")
+            self.window.set_loading(True, tr("正在保存工程副本…"))
 
     def _material_menu(self, point):
         page = self.window._materials
@@ -529,7 +608,7 @@ class ProjectController(QtCore.QObject):
 
     def _import_report_menu(self, widget, point):
         menu = HoverMenu(widget)
-        menu.addAction("查看上次导入报告…", self.show_last_import_report)
+        menu.addAction(tr("查看上次导入报告…"), self.show_last_import_report)
         menu.exec_(widget.mapToGlobal(point))
 
     def show_last_import_report(self):
@@ -541,22 +620,22 @@ class ProjectController(QtCore.QObject):
                 {"path": item.get("name", ""), "reason": item.get("reason", "")}
                 for item in old.get("skipped", []) if isinstance(item, dict)
             ]}
-        caption = (f"新增 {report.get('added', 0)} 张 · 共用 {report.get('shared', 0)} 张 · "
-                   f"重复 {report.get('duplicates', 0)} 张") if report else "此工程尚无已记录的导入报告。"
-        self._show_import_issues(report.get("issues", []), title="上次导入报告", caption_text=caption)
+        caption = (tr("新增 {v0} 张 · 共用 {v1} 张 · 重复 {v2} 张", v0=report.get('added', 0), v1=report.get('shared', 0), v2=report.get('duplicates', 0))) if report else tr("此工程尚无已记录的导入报告。")
+        self._show_import_issues(report.get("issues", []), title=tr("上次导入报告"), caption_text=caption)
 
     @QtCore.pyqtSlot()
     def new_project(self) -> None:
         if not self._may_leave():
             return
         token = self._take_recovery_retirement()
-        folder = str(self.session.path.parent) if self.session.path else str(Path.home() / "Pictures")
+        folder = start_folder(PROJECT, self.session.path.parent if self.session.path else Path.home() / "Pictures")
         dialog = NewProjectDialog(self.window, default_directory=folder)
 
         def create(name: str, directory: str) -> None:
             try:
                 self.session.create(name, directory)
-                self._first_save = (self.session.path if name == "未命名项目" and Path(directory) == Path(folder) else None)
+                remember(PROJECT, directory)
+                self._first_save = (self.session.path if name == tr("未命名项目") and Path(directory) == Path(folder) else None)
             except ProjectError as error:
                 dialog.set_error(str(error))
                 return
@@ -572,9 +651,10 @@ class ProjectController(QtCore.QObject):
         self.recovery.choose_open()
 
     def choose_project_file(self) -> None:
-        folder = str(self.session.path.parent) if self.session.path else str(Path.home() / "Pictures")
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self.window, "打开项目", folder, "MeteorCraft 工程 (*.mcproj)")
+        folder = start_folder(PROJECT, self.session.path.parent if self.session.path else Path.home() / "Pictures")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self.window, tr("打开项目"), folder, tr("MeteorCraft 工程 (*.mcproj)"))
         if path:
+            remember(PROJECT, path)
             self.open_project(path)
 
     def open_project(self, path: str | Path) -> bool:
@@ -589,7 +669,7 @@ class ProjectController(QtCore.QObject):
             self.session.open(path)
             self._first_save = None
         except ProjectError as error:
-            self.window.show_error(f"无法打开项目：{error}")
+            self.window.show_error(tr("无法打开项目：{error}", error=error))
             return False
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -607,13 +687,13 @@ class ProjectController(QtCore.QObject):
         if self.session.path is None:
             return False
         if self.busy:
-            self.window.show_error("当前工程任务仍在运行，暂不能保存。")
+            self.window.show_error(tr("当前工程任务仍在运行，暂不能保存。"))
             return False
         was_dirty = self.session.dirty
         try:
             if self._first_save == self.session.path:
                 target, _ = QtWidgets.QFileDialog.getSaveFileName(
-                    self.window, "保存项目", str(self.session.path), "MeteorCraft 工程 (*.mcproj)",
+                    self.window, tr("保存项目"), str(self.session.path), tr("MeteorCraft 工程 (*.mcproj)"),
                     options=QtWidgets.QFileDialog.DontConfirmOverwrite)
                 if not target:
                     return False
@@ -627,7 +707,7 @@ class ProjectController(QtCore.QObject):
             else:
                 self.session.save()
         except ProjectError as error:
-            self.window.show_error(f"保存失败：{error}")
+            self.window.show_error(tr("保存失败：{error}", error=error))
             return False
         self.window.set_save_state(False, datetime.now().strftime("%H:%M"), confirmed_change=was_dirty)
         return True
@@ -642,6 +722,30 @@ class ProjectController(QtCore.QObject):
             self.window.show_error(str(error))
             return
         self.window.set_save_state(self.session.dirty)
+        self.reference_actions.restore_export_choice()
+        if page == "meteors":
+            self.ask_for_meteor_frames()
+
+    def ask_for_meteor_frames(self) -> None:
+        """Base + meteors mode: offer to add frames the first time the Meteors step is empty."""
+        project = self.session.project or {}
+        metadata = project.get("meteorcraft_ui")
+        if (self.busy or not isinstance(metadata, dict) or metadata.get("workflow") != "base_meteors"
+                or not project.get("reference")
+                or any(s.get("usage") in ("meteor", "both") for s in project.get("sources", ()))):
+            return
+        dialog = MeteorFramesDialog(self.choose_meteor_folder, lambda: self.choose_materials("meteor"), self.window)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
+
+    def choose_meteor_folder(self) -> None:
+        if self.busy or self.session.path is None:
+            return
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self.window, tr("选择流星照片文件夹"), start_folder(SOURCE, self.session.path.parent))
+        remember(SOURCE, folder)
+        files = _collect_dropped_tiffs([Path(folder)]) if folder else []
+        if files:
+            self.import_materials(files, "meteor")
 
     @QtCore.pyqtSlot()
     def return_home(self) -> None:
@@ -665,6 +769,7 @@ class ProjectController(QtCore.QObject):
             self.meteors.dialog_detail.stop()
         self.stitching.detail.stop()
         self.window._ha.detail.stop()
+        self.reference_actions.sky_masks.stop()  # a running QThread aborts the process if destroyed
         self._thumbnail_timer.stop()
         self._close_import_report()
         self.session.close()
@@ -677,10 +782,7 @@ def run(session: ProjectSession, project: Path | None = None) -> int:
     from meteor_align.formal_workspace import recover_workspaces
 
     Thread(target=recover_workspaces, name="panorama-workspace-recovery", daemon=True).start()
-    prepare_qt()
-    QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_EnableHighDpiScaling)
-    QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps)
-    app = QtWidgets.QApplication([sys.argv[0]])
+    app = create_application()
     app.setApplicationName("MeteorCraft")
     from . import __version__
     app.setApplicationVersion(__version__)
@@ -691,6 +793,8 @@ def run(session: ProjectSession, project: Path | None = None) -> int:
     controller = ProjectController(session, window)
     app.aboutToQuit.connect(session.close)
     window.show()
-    if project is not None:
-        QtCore.QTimer.singleShot(0, lambda: controller.open_project(project))
+    from .reopen import Reopen
+    reopen = Reopen(controller)
+    if reopen.crashed or project is not None:
+        QtCore.QTimer.singleShot(0, lambda: reopen.start() or project is None or controller.open_project(project))
     return app.exec_()

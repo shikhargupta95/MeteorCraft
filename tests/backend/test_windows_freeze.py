@@ -31,6 +31,27 @@ class WindowsFreezeTests(unittest.TestCase):
                 self.assertTrue(wanted(Path(relative)))
         self.assertFalse(wanted(Path("../../Scripts/imagecodecs.exe")))
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows Installer")
+    def test_a_build_without_hugin_is_refused(self):
+        check = runpy.run_path(str(RECIPE / "freeze.py"))["check_hugin"]
+        with TemporaryDirectory() as folder:
+            hugin = Path(folder)
+            with self.assertRaisesRegex(ValueError, "enblend, nona, System64"):
+                check(hugin, {"nona", "enblend"})
+            for name in ("Hugin/bin/nona.exe", "Hugin/bin/enblend.exe", "System64/msvcp140.dll"):
+                (hugin / name).parent.mkdir(parents=True, exist_ok=True)
+                (hugin / name).touch()
+            check(hugin, {"nona", "enblend"})
+
+    def test_release_label_names_final_beta_and_rc_builds(self):
+        label = runpy.run_path(str(RECIPE / "make_msi.py"))["release_label"]
+        self.assertEqual(label({"version": "1.3.0"}), "1.3.0")
+        self.assertEqual(label({"version": "1.3.0", "beta": 1}), "1.3.0-beta1")
+        self.assertEqual(label({"version": "1.3.0", "rc": 2}), "1.3.0-rc2")
+        for bad in ({"beta": 1, "rc": 1}, {"beta": 0}, {"rc": 1000}, {"rc": True}, {"beta": "1"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                label({"version": "1.3.0", **bad})
+
     @unittest.skipUnless(os.name == "nt", "requires the .NET Framework C# compiler")
     def test_launcher_forwards_project_from_explorer_and_command_line(self):
         csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"

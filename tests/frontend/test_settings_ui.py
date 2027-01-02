@@ -25,6 +25,7 @@ from meteorcraft_ui.ui.window import MainWindow
 
 SETTINGS = {
     "performance_mode": "auto", "max_workers": 4, "effective_workers": 2,
+    "cores": 8, "star_choices": [1, 2, 4, 6, 8],
     "cache_mb": 4769, "logs_mb": 200, "cache_dir": "F:/MeteorCraft/.cache/backend",
     "logs_dir": "F:/MeteorCraft/.cache/backend-logs",
 }
@@ -70,6 +71,11 @@ class SettingsUiTests(unittest.TestCase):
         self.assertFalse(self.page.workers.isVisible())
         self.page.modes["custom"].click()
         self.page.workers.setValue(2)
+        self.assertEqual(self.page.workers.maximum(), 7)
+        self.assertTrue(self.page.star_processes.isEnabled())
+        self.assertEqual([self.page.star_processes.itemData(i) for i in range(self.page.star_processes.count())],
+                         ["auto", 1, 2, 4, 6, 8])
+        self.page.star_processes.setCurrentIndex(self.page.star_processes.findData(4))
         self.assertTrue(self.page.workers.isVisible())
         self.page.sections["storage"].click()
         self.page.storage["logs"].limit.setValue(160)
@@ -77,8 +83,18 @@ class SettingsUiTests(unittest.TestCase):
         self.window._nav_buttons["settings"].click()
         self.page.set_settings(SETTINGS, preserve_draft=True)
         self.page.save_button.click()
-        self.assertEqual(list(preferences), [[{"performance_mode": "custom", "max_workers": 2, "logs_mb": 160}]])
+        self.assertEqual(list(preferences), [[{"performance_mode": "custom", "max_workers": 2, "star_processes": 4, "logs_mb": 160}]])
         self.assertEqual(len(saved), 0)
+
+    def test_oversized_saved_values_load_clean_and_eco_locks_star_processes(self):
+        self.window._nav_buttons["settings"].click()
+        self.page.set_settings({**SETTINGS, "max_workers": 32, "star_processes": 48})
+        self.assertFalse(self.page.save_button.isEnabled())
+        self.assertEqual(self.page.workers.value(), 32)
+        self.assertEqual(self.page.star_processes.currentData(), 48)
+        self.page.modes["eco"].click()
+        self.assertFalse(self.page.star_processes.isEnabled())
+        self.page.set_settings(SETTINGS)
 
     def test_appearance_choice_fades_and_persists_without_saving_the_project(self):
         self.window._nav_buttons["settings"].click()
@@ -108,6 +124,56 @@ class SettingsUiTests(unittest.TestCase):
             self.assertEqual(saved_theme(), "dark")
             self.assertEqual(len(saved), 0)
 
+    def test_language_choice_persists_and_asks_for_restart(self):
+        from meteor_align.i18n import saved_language
+        self.window._nav_buttons["settings"].click()
+        owner = QObject()
+        owner.window = self.window
+        SettingsController(owner)
+        saved = QSignalSpy(self.window.save_requested)
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {"METEOR_CONFIG_HOME": folder}):
+            self.assertIsNone(saved_language(folder))
+            self.assertTrue(self.page.language_choices["zh"].isChecked())
+            QTest.mouseClick(self.page.language_choices["en"], Qt.LeftButton)
+            self.assertEqual(saved_language(folder), "en")
+            self.assertEqual(self.page.feedback.text(), "重启 MeteorCraft 后生效。")
+            self.assertEqual(len(saved), 0)
+
+    def test_first_run_chooser_in_a_fresh_process_keeps_the_application_alive(self):
+        # Regression: the QApplication was dropped after create_application(), so the dialog aborted the process.
+        import subprocess
+        import sys
+        code = ("from PyQt5.QtWidgets import QMessageBox\n"
+                "QMessageBox.exec_ = lambda self: 0\n"
+                "from meteorcraft_ui.ui.language import first_run_language\n"
+                "import tempfile\n"
+                "first_run_language(tempfile.mkdtemp())\n")
+        with TemporaryDirectory() as folder:
+            run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                                 env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "METEOR_CONFIG_HOME": folder})
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_first_run_chooser_saves_choice_and_survives_dismissal(self):
+        from PyQt5.QtWidgets import QMessageBox
+        from meteor_align.i18n import saved_language
+        from meteorcraft_ui.ui.language import choose_language
+        with TemporaryDirectory() as folder:
+            with patch.object(QMessageBox, "exec_"), \
+                    patch.object(QMessageBox, "clickedButton", return_value=None):
+                self.assertIsNone(choose_language(folder))
+            self.assertIsNone(saved_language(folder))  # dismissed: ask again next launch
+            captured = {}
+            real_add = QMessageBox.addButton
+            def add(box, name, role):
+                button = real_add(box, name, role)
+                captured[name] = button
+                return button
+            with patch.object(QMessageBox, "addButton", add), \
+                    patch.object(QMessageBox, "exec_"), \
+                    patch.object(QMessageBox, "clickedButton", lambda box: captured["English"]):
+                self.assertEqual(choose_language(folder), "en")
+            self.assertEqual(saved_language(folder), "en")
+
     def test_about_author_credit_and_brand_icon(self):
         self.window._nav_buttons["settings"].click()
         self.page.sections["about"].click()
@@ -119,7 +185,7 @@ class SettingsUiTests(unittest.TestCase):
         self.assertIsInstance(author, QLabel)
         self.assertTrue(author.isVisible())
         self.assertTrue(author.wordWrap())
-        self.assertEqual(author.text(), "作者 门涯 · 愿每一道划过夜空的微光都被妥善留存。")
+        self.assertEqual(author.text(), "作者 门涯、EnderBull、Shikhar Gupta · 愿每一道划过夜空的微光都被妥善留存。")
         self.assertEqual(card_layout.itemAt(2).widget().text(), f"版本 {__version__}")
 
         renderer = QSvgRenderer(str(BRAND_ASSET))

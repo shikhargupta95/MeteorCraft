@@ -1,12 +1,19 @@
 """Schedule verified recovery IO away from the Qt event loop."""
 
+from meteor_align.i18n import tr
 from pathlib import Path
+from time import monotonic
 
 from PyQt5 import QtCore, QtWidgets
 
 from .application.processing_tasks import ProcessingThread
 from .application.project_package import package_path
 from .ui.recovery import RecoveryDialog
+
+
+# A snapshot of a large project takes many seconds and blocks other edits, so it waits for a pause.
+PAUSE_SECONDS = 10
+LONGEST_WAIT_SECONDS = 120
 
 
 def _available_recovery_path(source: Path) -> Path:
@@ -32,10 +39,11 @@ class RecoveryController(QtCore.QObject):
         self.capturing = False
         self._recorded_revision = None
         self._failed_revision = None
+        self._waiting = None  # (revision, when it was made, when the first unsaved change was made)
         self._retirements = []
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(2500)
-        self._timer.timeout.connect(self._tick)
+        self._timer.timeout.connect(self._poll)
         self._timer.start()
         self._availability_timer = QtCore.QTimer(self)
         self._availability_timer.setInterval(300)
@@ -55,6 +63,20 @@ class RecoveryController(QtCore.QObject):
     def running(self):
         return self._worker is not None
 
+    def _poll(self):
+        if self._retirements or self._settled(monotonic()):
+            self._tick()
+
+    def _settled(self, now):
+        revision = self.session.recovery_revision
+        if revision is None or revision in (self._recorded_revision, self._failed_revision):
+            self._waiting = None
+            return False
+        if self._waiting is None or self._waiting[0] != revision:
+            self._waiting = revision, now, self._waiting[2] if self._waiting else now
+        _, changed, first = self._waiting
+        return now - changed >= PAUSE_SECONDS or now - first >= LONGEST_WAIT_SECONDS
+
     def _tick(self):
         if self.controller.busy or self.controller.tasks.running or QtWidgets.QApplication.activeModalWidget():
             return
@@ -64,6 +86,7 @@ class RecoveryController(QtCore.QObject):
             return
         revision = self.session.recovery_revision
         if revision is not None and revision not in (self._recorded_revision, self._failed_revision):
+            self._waiting = None
             self._start(self._capture, lambda value, error: self._captured(revision, value, error),
                         capturing=True)
 
@@ -74,7 +97,7 @@ class RecoveryController(QtCore.QObject):
     def _captured(self, revision, value, error):
         if error:
             self._failed_revision = revision
-            self.window.show_error(f"自动快照未保存：{error}")
+            self.window.show_error(tr("自动快照未保存：{error}", error=error))
         elif value is not None:
             self._recorded_revision = revision
             self._failed_revision = None
@@ -113,6 +136,7 @@ class RecoveryController(QtCore.QObject):
             worker.deleteLater()
             if was_capturing:
                 self.controller.stitching.flush_mode()
+                self.controller.relative_tools.flush_choices()
             QtCore.QTimer.singleShot(0, self.controller.meteors.flush)
             QtCore.QTimer.singleShot(0, self.controller.exports.flush)
             self.finished.emit()
@@ -125,19 +149,19 @@ class RecoveryController(QtCore.QObject):
 
         def finished(value, error):
             if error:
-                self.window.show_error(f"无法标记已放弃的快照：{error}")
+                self.window.show_error(tr("无法标记已放弃的快照：{error}", error=error))
             elif callback:
                 callback()
 
         if not self._start(lambda: self._service().retire(token), finished):
             if callback:
-                self.window.show_error("当前有任务运行，请等待结束后重试。")
+                self.window.show_error(tr("当前有任务运行，请等待结束后重试。"))
             else:
                 self._retirements.append(token)
 
     def _quiet(self, value, error):
         if error:
-            self.window.show_error(f"无法标记已放弃的快照：{error}")
+            self.window.show_error(tr("无法标记已放弃的快照：{error}", error=error))
 
     def refresh_availability(self):
         if self.controller.tasks.running or self.controller.busy:
@@ -158,7 +182,7 @@ class RecoveryController(QtCore.QObject):
     def _list(self, purpose):
         def listed(rows, error):
             if error:
-                self.window.show_error(f"无法读取恢复快照：{error}")
+                self.window.show_error(tr("无法读取恢复快照：{error}", error=error))
                 if purpose == "open":
                     self.controller.choose_project_file()
                 return
@@ -186,7 +210,7 @@ class RecoveryController(QtCore.QObject):
         while True:
             suggested = _available_recovery_path(folder / source.name)
             destination, _ = QtWidgets.QFileDialog.getSaveFileName(
-                self.window, "选择新工程保存位置", str(suggested), "MeteorCraft 工程 (*.mcproj)",
+                self.window, tr("选择新工程保存位置"), str(suggested), tr("MeteorCraft 工程 (*.mcproj)"),
                 options=QtWidgets.QFileDialog.DontConfirmOverwrite,
             )
             if not destination:
@@ -196,7 +220,7 @@ class RecoveryController(QtCore.QObject):
                 self.restore(record["id"], destination)
                 return
             QtWidgets.QMessageBox.warning(
-                self.window, "恢复项目", "已有同名工程文件。恢复不会覆盖已有内容，请选择其他名称或位置。",
+                self.window, tr("恢复项目"), tr("已有同名工程文件。恢复不会覆盖已有内容，请选择其他名称或位置。"),
             )
             folder = destination.parent
 
@@ -211,7 +235,7 @@ class RecoveryController(QtCore.QObject):
 
         def restored(value, error):
             if error:
-                self.window.show_error(f"无法恢复项目：{error}")
+                self.window.show_error(tr("无法恢复项目：{error}", error=error))
                 return
             self.controller._refresh()
             self.retire(token)

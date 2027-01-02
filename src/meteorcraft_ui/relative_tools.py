@@ -1,9 +1,10 @@
 """Connect the material actions menu to the relative editing and output path."""
 
+from meteor_align.i18n import tr
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 
 from PyQt5 import QtCore, QtWidgets as W
 
@@ -35,17 +36,18 @@ class RelativeTools(QtCore.QObject):
         self.page = self.window._materials
         self.worker = None
         self._dialog_cancelled = None
+        self._pending_choices = {}
         self.window.cancel_processing_requested.connect(self.cancel)
 
     def _capture(self):
         if self.controller.busy:
-            raise ValueError("请等待当前操作结束。")
+            raise ValueError(tr("请等待当前操作结束。"))
         return actions.capture(self.session)
 
     @contextmanager
     def _reserve_dialog(self, captured, message):
         if self.controller.busy:
-            raise ValueError("请等待当前操作结束。")
+            raise ValueError(tr("请等待当前操作结束。"))
         actions.check_current(self.session, captured)
         cancelled = Event()
         self._dialog_cancelled = cancelled
@@ -59,7 +61,7 @@ class RelativeTools(QtCore.QObject):
             self._dialog_cancelled = None
             self.controller.busy = False
             self.window.set_processing_state(
-                False, message="相对处理已停止。" if cancelled.is_set() else outcome.get("message", ""),
+                False, message=tr("相对处理已停止。") if cancelled.is_set() else outcome.get("message", ""),
             )
             self.controller.processing.flush_pending()
 
@@ -86,7 +88,7 @@ class RelativeTools(QtCore.QObject):
             self._dialog_cancelled.set()
         else:
             return
-        self.window.set_processing_state(True, message="正在停止，等待当前相对处理步骤结束…", stopping=True)
+        self.window.set_processing_state(True, message=tr("正在停止，等待当前相对处理步骤结束…"), stopping=True)
 
     @QtCore.pyqtSlot()
     def _finished(self):
@@ -100,7 +102,7 @@ class RelativeTools(QtCore.QObject):
             if worker.error and not worker.cancelled.is_set():
                 raise ValueError(worker.error)
             if worker.result is None or (worker.cancelled.is_set() and not isinstance(worker.result, Path)):
-                message = worker.error or "相对处理已停止。"
+                message = worker.error or tr("相对处理已停止。")
             else:
                 message = worker.complete(worker.result) or ""
         except Exception as error:
@@ -119,7 +121,7 @@ class RelativeTools(QtCore.QObject):
             source = actions.source_for(captured[2], source_id)
             reference = actions.reference_for(captured[2])
             backend = RelativeBackend(self.session._backend)
-            self._launch(captured, "正在读取星点配对预览…",
+            self._launch(captured, tr("正在读取星点配对预览…"),
                          lambda cancelled, progress: backend.images(source, reference, cancelled),
                          lambda data: self._stars_dialog(captured, backend, source, data))
         except Exception as error:
@@ -131,17 +133,32 @@ class RelativeTools(QtCore.QObject):
         if record.get("flavor") == "desktop_stitch" or record.get("external_chart"):
             from meteor_align.stitch_meteor import geometry
             chart, _, _ = geometry(record)
-        dialog = StarPairsDialog(self.window, backend, source, data, chart=chart)
+        seed = actions.needs_seed(captured[2], source)
+        dialog = StarPairsDialog(self.window, backend, source, data, chart=chart, seed=seed)
         try:
             if dialog.exec_() == W.QDialog.Accepted and dialog.adopt.isEnabled() and not self.worker.cancelled.is_set():
+                if seed:
+                    binding, points = dialog.binding, dialog.points
+
+                    def complete(result):
+                        with self.session.edit():
+                            actions.apply(self.session, captured, *result)
+                        self.controller._refresh()
+                        return tr("已建立外部全景投影，请重新检查照片并保存工程。")
+
+                    self._launch(captured, tr("正在由所选星点拟合外部全景投影…"),
+                                 lambda cancelled, progress: actions.seed_result(
+                                     self.session, captured, source["id"], binding, points, cancelled), complete)
+                    return
                 actions.manual_result(self.session, captured, source["id"], dialog.binding, dialog.points, dialog.sizes)
                 self.controller._refresh()
-                return "已采用人工星点定位，请保存工程。"
+                return tr("已采用人工星点定位，请保存工程。")
         finally:
             dialog.deleteLater()
 
     def review_stitch(self, source_id, candidate_id=""):
         from meteor_align import stitch_meteor
+        from meteor_align.stitch_meteor_layer import region_preview, warm_region_preview
         from .ui.relative_tools import StitchReviewDialog
         try:
             captured = self._capture()
@@ -158,7 +175,7 @@ class RelativeTools(QtCore.QObject):
                 source = actions.source_for(captured[2], key)
                 binding = backend.project.binding(source["path"], reference)
                 if not stitch_meteor.current_alignment(source, binding, identity):
-                    raise ValueError("定位依据已变化，请重新进行星点对齐。")
+                    raise ValueError(tr("定位依据已变化，请重新进行星点对齐。"))
                 return source
 
             def commit(key, rows):
@@ -172,8 +189,27 @@ class RelativeTools(QtCore.QObject):
                 captured = actions.capture(self.session)
                 self.controller._refresh()
 
+            cache = {}  # the decoded base and sky mask, for as long as the dialog is open
+
+            lock = Lock()  # a preview asked for during the warm-up waits for it instead of repeating it
+
+            def locked(cancelled, work):
+                while not lock.acquire(timeout=.1):
+                    stitch_meteor.check(cancelled)
+                try:
+                    return work()
+                finally:
+                    lock.release()
+
+            def preview(key, rows, candidate, cancelled):
+                return locked(cancelled, lambda: region_preview(
+                    captured[2], key, rows, candidate, cancelled, cache))
+
+            def warm(cancelled):
+                locked(cancelled, lambda: warm_region_preview(captured[2], cancelled, cache))
+
             dialog = StitchReviewDialog(self.window, backend, reference, (source_id, candidate_id),
-                                        load_source, commit, page.stitch_review_state)
+                                        load_source, commit, page.stitch_review_state, preview, warm)
             try:
                 if dialog.exec_() == W.QDialog.Accepted:
                     if page.dialog.isVisible():
@@ -182,17 +218,65 @@ class RelativeTools(QtCore.QObject):
                     page.select(*dialog.target)
                     if dialog.group_complete:
                         anchor = page.inspector.action if page.inspector.action.isVisible() else page.compact_action
-                        W.QToolTip.showText(anchor.mapToGlobal(anchor.rect().center()), "流星检查已完成", anchor)
+                        W.QToolTip.showText(anchor.mapToGlobal(anchor.rect().center()), tr("流星检查已完成"), anchor)
             finally:
                 dialog.deleteLater()
         except (KeyError, OSError, ValueError, actions.ProjectError) as error:
             self.window.show_error(str(error))
 
+    def set_radiant(self, changes):
+        if "tick" in changes:  # no solving, so no worker
+            try:
+                actions.set_radiant_tick(self.session, self._capture(), *changes["tick"])
+            except Exception as error:
+                self.window.show_error(str(error))
+            self.controller._refresh()  # a refused change must not stay ticked
+            return
+        try:
+            captured = self._capture()
+
+            def complete(result):
+                with self.session.edit():
+                    actions.apply(self.session, captured, *result)
+                self.controller._refresh()
+
+            self._launch(captured, tr("计算流星辐射点"),
+                         lambda cancelled, progress: actions.set_radiant(self.session, captured, changes), complete)
+        except Exception as error:
+            self.window.show_error(str(error))
+
+    def select_candidate(self, source_id, candidate_id, selected):
+        if self.controller.recovery.capturing:  # an automatic snapshot is being saved; apply the choice after it
+            self._pending_choices[source_id, candidate_id] = selected
+            for item in self.window._meteors.frames.get(source_id, {}).get("candidates", []):
+                if item.get("id") == candidate_id:
+                    item["status"] = "accepted" if selected else "rejected"
+            return
+        try:
+            actions.set_candidate_selected(self.session, self._capture(), source_id, candidate_id, selected)
+            self.controller._refresh()
+        except Exception as error:
+            self.window.show_error(str(error))
+
+    def flush_choices(self):
+        choices, self._pending_choices = self._pending_choices, {}
+        if not choices:
+            return
+        message = ""
+        for (source_id, candidate_id), selected in choices.items():
+            try:
+                actions.set_candidate_selected(self.session, self._capture(), source_id, candidate_id, selected)
+            except Exception as error:
+                message = str(error)
+        self.controller._refresh()
+        if message:
+            self.window.show_error(message)
+
     def _formal_pair(self):
         from meteor_align.formal_meteor_export import export_pair, plan_export
         from .ui.stitch_export_dialog import StitchExportDialog
         current = self._capture()
-        folder = W.QFileDialog.getExistingDirectory(self.window, "选择正式双图保存目录", str(current[1].parent))
+        folder = W.QFileDialog.getExistingDirectory(self.window, tr("选择正式双图保存目录"), str(current[1].parent))
         if not folder:
             return
         plan = plan_export(current[2], folder)
@@ -204,28 +288,28 @@ class RelativeTools(QtCore.QObject):
             options, work = dialog.options(), dialog.work_parent
         finally:
             dialog.deleteLater()
-        self._launch(current, "正在准备正式流星双图…",
+        self._launch(current, tr("正在准备正式流星双图…"),
                      lambda cancelled, progress: export_pair(plan, options, folder, work, progress, cancelled),
-                     lambda result: f"正式流星双图已导出至 {result}")
+                     lambda result: tr("正式流星双图已导出至 {result}", result=result))
 
     def _show_stitch_export(self, folder):
-        show_report(self.window, "流星小样已导出", str(folder))
-        return "透明层与合成图已导出。"
+        show_report(self.window, tr("流星小样已导出"), str(folder))
+        return tr("透明层与合成图已导出。")
 
     def restore(self, source_id):
         try:
             captured = self._capture()
             actions.source_for(captured[2], source_id)
-            with self._reserve_dialog(captured, "正在确认恢复自动匹配…") as (cancelled, outcome):
+            with self._reserve_dialog(captured, tr("正在确认恢复自动匹配…")) as (cancelled, outcome):
                 answer = W.QMessageBox.question(
-                    self.window, "恢复自动匹配",
-                    "清除当前相对映射。人工对应点和选区保留。若该素材是本组参考图，组员也需重新相对匹配。",
+                    self.window, tr("恢复自动匹配"),
+                    tr("清除当前相对映射。人工对应点和选区保留。若该素材是本组参考图，组员也需重新相对匹配。"),
                     W.QMessageBox.Yes | W.QMessageBox.Cancel, W.QMessageBox.Cancel,
                 )
                 if answer == W.QMessageBox.Yes and not cancelled.is_set():
                     actions.restore_automatic(self.session, captured, source_id)
                     self.controller._refresh()
-                    outcome["message"] = "已恢复自动匹配，请重新匹配当前组并保存工程。"
+                    outcome["message"] = tr("已恢复自动匹配，请重新匹配当前组并保存工程。")
         except Exception as error:
             self.window.show_error(str(error))
 
@@ -238,7 +322,7 @@ class RelativeTools(QtCore.QObject):
                 group_id = actions.source_for(project, source_id).get("group_id", "ungrouped")
                 group = next(row for row in project["groups"] if row["id"] == group_id)
                 members = [row for row in project["sources"] if row.get("group_id", "ungrouped") == group_id]
-            with self._reserve_dialog(captured, "正在编辑同镜头分组…") as (cancelled, _):
+            with self._reserve_dialog(captured, tr("正在编辑同镜头分组…")) as (cancelled, _):
                 dialog = GroupDialog(self.window, group, members)
                 try:
                     if dialog.exec_() == W.QDialog.Accepted and not cancelled.is_set():
@@ -254,9 +338,9 @@ class RelativeTools(QtCore.QObject):
             captured = self._capture()
             groups = captured[2]["groups"]
             labels = [f"{index}. {group['name']}" for index, group in enumerate(groups, 1)]
-            with self._reserve_dialog(captured, "正在选择目标分组…") as (cancelled, _):
+            with self._reserve_dialog(captured, tr("正在选择目标分组…")) as (cancelled, _):
                 choice, confirmed = W.QInputDialog.getItem(
-                    self.window, "移动素材到组", "选择目标组。移动后相关相对映射需要重新计算。",
+                    self.window, tr("移动素材到组"), tr("选择目标组。移动后相关相对映射需要重新计算。"),
                     labels, 0, False,
                 )
                 if confirmed and not cancelled.is_set():
@@ -272,7 +356,7 @@ class RelativeTools(QtCore.QObject):
             if source_id:
                 group_id = actions.source_for(captured[2], source_id).get("group_id", "ungrouped")
             processed_ids = []
-            self._launch(captured, "正在计算相对映射…",
+            self._launch(captured, tr("正在计算相对映射…"),
                          lambda cancelled, progress: actions.solve(self.session, captured, group_id, cancelled, progress,
                                                                    processed_ids=processed_ids, counted=progress),
                          lambda result: self._solve_result(captured, result, processed_ids))
@@ -285,24 +369,22 @@ class RelativeTools(QtCore.QObject):
         self.controller._refresh()
         if processed_ids and self.window.current_page == "meteors":
             self.window._meteors.select(processed_ids[0])
-        header = "误差以所选底图的像素计。"
+        header = tr("误差以所选底图的像素计。")
         record = project.get("meteorcraft_ui", {}).get("selected_reference") or {}
         from meteor_align.external_panorama import verified_chart
         if record.get("flavor") == "external" and (chart := verified_chart(record)):
-            names = {0: "直线投影", 1: "圆柱投影", 2: "等距柱状展开", 4: "立体投影",
-                     5: "墨卡托", 6: "横轴墨卡托"}
+            names = {0: tr("直线投影"), 1: tr("圆柱投影"), 2: tr("等距柱状展开"), 4: tr("立体投影"),
+                     5: tr("墨卡托"), 6: tr("横轴墨卡托")}
             quality = chart["verification"]
-            header = (f"外部全景 · {names[chart['kind']]}\n"
-                      f"底图留出星 {quality['holdout_stars']} 颗 · "
-                      f"中位误差 {quality['holdout_median_px']:.2f} px · P95 {quality['holdout_p95_px']:.2f} px")
-        show_report(self.window, "星点匹配结果", header + "\n\n"
+            header = (tr("外部全景 · {v0}\n底图留出星 {v1} 颗 · 中位误差 {v2:.2f} px · P95 {v3:.2f} px", v0=names[chart['kind']], v1=quality['holdout_stars'], v2=quality['holdout_median_px'], v3=quality['holdout_p95_px']))
+        show_report(self.window, tr("星点匹配结果"), header + "\n\n"
                     + "\n".join(f"{source_id} · {outcome}" for source_id, outcome in outcomes))
-        return "相对匹配已结束，请检查结果并保存工程。"
+        return tr("相对匹配已结束，请检查结果并保存工程。")
 
     def preview(self, source_id, mode, title):
         try:
             captured = self._capture()
-            self._launch(captured, "正在读取相对映射预览…",
+            self._launch(captured, tr("正在读取相对映射预览…"),
                          lambda cancelled, progress: actions.preview(
                              self.session, captured, source_id, mode, cancelled, progress,
                          ), lambda result: self._show_preview(title, result))
@@ -321,7 +403,7 @@ class RelativeTools(QtCore.QObject):
     def export(self):
         try:
             captured = self._capture()
-            self._launch(captured, "正在检查相对图层输出…",
+            self._launch(captured, tr("正在检查相对图层输出…"),
                          lambda cancelled, progress: actions.inspect(self.session, captured, cancelled, progress),
                          lambda result: self._confirm_export(captured, result))
         except Exception as error:
@@ -335,13 +417,13 @@ class RelativeTools(QtCore.QObject):
             mode, allow_clip = dialog.mode.currentData(), dialog.clip.isChecked()
         finally:
             dialog.deleteLater()
-        where = W.QFileDialog.getExistingDirectory(self.window, "选择相对 TIFF 输出位置", str(captured[1].parent))
+        where = W.QFileDialog.getExistingDirectory(self.window, tr("选择相对 TIFF 输出位置"), str(captured[1].parent))
         if where and not self.worker.cancelled.is_set():
-            self._launch(captured, "正在导出相对 TIFF 图层…",
+            self._launch(captured, tr("正在导出相对 TIFF 图层…"),
                          lambda cancelled, progress: actions.export(
                              self.session, captured, inspected, where, mode, allow_clip, cancelled, progress,
                          ), self._export_done)
 
     def _export_done(self, path):
-        show_report(self.window, "已导出相对图层", str(path))
-        return "相对 TIFF 图层已导出。"
+        show_report(self.window, tr("已导出相对图层"), str(path))
+        return tr("相对 TIFF 图层已导出。")

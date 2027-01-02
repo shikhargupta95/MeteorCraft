@@ -1,4 +1,5 @@
 """Review and edit a meteor outline in original TIFF pixel coordinates."""
+from meteor_align.i18n import tr
 from copy import deepcopy
 
 import numpy as np
@@ -29,6 +30,8 @@ class Vertex(W.QGraphicsEllipseItem):
 
 
 class CandidateEditor(W.QWidget):
+    decided = QtCore.pyqtSignal(str)
+
     def __init__(self, source, parent=None, *, candidate_id=""):
         super().__init__(parent)
         self.rows = deepcopy(source["stitch_alignment"].get("candidates",[]))
@@ -41,7 +44,7 @@ class CandidateEditor(W.QWidget):
         self.choice = W.QComboBox()
         self.choice.addItems([row["id"] for row in self.rows])
         bar.addWidget(self.choice)
-        for title, decision in (("保留","accepted"),("排除","rejected"),("待确认","pending")):
+        for title, decision in ((tr("保留"),"accepted"),(tr("排除"),"rejected"),(tr("待确认"),"pending")):
             button = W.QPushButton(title)
             button.clicked.connect(lambda _, value=decision: self.decide(value))
             bar.addWidget(button)
@@ -55,11 +58,11 @@ class CandidateEditor(W.QWidget):
         if self.rows:
             index = self.choice.findText(candidate_id) if candidate_id else 0
             if index < 0:
-                raise ValueError("轨迹已变化，请重新打开检查窗口。")
+                raise ValueError(tr("轨迹已变化，请重新打开检查窗口。"))
             self.choice.setCurrentIndex(index)
             self.select(index)
         else:
-            self.status.setText("当前照片没有轨迹候选。")
+            self.status.setText(tr("当前照片没有轨迹候选。"))
         self.choice.currentIndexChanged.connect(self.select)
 
     def select(self,index):
@@ -79,7 +82,7 @@ class CandidateEditor(W.QWidget):
         self.scene.clear()
         self.scene.addPixmap(QtGui.QPixmap.fromImage(image))
         self.border = self.scene.addPolygon(QtGui.QPolygonF(),QtGui.QPen(QtGui.QColor("#ff75b5"),.7))
-        self.ends = [self.scene.addSimpleText(name) for name in ("端点 1", "端点 2")]
+        self.ends = [self.scene.addSimpleText(name) for name in (tr("端点 1"), tr("端点 2"))]
         for text in self.ends:
             text.setBrush(QtGui.QColor("#fff5b5"))
             text.setFlag(text.ItemIgnoresTransformations)
@@ -111,20 +114,27 @@ class CandidateEditor(W.QWidget):
         for text, (a,b) in zip(self.ends, ((points[0],points[-1]),(points[mid-1],points[mid]))):
             text.setPos((a+b)*.5 + QtCore.QPointF(1,2))
         state = self.rows[self.index].get("decision","pending")
-        self.status.setText({"pending":"待确认","accepted":"已保留","rejected":"已排除"}[state]
-                            +"　拖动边界顶点可调整两端及宽度。")
+        self.status.setText({"pending":tr("待确认"),"accepted":tr("已保留"),"rejected":tr("已排除")}[state]
+                            +tr("　拖动边界顶点可调整两端及宽度。"))
 
     def edited(self):
         row = self.rows[self.index]
         row["outline"] = [[float(h.x()+self.origin[0]),float(h.y()+self.origin[1])] for h in self.handles]
-        row["decision"] = "pending"
+        row.update(decision="pending", manual=True)  # a later radiant run must not decide an edited outline
+        row.pop("auto", None)
         self.redraw()
 
     def decide(self, decision):
-        if self.index >= 0 and self.rows[self.index].get("decision", "pending") != decision:
-            self.rows[self.index]["decision"] = decision
+        if self.index < 0:
+            return
+        row = self.rows[self.index]
+        row["manual"] = True  # also when it confirms the radiant's own choice
+        row.pop("auto", None)
+        if row.get("decision", "pending") != decision:
+            row["decision"] = decision
             self.redraw()
             confirm_review(self.status)
+        self.decided.emit(decision)
 
     def decisions(self):
         for row in self.rows:

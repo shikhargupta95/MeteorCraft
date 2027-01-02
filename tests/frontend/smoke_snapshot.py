@@ -12,6 +12,7 @@ from unittest.mock import patch
 from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtTest import QTest
 
+from meteorcraft_ui import recovery
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application.recovery import RecoveryStore
 from meteorcraft_ui.application.session import ProjectSession
@@ -45,6 +46,7 @@ def crashed(backend_root, directory, name):
     app, window, session, controller = init(backend_root)
     session.create(name, directory)
     controller._refresh()
+    recovery.PAUSE_SECONDS = 0
     controller.recovery._timer.setInterval(40)
     window._nav_buttons["panorama"].click()
     wait(app, lambda: controller.recovery._recorded_revision == session.recovery_revision)

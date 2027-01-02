@@ -17,6 +17,7 @@ from meteorcraft_ui.ui.dialogs import NewProjectDialog, UnsavedChangesDialog
 from meteorcraft_ui.ui.theme import apply_theme
 from meteorcraft_ui.ui.window import MainWindow
 from meteorcraft_ui.qt_runtime import prepare_qt
+from tests.tempcache import cache_root
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,8 +29,7 @@ class LifecycleTests(unittest.TestCase):
         prepare_qt()
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         apply_theme(cls.app)
-        cls.cache = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", ROOT / ".cache" / "entry-migration"))
-        cls.cache.mkdir(parents=True, exist_ok=True)
+        cls.cache = cache_root()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="lifecycle-", dir=self.cache)
@@ -84,7 +84,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(page.image.isVisible())
         self.assertFalse(page.skip_button.isVisible())
         self.assertFalse(page.adopt_button.isVisible())
-        hint = "请先在全景底图页生成底图或导入外部全景 TIFF。"
+        hint = "请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。"
         for caption, role in ((page.canvas_hint, "muted"), (page.panorama_hint, "caption")):
             self.assertTrue(caption.isVisible())
             self.assertEqual(caption.text(), hint)

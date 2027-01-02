@@ -3,20 +3,26 @@
 Target pixels and catalog directions use the row-vector conventions of
 stitch_meteor. A saved pose maps chart rays directly into the ICRS frame.
 """
+from .i18n import tr
 from itertools import combinations
+import logging
 
+import cv2
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from .camera_lens import camera_key, camera_match, fit_lens, repose, repose_by_stars
+from .external_placer import MARGIN, REFERENCE_WIDTH, find_stars, place
 from .project import signature
 from .stitch_meteor import chart_pixels, chart_rays, correction_basis, forward
 from .stitch_stars import camera_rays, check, engine, external_peaks, rotation, solve_photo
 
 
 _KINDS = (0, 1, 2, 4, 5, 6)
-_NO_MATCH = "外部全景与流星照片缺少可靠的共同星点，无法验证投影。请检查天空重叠范围、云层和星点清晰度。"
+_LENS_SAMPLE = 12  # frames; 12 of 67 gave the all-frame lens within 0.1 px at the corners
+_NO_MATCH = tr("外部全景与流星照片缺少可靠的共同星点，无法验证投影。请检查天空重叠范围、云层和星点清晰度。")
 
 
 def _unit(size):
@@ -34,6 +40,18 @@ def verified_chart(record):
         quality = chart["verification"]
         size = chart["size"]
         indices = chart.get("fit_peak_indices", [])
+        if "distortion" in chart:  # a single-photo base: lens terms within fit_camera's bounds, its own stars
+            lens, stars = chart["distortion"], np.asarray(chart["stars"], dtype=float)
+            if (chart["kind"] != 0 or type(lens) is not list or len(lens) != 2 or not np.isfinite(lens).all()
+                    or abs(lens[0]) > .7 or abs(lens[1]) > .4 or stars.ndim != 2 or stars.shape[1] != 2
+                    or not 17 <= len(stars) <= 2500 or not np.isfinite(stars).all()):
+                return None
+        if "lens" in chart:
+            values = np.asarray(chart["lens"]["params"], dtype=float)
+            if ("distortion" not in chart or type(chart["lens"]["camera"]) is not list or values.shape != (5,)
+                    or not np.isfinite(values).all() or values[0] <= 0
+                    or (np.abs(values[1:]) > [.15, .15, .7, .4]).any()):
+                return None
         if (type(indices) is not list or len(indices) > 2500 or
                 any(type(i) is not int or not 0 <= i < 2500 for i in indices)
                 or type(quality["training_stars"]) is not int or type(quality["holdout_stars"]) is not int):
@@ -44,12 +62,239 @@ def verified_chart(record):
                 or not np.allclose(pose @ pose.T, np.eye(3), atol=1e-6)
                 or center.shape != (2,) or not np.isfinite(center).all()
                 or not np.isfinite(chart["scale"]) or chart["scale"] <= 0
-                or quality["training_stars"] < 12 or quality["holdout_stars"] < 5
-                or not 0 <= quality["holdout_median_px"] <= quality["holdout_p95_px"] <= 3 * _unit(size)):
+                or quality["training_stars"] < (6 if chart.get("seeded") else 12) or quality["holdout_stars"] < 5
+                # a seeded chart is a rough start for star registration, not a verified projection
+                or not 0 <= quality["holdout_median_px"] <= quality["holdout_p95_px"] <= (8 if chart.get("seeded") else 3) * _unit(size)):
             return None
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
     return chart
+
+
+def photo_chart(model):
+    """The chart of a single rectilinear photo, exactly as stitch_stars.solve_photo modelled it."""
+    if model["kind"] != "rectilinear":
+        return None
+    size = np.asarray(model["size"], dtype=float)
+    params = np.asarray(model["params"], dtype=float)
+    return dict(kind=0, size=model["size"], center=((size-1)/2 + params[4:6]*size).tolist(),
+                scale=float(model["focal"]*np.exp(params[3])), pose=model["orientation"],
+                distortion=params[6:8].tolist())
+
+
+def _covers(points, matched, size, cells=4):
+    """Every grid cell with 5+ detected stars has a catalog match: a model fitting only part of a
+    wider image (a panorama) leaves its outer sky cells unmatched, while chance matches are rare."""
+    index = np.clip((np.asarray(points) / size * cells).astype(int), 0, cells - 1) @ [1, cells]
+    detected = np.bincount(index, minlength=cells * cells)
+    hit = np.bincount(index[matched], minlength=cells * cells)
+    return bool((hit[detected >= 5] > 0).all())
+
+
+def _photo_base(record, catalog, hip, cancelled, lens=None):
+    """A single-photo base's chart from its own plate solve, checked on catalog stars that solve reserved.
+
+    The check uses the stars the solve detected, not the brightest canvas peaks: on a light-polluted
+    base those peaks are mostly not stars (external-pano.tif: 3 holdouts among peaks, 30 among stars).
+    A shared camera lens replaces the base's own when the base is from that camera, by its EXIF or, where
+    EXIF cannot say, by its stars, and the resulting chart passes the check.
+    """
+    try:
+        model, points, _ = solve_photo(record["image"], cancelled)
+    except ValueError:
+        return None
+    if lens:
+        bright = engine().star_table[:, 5] < 6
+        sky = catalog[(hip % 4 != 0) & bright]
+        match = camera_match(record["image"], lens["camera"])
+        shared, reason = None, "EXIF names another camera"
+        if match:
+            shared, reason = repose(model, points, lens["params"], sky), "same camera by EXIF"
+            if shared is None:
+                reason = "same camera by EXIF, but the lens does not fit its stars"
+        elif match is None and list(record["size"]) != lens["camera"][-2:]:
+            reason = "another image size"
+        elif match is None:
+            held = catalog[(hip % 4 == 0) & bright]
+            shared, reason = repose_by_stars(model, points, lens["params"], sky, held)
+        chart = shared and _checked_photo_chart(record, shared, points, catalog, hip)
+        logging.getLogger(__name__).info("base photo %s the shared lens: %s%s", "uses" if chart else "does not use",
+                                         reason, "; chart check failed" if shared and not chart else "")
+        if chart:
+            return chart
+    return _checked_photo_chart(record, model, points, catalog, hip)
+
+
+def _checked_photo_chart(record, model, points, catalog, hip):
+    chart = photo_chart(model)
+    if chart is None or chart["size"] != record["size"]:
+        return None
+    unit = _unit(record["size"])
+    reserved = hip % 4 == 0
+    i, used, _ = _pairs(chart, catalog[~reserved], points, cKDTree(points), 2.1 * unit)
+    rest = np.setdiff1d(np.arange(len(points)), used)
+    world, stars = catalog[reserved], points[rest]
+    tree = cKDTree(stars)
+    h, j, d = _pairs(chart, world, stars, tree, 2.6 * unit)
+    if (len(i) < 12 or len(h) < 5 or np.median(d) > 1.55 * unit or np.percentile(d, 95) > 3 * unit
+            or _excess(chart, world, stars, tree, 2.6 * unit, d) < 3.3
+            or not _covers(points, np.r_[used, rest[j]], record["size"])):
+        return None
+    chart.update(verification=_quality(len(i), d), stars=np.round(points, 2).tolist())
+    return chart
+
+
+def camera_chart(record, paths, cancelled, progress):
+    """A single-photo base's chart carrying one lens fitted on a sample of the meteor frames.
+
+    None when the frames do not identify one camera, too few solve, or the base is not a single photo;
+    each frame then keeps the lens of its own solve and the chart is found as before. A read or numeric
+    error ends the same way: this runs before the per-frame loop, so it must not stop the whole run.
+    """
+    try:
+        return _shared_lens_chart(record, paths, cancelled, progress)
+    except InterruptedError:
+        raise
+    except (ValueError, OSError) as error:
+        logging.getLogger(__name__).warning("shared camera lens not used: %s", error)
+        return None
+
+
+def _cameras(paths):
+    """The frames of each camera EXIF can name, the largest group first."""
+    cameras = {}
+    for path in paths:
+        key = camera_key(path)
+        if key:
+            cameras.setdefault(tuple(key), []).append(path)
+    return sorted(cameras.values(), key=len, reverse=True)
+
+
+def _base_rank(record, key):
+    """0: the base's EXIF names this camera. 1: EXIF cannot say but the image size agrees. 2: the rest."""
+    match = camera_match(record["image"], key)
+    if match:
+        return 0
+    return 1 if match is None and list(record["size"]) == list(key[-2:]) else 2
+
+
+def _fit_camera(frames, catalog, hip, cancelled, progress):
+    """One lens fitted on a sample of one camera's frames; None when too few of them solve."""
+    if len(frames) < 5:
+        return None
+    key = camera_key(frames[0])
+    progress(tr("正在由多张流星照片拟合镜头模型"))
+    solves = []
+    for index in np.unique(np.linspace(0, len(frames) - 1, _LENS_SAMPLE).round().astype(int)):
+        check(cancelled)
+        try:
+            photo, points, _ = solve_photo(frames[index], cancelled)
+        except InterruptedError:
+            raise
+        except (ValueError, OSError):
+            continue
+        if photo["kind"] == "rectilinear":
+            solves.append((photo, points))
+    if len(solves) < 5:
+        return None
+    params = fit_lens(solves, catalog[(hip % 4 != 0) & (engine().star_table[:, 5] < 6)], cancelled)
+    if params is None:
+        return None
+    logging.getLogger(__name__).info("shared camera lens from %d frames: %s", len(solves), np.round(params, 5).tolist())
+    return dict(camera=key, params=params)
+
+
+def _shared_lens_chart(record, paths, cancelled, progress):
+    if signature(record["image"]) != record["image_signature"]:
+        return None
+    catalog = engine().star_table[:, 2:5].astype(float)
+    hip = engine().star_catalog_IDs.reshape(-1)
+    # The base is corrected with this lens, so the base's own camera comes first; size of group decides the rest.
+    for frames in sorted(_cameras(paths), key=lambda frames: _base_rank(record, camera_key(frames[0]))):
+        lens = _fit_camera(frames, catalog, hip, cancelled, progress)
+        if lens:
+            break
+    else:
+        return None
+    chart = _photo_base(record, catalog, hip, cancelled, lens)
+    if chart is None or signature(record["image"]) != record["image_signature"]:
+        return None
+    chart.update(lens=lens, image_signature=record["image_signature"])
+    return chart
+
+
+def other_lenses(chart, paths, pending, cancelled, progress):
+    """Lenses for the cameras the chart's own lens does not cover, so mixed sets fit each camera once.
+
+    Kept out of the chart: a change to the chart would invalidate every alignment made on it.
+    """
+    if not chart or "distortion" not in chart:
+        return []
+    catalog = engine().star_table[:, 2:5].astype(float)
+    hip = engine().star_catalog_IDs.reshape(-1)
+    own = (chart.get("lens") or {}).get("camera")
+    lenses = []
+    wanted = {tuple(key) for key in map(camera_key, pending) if key}
+    for frames in _cameras(paths):  # every frame of the camera can feed its fit, not only the pending ones
+        key = camera_key(frames[0])
+        if key == own or tuple(key) not in wanted:
+            continue
+        try:
+            lens = _fit_camera(frames, catalog, hip, cancelled, progress)
+        except InterruptedError:
+            raise
+        except (ValueError, OSError) as error:
+            logging.getLogger(__name__).warning("shared camera lens not used: %s", error)
+            continue
+        if lens:
+            lenses.append(lens)
+    return lenses
+
+
+def verify_photo_frame(photo, points, chart):
+    """Rotate the frame's own solve onto stars it shares with a single-photo base; every 4th pair is held out.
+
+    Rotation only: on 67 frames and three bases a full camera refit was more precise on average but
+    sometimes diverged (p95 up to 209 px), while rotation passed every frame with enough shared stars.
+    """
+    unit = _unit(chart["size"])
+    targets = np.asarray(chart["stars"], dtype=float)  # the base's own detected stars, not canvas peaks
+    rays = camera_rays(points, np.asarray(photo["size"]), photo["kind"], photo["focal"],
+                       np.asarray(photo["params"])) @ np.asarray(photo["orientation"])
+    # Every 4th frame star is held out before any pairing, so it never influences the fit.
+    held = np.arange(len(points)) % 4 == 0
+    train_ids, held_ids = np.flatnonzero(~held), np.flatnonzero(held)
+    tree = cKDTree(targets)
+    turn = np.eye(3)
+    for radius in (3, 2.3, 2.3):  # coarse pairs from the frame's own solve, then re-pair with the fitted pose
+        i, target, _ = _pairs(chart, rays[train_ids] @ turn, targets, tree, radius * unit)
+        source = train_ids[i]
+        if len(source) < 10:
+            break
+        turn = turn @ rotation(rays[source] @ turn, chart_rays(targets[target], chart))
+    available = np.setdiff1d(np.arange(len(targets)), target)
+    test_stars = targets[available]
+    test_tree = cKDTree(test_stars)
+    world = rays[held_ids] @ turn
+    h, j, d = _pairs(chart, world, test_stars, test_tree, 2.6 * unit)
+    if len(source) < 10 or len(h) < 5:
+        raise ValueError(tr("外部全景重叠星场的共同星点不足（拟合星 {v0} 颗，独立核对星 {v1} 颗）。",
+                            v0=len(source), v1=len(h)))
+    model = dict(camera={**photo, "orientation": (np.asarray(photo["orientation"]) @ turn).tolist()}, chart=chart)
+    measured = test_stars[j]
+    predicted = forward(points[held_ids[h]], model)
+    errors = np.linalg.norm(measured - predicted, axis=1)
+    excess = _excess(chart, world, test_stars, test_tree, 2.6 * unit, d)
+    if (excess < 3.1 or not np.isfinite(errors).all() or np.median(errors) > 1.6 * unit
+            or np.percentile(errors, 95) > 3 * unit):
+        raise ValueError(tr("外部全景的 {v0} 颗独立星核对未通过，无法可靠对齐。", v0=len(errors)))
+    model["original_pairs"] = [dict(source=points[s].tolist(), canvas=targets[t].tolist())
+                               for s, t in zip(source, target)]
+    model["holdout"] = [dict(source=points[s].tolist(), target=m.tolist(), predicted=p.tolist())
+                        for s, m, p in zip(held_ids[h], measured, predicted)]
+    metrics = _quality(len(source), errors)
+    metrics["excess_sigma"] = float(excess)
+    return model, metrics
 
 
 def _triangles(points, neighbors=9):
@@ -354,7 +599,7 @@ def _select_chart(size, seeds, catalog, mag, hip, targets, kinds, cancelled):
             next_score, _, next_quality = verified[1]
             if (score - next_score < max(1., .04 * score)
                     and abs(quality["holdout_median_px"] - next_quality["holdout_median_px"]) < .20 * unit):
-                raise ValueError("重叠星区不足以区分外部全景的候选投影，请选择覆盖更广星区的流星照片。")
+                raise ValueError(tr("重叠星区不足以区分外部全景的候选投影，请选择覆盖更广星区的流星照片。"))
         chart["verification"] = quality
         return chart
     return None
@@ -376,6 +621,59 @@ def discover(size, targets, catalog, mag, hip, frame_ids, cancelled):
         chart = _select_chart(size, seeds, catalog, mag, hip, targets, kinds, cancelled)
     if chart is None:
         raise ValueError(_NO_MATCH)
+    return chart
+
+
+def seeded_chart(size, world, pixels, targets, catalog, mag, hip, kinds=(5, 2, 1, 0, 4, 6)):
+    """Chart from a few user-matched stars: fit each family, grow on catalog stars, keep the best held-out one.
+
+    Unlike discover() this trusts the seed, so growth uses wide radii on every peak (ICE/PTGui stars rank low).
+    The result is only a rough chart (it can be 100+ px off away from the seed stars), judged by how well it
+    reproduces the picks; `stars_frame` refines it and is what verifies a frame.
+    """
+    size, unit = np.asarray(size, dtype=float), _unit(size)
+    if len(world) < 6:
+        raise ValueError(tr("请至少选择 6 对分布分散的同名星。"))
+    tree, train = cKDTree(targets), hip % 4 != 0
+    best = None
+    for kind in kinds:
+        chart, used = _fit(kind, size, world, pixels), set()
+        for limit, radius in ((3., 10), (4., 5), (4.8, 2.6), (5.5, 1.8)):
+            ids = np.flatnonzero(train & (mag < limit))
+            i, j, _ = _pairs(chart, catalog[ids], targets, tree, radius * unit)
+            if len(i) < 8:
+                break
+            used.update(j)
+            chart = _fit(kind, size, catalog[ids[i]], targets[j], chart)
+        # the picks are the only independent evidence: how far the finished chart leaves them from where they were clicked
+        miss = np.linalg.norm(chart_pixels(world, chart) - pixels, axis=1)
+        if np.isfinite(miss).all() and (best is None or np.median(miss) < best[0]):
+            chart.update(fit_peak_indices=sorted(map(int, used)), verification=_quality(len(world) + len(used), miss), seeded=True)
+            best = np.median(miss), chart
+    if best is None or best[0] > 3 * unit:
+        raise ValueError(tr("所选同名星无法拟合出可靠的外部全景投影，请重选分散且准确的星点。"))
+    return best[1]
+
+
+def chart_from_pairs(path, record, frame_xy, canvas_xy, cancelled):
+    """Seed the projection of an ICE/PTGui panorama from stars a person matched between one frame and the canvas."""
+    before = signature(record["image"])
+    if before != record["image_signature"]:
+        raise ValueError(tr("外部全景 TIFF 已变化，请重新选择底图。"))
+    photo, points, _ = solve_photo(path, cancelled)
+    table = engine().star_table
+    catalog, mag, hip = table[:, 2:5].astype(float), table[:, 5], engine().star_catalog_IDs.reshape(-1)
+    source, ids = _source_stars(photo, points, catalog)
+    frame_xy, canvas_xy = np.asarray(frame_xy, float).reshape(-1, 2), np.asarray(canvas_xy, float).reshape(-1, 2)
+    gap, near = cKDTree(points[source]).query(frame_xy)
+    if len(set(near.tolist())) < len(near) or (gap > 12).any():
+        raise ValueError(tr("所选素材星点中有 {v0} 颗不是可识别的星表恒星，请改选更亮的星。", v0=int((gap > 12).sum())))
+    targets, size = external_peaks(record["image"], cancelled, limit=2500)
+    if size.tolist() != record["size"]:
+        raise ValueError(tr("外部全景的有效天空星点不足或尺寸已变化，无法可靠定位。"))
+    # picks are used as clicked: the dialog already snaps them, and bright blooming stars are not among the ranked peaks
+    chart = seeded_chart(size, catalog[ids[near]], canvas_xy, targets, catalog, mag, hip)
+    chart["image_signature"] = before
     return chart
 
 
@@ -427,14 +725,14 @@ def verify_frame(photo, points, seeds, chart, targets, catalog, mag, hip, source
     h = reserved[i]
     measured = test_stars[j]
     if len(train) < 10 or len(h) < 5:
-        raise ValueError(f"外部全景重叠星场的共同星点不足（拟合星 {len(train)} 颗，独立核对星 {len(h)} 颗）。")
+        raise ValueError(tr("外部全景重叠星场的共同星点不足（拟合星 {v0} 颗，独立核对星 {v1} 颗）。", v0=len(train), v1=len(h)))
     _correct_photo(model, points[source[train]], stars[train_target], hip[ids[train]])
     predicted = forward(points[source[h]], model)
     errors = np.linalg.norm(measured - predicted, axis=1)
     excess = _excess(chart, world, test_stars, test_tree, 2.6 * unit, d)
     if (excess < 3.1 or not np.isfinite(errors).all() or np.median(errors) > 1.6 * unit
             or np.percentile(errors, 95) > 3 * unit):
-        raise ValueError(f"外部全景的 {len(h)} 颗独立星核对未通过，无法可靠对齐。")
+        raise ValueError(tr("外部全景的 {v0} 颗独立星核对未通过，无法可靠对齐。", v0=len(h)))
     model["original_pairs"] = [
         dict(hip=int(hip[ids[t]]), source=points[source[t]].tolist(), canvas=xy.tolist())
         for t, xy in zip(train, stars[train_target])]
@@ -447,29 +745,167 @@ def verify_frame(photo, points, seeds, chart, targets, catalog, mag, hip, source
     return model, metrics
 
 
+def _frame_stars(path):
+    """The frame's brightest stars on its own pixel grid, and its size."""
+    from .image_input import read_image
+    image = read_image(path)
+    valid = None
+    if image.shape[2] == 4:
+        valid = cv2.erode((image[..., 3] > 0).astype(np.uint8), np.ones((41, 41), np.uint8)) > 0
+    return find_stars(image[..., 1], 8000, valid=valid)[0], np.array(image.shape[1::-1])
+
+
+def _pano_stars(image, size, centre, scale):
+    """Panorama stars within reach of one window, read from the TIFF without loading the panorama."""
+    from .detail_cache import read_window
+    reach = int((900 + MARGIN) * scale) + 60
+    x, y = np.rint(centre).astype(int)
+    box = (max(0, x - reach), max(0, y - reach), min(int(size[0]), x + reach), min(int(size[1]), y + reach))
+    if box[2] - box[0] < 400 or box[3] - box[1] < 400:
+        return None
+    pixels = read_window(image, box)
+    valid = None
+    if pixels.shape[-1] == 4:
+        valid = cv2.erode((pixels[..., 3] > 0).astype(np.uint8), np.ones((41, 41), np.uint8)) > 0
+    xy, strength = find_stars(pixels[..., 1], 6000, max(1., 2. * scale), max(4., 8. * scale), valid)
+    return xy + box[:2], strength
+
+
+def stars_frame(path, photo, points, seeds, chart, record, hip):
+    """Verify a frame on a rough chart by registering stars in windows across its overlap (see external_placer).
+
+    The accepted windows become model["local"]; their held-out stars are the independent check."""
+    scale = chart["size"][0] / REFERENCE_WIDTH
+    stars, size = _frame_stars(path)
+    model = dict(camera=photo, chart=chart)
+    chart_xy = forward(stars, model)
+    ok = np.flatnonzero(np.isfinite(chart_xy).all(axis=1))
+    found, tried = [], 0
+    for fx, fy in ((.5, .5), (.35, .35), (.65, .35), (.35, .65), (.65, .65)):
+        centre = forward(np.array([[fx * size[0], fy * size[1]]]), model)[0]
+        if not (np.isfinite(centre).all() and ((centre >= 0) & (centre < chart["size"])).all()):
+            continue
+        pano = _pano_stars(record["image"], chart["size"], centre, scale)
+        if pano is not None:
+            tried += 1
+            window = place(chart_xy[ok], centre, *pano, scale)
+            if window.accept:
+                found.append((window, ok))
+    if len(found) < 2:
+        raise ValueError(tr("外部全景上只有 {v0} 个窗口通过星点核对（至少需要 2 个，共尝试 {v1} 个）。", v0=len(found), v1=tried))
+    model["local"] = [window.window() for window, _ in found]
+    model["star_placed"] = True
+    model["holdout"] = _held_out(model, stars, found, {})
+    model["original_pairs"] = []
+    model["seed_hip"] = hip[seeds].astype(int).tolist()
+    errors = np.array([np.linalg.norm(np.subtract(row["target"], row["predicted"])) for row in model["holdout"]])
+    metrics = _quality(sum(window.inliers for window, _ in found), errors)
+    metrics.update(windows_accepted=len(found), windows_tried=tried)
+    return model, metrics
+
+
+def _held_out(model, stars, found, tag=None):
+    """Held-out stars of the registered windows, as the target/predicted rows the rest of the app reads."""
+    rows = []
+    for window, ok in found:
+        index, target, _ = window.held_pairs
+        source = stars[ok[index]]
+        rows += [dict(hip=0, source=a.tolist(), target=b.tolist(), predicted=c.tolist(), **tag)
+                 for a, b, c in zip(source, target, forward(source, model))]
+    return rows
+
+
+def place_candidates(path, model, image, polygons, cancelled):
+    """Register stars around each candidate; accepted windows join model["local"] (in place), as do their held-out stars.
+
+    Returns one Placement (or None) per polygon. Windows are fitted against the chart without local windows,
+    because `forward` blends all of them. Candidate windows from an earlier call are replaced, not stacked."""
+    chart = model["chart"]
+    model["local"] = [w for w in model.get("local", []) if not w.get("candidate")]
+    model["holdout"] = [row for row in model["holdout"] if not row.get("candidate")]
+    scale = chart["size"][0] / REFERENCE_WIDTH
+    stars, size = _frame_stars(path)
+    mask = np.zeros(size[::-1], np.uint8)
+    for polygon in polygons:
+        cv2.fillPoly(mask, [np.rint(polygon).astype(np.int32)], 1)
+    x, y = np.clip(np.floor(stars).astype(int), 0, size - 1).T
+    stars = stars[cv2.dilate(mask, np.ones((51, 51), np.uint8))[y, x] == 0]   # the streak's own stars are not stars
+    base = {key: value for key, value in model.items() if key != "local"}
+    chart_xy = forward(stars, base)
+    ok = np.flatnonzero(np.isfinite(chart_xy).all(axis=1))
+    placed, found = [], []
+    for polygon in polygons:
+        check(cancelled)
+        outline = forward(polygon, base)
+        placed.append(None)
+        if not np.isfinite(outline).all():
+            continue
+        centre = outline.mean(axis=0)
+        pano = _pano_stars(image, chart["size"], centre, scale) if ((centre >= 0) & (centre < chart["size"])).all() else None
+        if pano is not None:
+            placed[-1] = place(chart_xy[ok], centre, *pano, scale)
+            if placed[-1].accept:
+                found.append((placed[-1], ok))
+    model["local"].extend(dict(window.window(), candidate=True) for window, _ in found)
+    model["holdout"] += _held_out(model, stars, found, dict(candidate=True))
+    return placed
+
+
+class NoProjection(ValueError):
+    """The frame's own stars solved, but no projection of the panorama could be verified with them."""
+
+
 def solve(path, record, cancelled, progress):
     check(cancelled)
     before = signature(record["image"])
     if before != record["image_signature"]:
-        raise ValueError("外部全景 TIFF 已变化，请重新选择底图。")
-    progress("正在识别流星照片中的星表恒星")
+        raise ValueError(tr("外部全景 TIFF 已变化，请重新选择底图。"))
+    progress(tr("正在识别流星照片中的星表恒星"))
     photo, points, seeds = solve_photo(path, cancelled)
     check(cancelled)
-    targets, size = external_peaks(record["image"], cancelled, limit=2500)
-    if size.tolist() != record["size"] or len(targets) < 17:
-        raise ValueError("外部全景的有效天空星点不足或尺寸已变化，无法可靠定位。")
     table = engine().star_table
     catalog = table[:, 2:5].astype(float)
     hip = engine().star_catalog_IDs.reshape(-1)
-    source, ids = _source_stars(photo, points, catalog)
     chart = verified_chart(record)
     if chart is None:
-        progress("正在由共同星点识别外部全景投影")
-        chart = discover(size, targets, catalog, table[:, 5], hip, ids, cancelled)
-        chart["image_signature"] = before
-    progress("正在外部全景上独立核对留出星")
-    model, metrics = verify_frame(photo, points, seeds, chart, targets, catalog, table[:, 5], hip, source, ids)
+        progress(tr("正在由共同星点识别外部全景投影"))
+        chart = _photo_base(record, catalog, hip, cancelled)
+    if chart is not None and "distortion" in chart:
+        # A single-photo base carries its own stars; its canvas peaks (~2 s per frame) are not needed.
+        key = camera_key(path)
+        lens = next((item for item in (chart.get("lens"), *record.get("camera_lenses", ()))
+                     if item and item["camera"] == key), None)
+        if lens:
+            sky = catalog[(hip % 4 != 0) & (table[:, 5] < 6)]
+            photo = repose(photo, points, lens["params"], sky) or photo
+        model, metrics = verify_photo_frame(photo, points, chart)
+    else:
+        targets, size = external_peaks(record["image"], cancelled, limit=2500)
+        if size.tolist() != record["size"] or len(targets) < 17:
+            raise ValueError(tr("外部全景的有效天空星点不足或尺寸已变化，无法可靠定位。"))
+        source, ids = _source_stars(photo, points, catalog)
+        unknown = chart is None
+        mode = record.get("external_align_mode", "auto")   # auto: stars only where a seeded chart fails the catalog check
+        try:
+            if unknown:
+                chart = discover(size, targets, catalog, table[:, 5], hip, ids, cancelled)
+            progress(tr("正在外部全景上独立核对留出星"))
+            model = None
+            if mode != "stars":
+                try:
+                    model, metrics = verify_frame(photo, points, seeds, chart, targets, catalog, table[:, 5], hip, source, ids)
+                except ValueError:
+                    if mode == "catalog" or not chart.get("seeded"):
+                        raise
+            if model is None:
+                progress(tr("正在外部全景上逐窗口对星"))
+                model, metrics = stars_frame(path, photo, points, seeds, chart, record, hip)
+        except ValueError as error:
+            if unknown:
+                raise NoProjection(str(error)) from error
+            raise
+    chart.setdefault("image_signature", before)
     check(cancelled)
     if signature(record["image"]) != before:
-        raise ValueError("定位期间外部全景 TIFF 已变化，请重新选择底图。")
+        raise ValueError(tr("定位期间外部全景 TIFF 已变化，请重新选择底图。"))
     return model, metrics, chart

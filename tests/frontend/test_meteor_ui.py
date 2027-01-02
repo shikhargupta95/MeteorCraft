@@ -13,6 +13,7 @@ from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication
 
 from meteorcraft_ui.qt_runtime import prepare_qt
+from meteorcraft_ui.ui.manual import scene_point
 from meteorcraft_ui.ui.theme import apply_theme
 from meteorcraft_ui.ui.window import MainWindow
 
@@ -121,6 +122,30 @@ class MeteorUiTests(unittest.TestCase):
             masks.refresh.assert_called_once_with()
             self.assertIs(masks.requested, key if requested else None)
 
+    def test_valid_mask_after_a_failed_one_resumes_the_interrupted_preview(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from meteorcraft_ui.sky_mask_controller import SkyMasks, _mask_key
+        base = {"flavor": "external"}
+        key = _mask_key("token", base)
+        for failed_preview in (key, None):
+            masks = SimpleNamespace(
+                session=SimpleNamespace(project={"meteorcraft_ui": {"selected_reference": base, "target_sky_mask": {}}},
+                                        material_token="token"),
+                reference=SimpleNamespace(window=SimpleNamespace(current_page="meteors")),
+                page=SimpleNamespace(view="source"), worker=None, requested=None, paused=None,
+                checked=None, upgrade=False, valid=False, ready=False, failed_preview=failed_preview,
+                update_overlay=Mock(), status=Mock(), resume_preview=Mock())
+            with patch("meteor_align.project.spherical_reference", return_value=True), \
+                 patch("meteor_align.target_sky.matches", return_value=True), \
+                 patch("meteor_align.target_sky.load_mask"), \
+                 patch("meteor_align.target_sky.clouds_ready", return_value=True), \
+                 patch("meteorcraft_ui.sky_mask_controller.QtCore.QTimer.singleShot",
+                       side_effect=lambda _ms, call: call()):
+                SkyMasks.refresh(masks)
+            self.assertEqual(masks.resume_preview.called, failed_preview is not None)
+            self.assertIsNone(masks.failed_preview)
+
     def test_matching_mask_resumes_failed_composite_once_and_ignores_stale_or_cancelled(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -149,7 +174,7 @@ class MeteorUiTests(unittest.TestCase):
     def test_responsive_inspectors_leave_room_for_preview(self):
         for width in (1600, 1280, 1100, 960, 880, 720):
             self.window.resize(width, 550 if width == 720 else 800)
-            for page in ("panorama", "meteors", "export", "materials"):
+            for page in ("panorama", "meteors", "export"):
                 with self.subTest(width=width, page=page):
                     self.window._navigate(page)
                     self.app.processEvents()
@@ -282,6 +307,88 @@ class MeteorUiTests(unittest.TestCase):
             self.window.set_materials(json.loads(json.dumps(project)))
             self.assertEqual(self.page.view, "composite")
             self.assertNotEqual(self.page._preview_key(), key)
+
+    def _composite_project(self, image_size=(100, 100)):
+        chart = dict(size=list(image_size), center=[49.5, 49.5], scale=60, kind=0)
+        camera = dict(size=[100, 100], focal=60, params=[0]*8, kind="rectilinear",
+                      orientation=[[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        a, b = source("first"), source("second")
+        for row, outline, extra in ((a, [[20, 48], [80, 48], [80, 52], [20, 52]], dict(radiant_id=1, radiant_distance_deg=.5)),
+                                    (b, [[48, 20], [52, 20], [52, 80], [48, 80]], dict(radiant_id=2, radiant_distance_deg=.8))):
+            row["stitch_alignment"] = dict(chart=chart, camera=camera, candidates=[
+                dict(id="trail", decision="accepted", source=outline, **extra)])
+        return dict(sources=[a, b], meteorcraft_ui=dict(selected_reference=dict(
+            flavor="desktop_stitch", size=list(image_size)),
+            meteor_radiant=dict(base=None, found=True, reason="", ra_deg=10., dec_deg=5., sigma_deg=[.2, .1], inliers=1, candidates=2, p99=0., radiants=[dict(ra_deg=10., dec_deg=5., inliers=1, ticked=True),
+                                                                         dict(ra_deg=114.5, dec_deg=32.2, inliers=1, ticked=True, shower="GEM")])))
+
+    def _show_composite(self, project, valid=True):
+        from copy import deepcopy
+        self.window.set_materials(deepcopy(project))
+        self.window.set_meteor_context(dict(valid_base=valid))
+        self.page.show_composite()
+        image = QImage(100, 100, QImage.Format_RGB32)
+        image.fill(Qt.gray)
+        record = dict(source_id="first", candidate_id="", view="composite", state="completed", source_size=[100, 100])
+        self.page.set_preview(image, record)
+        self.app.processEvents()
+        return record
+
+    def test_hovering_the_composite_names_overlapping_meteors_and_removes_one(self):
+        from unittest.mock import patch
+        with patch("meteorcraft_ui.ui.meteors.reference_for", return_value="base.tif"):
+            self._show_composite(self._composite_project())
+        view = self.page.canvas.image
+        at = lambda x, y: view.mapFromScene(scene_point(view, [x, y]))
+        QTest.mouseMove(view.viewport(), at(30, 50))
+        self.assertEqual([t[2] for t in view._hovered], ["first.tif · #1 · 辐射点成员"])
+        QTest.mouseMove(view.viewport(), at(50, 50))  # the crossing lists both
+        self.assertEqual([t[2] for t in view._hovered], ["first.tif · #1 · 辐射点成员", "second.tif · #1 · 双子座流星雨 (GEM)"])
+        self.assertEqual(len(view._hover_items), 2)
+        removed = QSignalSpy(self.page.stitch_selection_requested)
+        actions = view.removal_menu().actions()
+        self.assertEqual(len(actions), 2)
+        actions[1].trigger()
+        self.assertEqual(list(removed[0]), ["second", "trail", False])
+        QTest.mouseMove(view.viewport(), at(10, 90))
+        self.assertEqual((view._hovered, view._hover_items), ([], []))
+
+    def test_selection_change_keeps_the_composite_on_screen_at_the_same_zoom(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        project = self._composite_project()
+        with patch("meteorcraft_ui.ui.meteors.reference_for", return_value="base.tif"):
+            record = self._show_composite(project)
+            view = self.page.canvas.image
+            view.zoom(1.1)
+            self.assertFalse(view._fit)
+            zoom = view.transform().m11()
+            project["sources"][1]["stitch_alignment"]["candidates"][0]["decision"] = "rejected"
+            self.window.set_materials(deepcopy(project))
+            self.window.set_meteor_context(dict(valid_base=True))
+            self.assertEqual(self.page._preview[1]["state"], "loading")
+            self.window.set_meteor_preview(QImage(), dict(record, state="loading"))
+            self.assertEqual(self.page.canvas.stack.currentIndex(), 0)
+            self.assertEqual(view.transform().m11(), zoom)
+            self.assertEqual([t[0] for t in view._targets], ["first"])
+            image = QImage(100, 100, QImage.Format_RGB32)
+            image.fill(Qt.darkGray)
+            self.page.set_preview(image, record)
+            self.assertEqual(view.transform().m11(), zoom)
+            self.assertEqual(view._pixmap.pixmap().toImage().pixelColor(0, 0), image.pixelColor(0, 0))
+
+    def test_refresh_that_changes_no_selection_does_not_strand_the_preview_on_loading(self):
+        # set_project then set_context, as after "use the antipode": only valid_base comes from the latter.
+        from copy import deepcopy
+        from unittest.mock import patch
+        project = self._composite_project()
+        with patch("meteorcraft_ui.ui.meteors.reference_for", return_value="base.tif"):
+            self._show_composite(project)
+            self.window.set_materials(deepcopy(project))
+            self.window.set_meteor_context(dict(valid_base=True))
+            self.app.processEvents()
+            self.assertEqual(self.page._preview[1]["state"], "completed")
+
 
     def test_generated_group_guidance_requires_latest_successful_preview(self):
         from copy import deepcopy
@@ -535,19 +642,6 @@ class MeteorUiTests(unittest.TestCase):
         self.window._navigate("meteors")
         self.page.compact_action.click()
         self.assertEqual(self.window.current_page, "panorama")
-        self.window._navigate("materials")
-        self.window._materials._change_purpose("meteor")
-        inspector = self.window._materials.inspector
-        if not inspector.isVisible():
-            self.window._drawer_button.click()
-        self.assertTrue(inspector.next_action.isEnabled())
-        inspector.next_action.click()
-        self.assertEqual(self.window.current_page, "meteors")
-        self.window._navigate("materials")
-        self.window.set_meteor_context({"valid_base": True, "can_detect": True})
-        self.assertTrue(inspector.next_action.isEnabled())
-        inspector.next_action.click()
-        self.assertEqual(self.window.current_page, "meteors")
 
     def test_failed_preview_retry_uses_current_selection(self):
         self.snapshot()

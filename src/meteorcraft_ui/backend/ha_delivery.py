@@ -1,4 +1,7 @@
 """Stage the selected Hα products together with any requested meteor products."""
+from meteor_align import export_names
+from meteor_align.i18n import tr
+import shutil
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,10 +27,10 @@ def _legacy_meteors(backend, request, project, report, directory, progress, canc
     if (result["size"] != report["size"] or not result["sources"] or any(
             src["alpha_pixels"] <= 0 or (src["canvas_status"] != "inside" and not
             (src["canvas_status"] == "clipped" and src["id"] in approved)) for src in result["sources"])):
-        raise ValueError("流星选区与已检查的范围不符，未发布成品。")
+        raise ValueError(tr("流星选区与已检查的范围不符，未发布成品。"))
     items = [row for row in report["items"] if row["key"] not in HA_OUTPUTS]
     if len(items) != len(result["files"]):
-        raise ValueError("天球流星成品数量与清单不符。")
+        raise ValueError(tr("天球流星成品数量与清单不符。"))
     files = []
     for item, name in zip(items, result["files"]):
         path = Path(name)
@@ -65,7 +68,7 @@ def run(backend, request, progress, cancelled):
         def current():
             _cancel(cancelled)
             if not signatures_current(deps, backend.signature):
-                raise ValueError("底图或 Hα 输入文件已变化，请重新检查。")
+                raise ValueError(tr("底图或 Hα 输入文件已变化，请重新检查。"))
 
         current()
         base = state["base"]
@@ -91,11 +94,11 @@ def run(backend, request, progress, cancelled):
             pixels, size = backend._preview(request, report, meteor_project, cancelled)
             current()
             view = dict(route="B", view=request["view"], source_size=size)
-            return _result(kind, "completed", "预览已生成。", pixels=pixels, record=view,
+            return _result(kind, "completed", tr("预览已生成。"), pixels=pixels, record=view,
                            _verified_dependencies=deps, **view)
         if kind == "export_preview":
             if request["view"] not in ("base", "composite"):
-                raise ValueError("仅 Hα 输出可预览底图与合成图。")
+                raise ValueError(tr("仅 Hα 输出可预览底图与合成图。"))
             if ref:
                 if is_recipe(recipe):
                     with ha_recipe.sampling(recipe, cancelled) as sampler:
@@ -111,7 +114,7 @@ def run(backend, request, progress, cancelled):
                                                  record=record, view=request["view"])
             current()
             view = dict(route="B", view=request["view"], source_size=list(size))
-            return _result(kind, "completed", "Hα 预览已生成。", pixels=pixels, record=view,
+            return _result(kind, "completed", tr("Hα 预览已生成。"), pixels=pixels, record=view,
                            _verified_dependencies=deps, **view)
 
         native = ref.native if ref else tuple(reference["size"])
@@ -130,12 +133,12 @@ def run(backend, request, progress, cancelled):
         try:
             parent = _delivery_parent(request, backend.storage.persistent_path)
             if not selected:
-                raise ValueError("请勾选要导出的 Hα TIFF。")
-            if not included and any(key != "ha_aligned" for key in selected):
-                raise ValueError("请在 Hα 页勾选至少一个已配准的叠加图层。")
+                raise ValueError(tr("请勾选要导出的 TIFF。"))
+            if not included and any(key not in ("ha_aligned", "base_tif") for key in selected):
+                raise ValueError(tr("请在 Hα 页勾选至少一个已配准的叠加图层。"))
             report["items"].extend(dict(key=k, label=HA_OUTPUTS[k], width=size[0], height=size[1], bits=bits)
                                    for k in selected)
-            report.update(can_export=True, message="已就绪。")
+            report.update(can_export=True, message=tr("已就绪。"))
         except (OSError, ValueError) as error:
             report.update(can_export=False, message=str(error))
         values = dict(inspection=report, _verified_dependencies=deps)
@@ -147,7 +150,7 @@ def run(backend, request, progress, cancelled):
             options = {key: settings[key] for key in ("percent","width","bits")}
             if ref:
                 if size != desktop_stitch.export_size(ref.native, options):
-                    raise ValueError("Hα 与流星的交付画布不一致，请重新检查。")
+                    raise ValueError(tr("Hα 与流星的交付画布不一致，请重新检查。"))
                 transform = target_sky.coordinates(ref.composition, size)
                 grid_step, grid_origin = ref.map_grid(size)
                 base_path = root / "base.tif"
@@ -169,11 +172,11 @@ def run(backend, request, progress, cancelled):
                 source_path = base_path = resolve()
                 transform = coordinates(native, size)
                 grid_step, grid_origin = transform
-                if "ha_rgb" in selected:
+                if "ha_rgb" in selected or "base_tif" in selected:
                     # Compute the draft gain in original coordinates so masks, samples
                     # and star protection stay registered even at a custom width.
                     recipe = frozen
-                    if not recipe:
+                    if not recipe and "ha_rgb" in selected:
                         pairs, params = ha_output._composition_options(
                             source_path, included, state["settings"], None, cancelled)
                         plane = root / "gain.tif"
@@ -199,6 +202,7 @@ def run(backend, request, progress, cancelled):
                     files = _legacy_meteors(backend, request, meteor_project, report, rendered,
                                             meteor_progress, cancelled)
                     for item in files:
+                        # final_export's folder name is not translated.
                         (rendered / "成品" / item["filename"]).rename(stage / item["filename"])
             else:
                 part = backend._stitch_group({**request, "export_settings": {
@@ -226,14 +230,18 @@ def run(backend, request, progress, cancelled):
                         if row.get("export_error"):
                             raise ValueError(row["export_error"])
                     paths = [Path(row["output"]) for row in rows]
+                elif key == "base_tif":
+                    path = stage / tr(export_names.PAIR["base"])
+                    shutil.copyfile(base_path, path)
+                    paths = [path]
                 elif key == "ha_rgb":
-                    destination = (stage / "Hα_合成.tif" if ref else
-                                   ha_output._next_output(stage, source_path.stem + "_Ha_合成"))
+                    destination = (stage / tr(export_names.HA["composite"]) if ref else
+                                   ha_output._next_output(stage, source_path.stem + tr(export_names.HA["composite_suffix"])))
                     paths = [ha_recipe.write_rgb(base_path, destination, recipe, size, transform,
                                                  root, bits, cancelled)]
                 else:
                     pairs = [(row["path"], ha_output._sampling_model(row)) for row in layers if row.get("include", True)]
-                    path = stage / "合并_Ha_单通道.tif"
+                    path = stage / tr(export_names.HA["merged"])
                     ha_image.export_merged(base_path, pairs, path, overlap=state["settings"]["overlap"],
                                            cancelled=cancelled, canvas_size=size, delivery_bits=bits)
                     paths = [path]
@@ -241,11 +249,11 @@ def run(backend, request, progress, cancelled):
                     with tifffile.TiffFile(path) as tif:
                         page = tif.pages[0]
                         if ((page.imagewidth, page.imagelength) != size
-                                or page.bitspersample != bits or page.compression.name != "LZW"
+                                or page.bitspersample != (16 if key == "base_tif" else bits) or page.compression.name != "LZW"
                                 or (key == "ha_merged" and page.samplesperpixel != 1)
                                 or (key == "ha_aligned" and (page.samplesperpixel != 4 or tuple(page.extrasamples) != (2,)))
-                                or (key == "ha_rgb" and page.samplesperpixel not in (3, 4))):
-                            raise ValueError(f"Hα 输出规格不符：{path.name}")
+                                or (key in ("ha_rgb", "base_tif") and page.samplesperpixel not in (3, 4))):
+                            raise ValueError(tr("Hα 输出规格不符：{v0}", v0=path.name))
                         files.append(dict(key=key, filename=path.name, bits=page.bitspersample,
                                           width=page.imagewidth, height=page.imagelength))
             current()
@@ -253,8 +261,8 @@ def run(backend, request, progress, cancelled):
             for item in files:
                 stamp = backend.signature(stage / item["filename"])
                 item["signature"] = [str(target / item["filename"]), *stamp[1:]]
-            progress(99, 100, "正在核验并发布导出文件。")
+            progress(99, 100, tr("正在核验并发布导出文件。"))
             stage.rename(target)
-        return _result(kind, "completed", "已核验 TIFF。", staging_directory=str(target), _files=files, **values)
+        return _result(kind, "completed", tr("已核验 TIFF。"), staging_directory=str(target), _files=files, **values)
     finally:
         ha_image.scratch_directory.reset(token)

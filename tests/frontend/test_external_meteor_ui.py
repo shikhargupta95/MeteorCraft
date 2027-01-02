@@ -13,13 +13,14 @@ from PIL import ImageCms
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
 
-from meteor_align import auto_target_sky, target_sky
+from meteor_align import auto_target_sky, external_panorama, target_sky
 from meteorcraft_ui.app import ProjectController
 from meteorcraft_ui.application import reference_actions, relative_tools
 from meteorcraft_ui.application.session import ProjectSession
 from meteorcraft_ui.qt_runtime import prepare_qt
 from meteorcraft_ui.ui.relative_tools import StitchReviewDialog
 from meteorcraft_ui.ui.window import MainWindow
+from tests.tempcache import cache_root
 
 
 def chart_for(record, kind=0):
@@ -37,9 +38,7 @@ class ExternalMeteorUiTests(unittest.TestCase):
 
     def setUp(self):
         root = Path(__file__).resolve().parents[2]
-        cache = Path(os.environ.get("METEORCRAFT_TEST_CACHE_ROOT", root / ".cache" / "external-tiff-meteor"))
-        cache.mkdir(exist_ok=True, parents=True)
-        folder = TemporaryDirectory(dir=cache)
+        folder = TemporaryDirectory(dir=cache_root())
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.session = ProjectSession(root)
@@ -80,6 +79,64 @@ class ExternalMeteorUiTests(unittest.TestCase):
             window.close()
             window.deleteLater()
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+    def test_seeded_chart_is_kept_once_applied_and_ends_the_need_to_seed(self):
+        self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
+        frame = self.folder / "frame.tif"
+        tifffile.imwrite(frame, np.full((96, 96, 3), 1200, np.uint16), photometric="rgb", iccprofile=self.profile)
+        self.session.apply_material_import(self.session.scan_materials([frame]), "meteor", self.session.material_token)
+        captured = relative_tools.capture(self.session)
+        source = relative_tools.source_for(captured[2], relative_tools.capture(self.session)[2]["sources"][0]["id"])
+        self.assertTrue(relative_tools.needs_seed(captured[2], source))
+        binding = relative_tools.RelativeBackend(self.session._backend).project.binding(
+            source["path"], relative_tools.reference_for(captured[2]))
+        chart = chart_for(self.record, 4)
+        with patch("meteor_align.external_panorama.chart_from_pairs", return_value=chart) as seeded:
+            result = relative_tools.seed_result(self.session, captured, source["id"], binding, [[[1, 2]], [[3, 4]]],
+                                                lambda: False)
+        self.assertEqual(seeded.call_args.args[2:4], ([[1, 2]], [[3, 4]]))
+        self.assertNotIn("external_chart", relative_tools.capture(self.session)[2]["meteorcraft_ui"]["selected_reference"])
+        with self.session.edit():
+            self.assertTrue(relative_tools.apply(self.session, captured, *result))
+        after = relative_tools.capture(self.session)[2]
+        self.assertEqual(after["meteorcraft_ui"]["selected_reference"]["external_chart"], chart)
+        self.assertFalse(relative_tools.needs_seed(after, source))
+        anchored = {**captured[2], "groups": [{"id": source.get("group_id"), "anchor_id": source["id"]}]}
+        self.assertFalse(relative_tools.needs_seed(anchored, source))
+
+    def test_align_mode_is_kept_on_the_base_and_makes_earlier_alignments_stale(self):
+        from meteor_align.stitch_meteor import base_identity
+        self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
+        field = lambda: relative_tools.capture(self.session)[2]["meteorcraft_ui"]["selected_reference"]
+        default = base_identity(field(), None, [])
+        self.assertEqual(default, base_identity(self.record, None, []))   # no key written for auto: old projects stay current
+        self.assertTrue(reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "stars"))
+        self.assertEqual(field()["external_align_mode"], "stars")
+        self.assertNotEqual(base_identity(field(), None, []), default)
+        self.assertFalse(reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "stars"))
+        with self.assertRaises(ValueError):
+            reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "sometimes")
+        self.assertTrue(reference_actions.set_align_mode(self.session, relative_tools.capture(self.session), "auto"))
+        self.assertNotIn("external_align_mode", field())
+        self.assertEqual(base_identity(field(), None, []), default)
+
+    def test_gives_up_on_a_panorama_after_three_failed_fits(self):
+        self.assertTrue(reference_actions.apply(self.session, relative_tools.capture(self.session), self.record))
+        frames = [self.folder / f"frame{index}.tif" for index in range(5)]
+        for index, path in enumerate(frames):
+            tifffile.imwrite(path, np.full((96, 96, 3), 1200 + index, np.uint16), photometric="rgb",
+                             iccprofile=self.profile)
+        self.session.apply_material_import(self.session.scan_materials(frames), "meteor", self.session.material_token)
+        with patch("meteor_align.external_panorama.camera_chart", return_value=None), \
+                patch("meteor_align.external_panorama.solve",
+                      side_effect=external_panorama.NoProjection("no fit")) as solve:
+            project, _, outcomes = relative_tools.solve(self.session, relative_tools.capture(self.session),
+                                                        None, lambda: False)
+        self.assertEqual(solve.call_count, 3)
+        self.assertEqual(len(outcomes), 5)
+        errors = [source["error"] for source in project["sources"]]
+        self.assertEqual(errors[:3], ["no fit"] * 3)
+        self.assertTrue(all("3" in error for error in errors[3:]), errors)
 
     def test_ai_mask_route_alpha_and_manual_binding(self):
         record = self.record
@@ -128,11 +185,11 @@ class ExternalMeteorUiTests(unittest.TestCase):
             with patch.object(auto_target_sky, "generate", side_effect=(
                     ValueError("天空证据不足"), (self.matte, np.zeros_like(self.matte)))) as generate:
                 self.assertEqual(page.action_state(), (
-                    "前往全景底图", True, "请先在全景底图页生成底图或导入外部全景 TIFF。",
+                    "前往全景底图", True, "请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。",
                 ))
                 self.assertTrue(page.reference_button.isHidden())
                 self.assertEqual({action.text() for action in actions.menu.actions()}, {
-                    "重新进行星点对齐", "查看共同底图…", "导入共同底图天球模型…",
+                    "重新进行星点对齐", "查看共同底图…", "导入共同底图天球模型…", "外部全景对星方式",
                 })
                 self.assertTrue(page.canvas.go_panorama.isVisible())
                 page.canvas.go_panorama.click()
@@ -150,7 +207,7 @@ class ExternalMeteorUiTests(unittest.TestCase):
                 self.assertEqual(self.session.project["sources"], [])
                 self.assertNotIn("reference_astrometry", self.session.project)
                 self.assertEqual(self.session.project["meteorcraft_ui"]["selected_reference"]["image"], str(self.path))
-                window._panorama.adopt_button.click()
+                window._panorama.skip_ha.click()
                 self.assertEqual(window.current_page, "meteors")
                 self.assertEqual(page.target_name, self.path.name)
                 self.assertFalse(page.canvas.go_panorama.isVisible())

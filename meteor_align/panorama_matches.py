@@ -1,6 +1,8 @@
 """Match proxy control points and refine weak overlaps on original panorama photos."""
+from .i18n import tr
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from itertools import combinations
 from threading import Event
@@ -62,6 +64,7 @@ def _tile_features(proxy, sift, check, mask=None):
 
 
 def _proxy_features(originals, check, progress):
+    from .performance import ordered_map
     indices = range(len(originals.paths))
 
     def read(index):
@@ -70,19 +73,23 @@ def _proxy_features(originals, check, progress):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         for number, _ in enumerate(pool.map(read, indices), 1):
-            progress(f'读取原片缩略亮度 · {number}/{len(indices)} 张')
-    features = []
-    sift = cv2.SIFT_create(nfeatures=3000, contrastThreshold=.012)
-    for index in indices:
+            progress(tr("读取原片缩略亮度 · {number}/{v1} 张", number=number, v1=len(indices)))
+    def extract(index):
         check()
-        progress(f'提取匹配缩略图特征 · {index + 1}/{len(originals.paths)} 张')
         proxy = originals.get_proxy(index)
+        sift = cv2.SIFT_create(nfeatures=3000, contrastThreshold=.012)
         found = _tile_features(proxy, sift, check, originals.proxy_masks.get(index))
         if found is None:
-            features.append(None)
-            continue
+            return None
         scale = np.asarray(originals.source_size(index)) / proxy.shape[::-1]
-        features.append(_ProxyFeatures(*found, scale))
+        return _ProxyFeatures(*found, scale)
+
+    # Frames are independent and OpenCV releases the GIL, so extract them in threads.
+    features = []
+    with closing(ordered_map(extract, indices)) as results:
+        for number, found in enumerate(results, 1):
+            progress(tr("提取匹配缩略图特征 · {v0}/{v1} 张", v0=number, v1=len(originals.paths)))
+            features.append(found)
     return features
 
 
@@ -147,13 +154,13 @@ def _candidate_groups(features, pairs, check, progress, *, supplement=False):
 
     # Query one index per target and discard it before building the next.
     batches = list(by_target.values())
-    stage = '补搜弱连接' if supplement else '快速缩略图匹配'
+    stage = tr('补搜弱连接') if supplement else tr('快速缩略图匹配')
     done = 0
     with ThreadPoolExecutor(max_workers=4 if len(pairs) >= 80 else 1) as pool:
         for batch, found in zip(batches, pool.map(scan, batches)):
             groups.update(found)
             done += len(batch)
-            progress(f'{stage} · {done}/{len(pairs)} 对')
+            progress(tr("{stage} · {done}/{v2} 对", stage=stage, done=done, v2=len(pairs)))
     return {pair: groups[pair] for pair in pairs if pair in groups}
 
 
@@ -235,44 +242,58 @@ def _weak_match(images, point, matrix, sift, matcher, grid):
     return _correlate(images, point, matrix, grid, True)
 
 
-def _refine(groups, originals, check, progress):
+def _refine_pair(pair, points, originals, check):
+    """Refine one image pair. Pairs are independent, so callers may run this in threads."""
     axes = [np.arange(-radius, radius + 1, dtype=np.float32) for radius in (19, 30)]
     fine_grid, weak_grid = (np.meshgrid(axis, axis) for axis in axes)
     sift = cv2.SIFT_create(contrastThreshold=.012)
     matcher = cv2.BFMatcher()
-    kept = {}
-    # Group by the first frame and perform both passes while its partner is resident.
-    for number, pair in enumerate(sorted(groups), 1):
-        points = np.asarray(groups[pair])
-        if len(points) < 4:
-            continue
+    check()
+    images = [originals.get_full_raw(i) for i in pair]
+    found = []
+    for weak in (False, True):
         check()
-        if number % 20 == 1:
-            progress(f'原片精配 · {number}/{len(groups)} 对')
-        images = [originals.get_full_raw(i) for i in pair]
-        found = []
-        for weak in (False, True):
-            check()
-            if weak and len(found) >= max(10, len(points) * .65):
-                break
-            for idx, point in enumerate(points):
-                if weak and any(np.linalg.norm(q[:2] - point[:2]) < 12 for q in found):
-                    continue
-                matrix = _affine(points, idx)
-                if matrix is None:
-                    continue
-                det = abs(np.linalg.det(matrix))
-                if weak and .25 < det < 4:
-                    match = _weak_match(images, point, matrix, sift, matcher, weak_grid)
-                elif not weak and .35 < det < 3:
-                    match = _correlate(images, point, matrix, fine_grid, False)
-                else:
-                    continue
-                if match is not None:
-                    found.append(match)
-            if not weak and len(found) < 5:
-                found.clear()
-        kept[pair] = found
+        if weak and len(found) >= max(10, len(points) * .65):
+            break
+        for idx, point in enumerate(points):
+            if weak and any(np.linalg.norm(q[:2] - point[:2]) < 12 for q in found):
+                continue
+            matrix = _affine(points, idx)
+            if matrix is None:
+                continue
+            det = abs(np.linalg.det(matrix))
+            if weak and .25 < det < 4:
+                match = _weak_match(images, point, matrix, sift, matcher, weak_grid)
+            elif not weak and .35 < det < 3:
+                match = _correlate(images, point, matrix, fine_grid, False)
+            else:
+                continue
+            if match is not None:
+                found.append(match)
+        if not weak and len(found) < 5:
+            found.clear()
+    return found
+
+
+def _refine(groups, originals, check, progress):
+    from .performance import ordered_map
+    jobs = [(number, pair, np.asarray(groups[pair]))
+            for number, pair in enumerate(sorted(groups), 1) if len(groups[pair]) >= 4]
+    kept = {}
+    if jobs:
+        message = lambda number: progress(tr("原片精配 · {number}/{v1} 对", number=number, v1=len(groups)))
+        message(jobs[0][0])
+        # A running pair holds two full planes outside the reader's cache accounting: 2 bytes of
+        # luminance plus 1 of coverage per pixel, from the largest frame, and the decode scratch on top.
+        pixels = max(w * h for w, h in (originals.source_size(i) for i in {i for _, p, _ in jobs for i in p}))
+        limit = max(1, originals.max_bytes // (6 * pixels))
+        results = ordered_map(lambda job: _refine_pair(job[1], job[2], originals, check), jobs,
+                              bytes_per_job=max(512 * 1024 ** 2, 12 * pixels), limit=limit)
+        with closing(results):  # zip stops with `jobs`, so close the generator explicitly
+            for (number, pair, _), found in zip(jobs, results):
+                if number % 20 == 1 and number != jobs[0][0]:
+                    message(number)
+                kept[pair] = found
     return [f'c n{i} N{j} x{x:.5f} y{y:.5f} X{X:.5f} Y{Y:.5f} t0'.encode()
             for (i, j), found in kept.items() if len(found) >= 5 for x, y, X, Y in found]
 
@@ -372,7 +393,7 @@ def _overlap_samples(native, project, sizes, *, reduced):
     source = [(i, x, y) for i, points in enumerate(_overlap_grid(sizes)) for x, y in points]
     common = native.transform(equi, source).reshape(count, -1, 2)
     if reduced and (not np.isfinite(common).all() or np.any((common == -1).all(axis=(1, 2)))):
-        raise ValueError('粗解投影未覆盖全部照片。')
+        raise ValueError(tr('粗解投影未覆盖全部照片。'))
     targets = np.array([(j, x, y) for i in range(count) for j in range(count) if i != j
                         for x, y in common[i]])
     return native.transform(equi, targets, inverse=True).reshape(count, count - 1, -1, 2)
@@ -383,7 +404,7 @@ def _supplement_originals(native, paths, plausible, controls, check, progress):
     pairs = pairs[:_MAX_ORIGINAL_SUPPLEMENTS]
     for number, pair in enumerate(pairs, 1):
         check()
-        progress(f'在原片上补搜弱连接 · {number}/{len(pairs)} 对')
+        progress(tr("在原片上补搜弱连接 · {number}/{v1} 对", number=number, v1=len(pairs)))
         i, j = pair
         project = native.folder / f'supplement-{i}-{j}.pto'
         result = native.folder / f'supplement-{i}-{j}-matched.pto'
@@ -423,12 +444,21 @@ def _supplement_stars(originals, models, controls, geometry, check, progress, ti
     candidates.sort(key=lambda item: (len(item[1]) >= 4, len(item[2])), reverse=True)
     selected = Counter()
     evidence = {}
+    work = []
     for pair, observed, predicted in candidates:
-        check()
         if all(selected[i] >= 2 for i in pair):
             continue
         selected.update(pair)
-        progress(f'在原片上核对暗星 · {pair[0] + 1} / {pair[1] + 1}')
+        work.append((pair, observed, predicted))
+    from .performance import star_processes
+    needed = {i for pair, observed, predicted in work if max(len(observed), len(predicted)) >= 4 for i in pair}
+    processes = star_processes(len(needed))
+    if processes > 1 and len(needed) > 1:
+        progress(tr("在原片上检测暗星 · {v0} 个进程", v0=processes))
+    matcher.prefetch(needed, processes)
+    for pair, observed, predicted in work:
+        check()
+        progress(tr("在原片上核对暗星 · {v0} / {v1}", v0=pair[0] + 1, v1=pair[1] + 1))
         for seeds in (observed, predicted):
             if len(seeds) < 4:
                 continue
@@ -483,7 +513,7 @@ def _prepare_matches(native, paths, project, progress, validate, check, timings)
     def check_masks():
         check()
         if stop_masks.is_set():
-            raise InterruptedError('同名点准备已结束')
+            raise InterruptedError(tr('同名点准备已结束'))
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         geometry_job = pool.submit(load_control_geometry, rows, paths, check_masks, lambda message: None)
@@ -521,13 +551,13 @@ def _finish_matches(native, paths, project, progress, validate, check, initial, 
 
     try:
         if geometry is None:
-            raise ValueError('没有可用的天空概率图。')
+            raise ValueError(tr('没有可用的天空概率图。'))
         selected = geometry.select(controls, check)
         project.write_bytes(b'\n'.join(rows + control_rows(selected)) + b'\n')
         validate(project, paths)
     except (ValueError, np.linalg.LinAlgError, cv2.error):
         check()
-        progress('使用原片精配结果清理同名点')
+        progress(tr('使用原片精配结果清理同名点'))
         project.write_bytes(raw)
         try:
             native.run('clean', 'cpclean', '-o', project, project)

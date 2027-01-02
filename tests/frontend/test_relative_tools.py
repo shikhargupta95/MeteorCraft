@@ -23,6 +23,11 @@ from meteorcraft_ui.ui.relative_tools import ExportDialog, StarPairsDialog
 
 
 class RelativeToolsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Held on the class: a test-local QApplication can be destroyed while its windows are still alive.
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
     def test_manual_anchor_group_matching_delivery_and_reopen(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.assertIsNotNone(app)
@@ -65,6 +70,21 @@ class RelativeToolsTest(unittest.TestCase):
                 self.assertEqual(set(persisted["auto_attempts_v2"]), {"target-blind", "unrelated"})
             finally:
                 session.close()
+
+    def test_missing_sources_and_unusable_bases_are_refused(self):
+        with self.assertRaises(ProjectError):
+            actions.source_for({"sources": [{"id": "a"}]}, "b")
+        selected = {"flavor": "external", "image": "base.tif", "image_signature": [1]}
+        project = {"reference": "base.tif", "meteorcraft_ui": {"selected_reference": selected}}
+
+        def unreadable(path):
+            raise OSError("gone")
+
+        for signature in (unreadable, lambda path: [2]):
+            with patch("meteor_align.project.signature", signature), self.assertRaises(ProjectError):
+                actions.reference_for(project)
+        with self.assertRaises(ProjectError):
+            actions.set_material_roles(None, (), [], "water")
 
     def test_group_dialog_reserves_task_until_commit_or_cancel(self):
         from meteorcraft_ui.app import ProjectController
@@ -224,6 +244,10 @@ class RelativeToolsTest(unittest.TestCase):
                     self.assertEqual(menu_entries(point), [page.remove_materials_action.text()])
                     page.table.selectAll()
                     self.assertEqual(menu_entries(point), [page.remove_materials_action.text()])
+                # The row selections above decode one.tif on a preview thread; Windows cannot delete an open file.
+                while controller._preview_thread is not None:
+                    controller._preview_thread.wait()
+                    app.processEvents()
                 (root / "one.tif").unlink()
                 page.table.selectRow(0)
                 self.assertEqual(menu_entries(point),
@@ -269,6 +293,13 @@ class RelativeToolsTest(unittest.TestCase):
             captured = actions.capture(session)
             anchor = actions.source_for(captured[2], "anchor")
             payload = relative.images(anchor, captured[2]["reference"], lambda: False)
+            seeding = StarPairsDialog(None, relative, anchor, payload, seed=True)
+            seeding.points = [[[10, 10]] * 5, [[20, 20]] * 5]
+            seeding._fit()
+            self.assertFalse(seeding.adopt.isEnabled())
+            seeding.points = [[[10, 10]] * 6, [[20, 20]] * 6]
+            seeding._fit()
+            self.assertTrue(seeding.adopt.isEnabled(), seeding.status.text())
             dialog = StarPairsDialog(None, relative, anchor, payload)
             dialog.snap.setChecked(False)
             self.assertFalse(dialog.adopt.isEnabled())

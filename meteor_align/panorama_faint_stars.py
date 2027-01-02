@@ -1,11 +1,14 @@
 """Verify weak panorama overlaps with native-resolution stellar centroids."""
 
+import logging
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 import sep
 from scipy.spatial import cKDTree
+
+from .i18n import tr
 
 
 @dataclass
@@ -212,17 +215,34 @@ class FaintStarMatcher:
                           faint_star_matches=0, faint_star_matches_below_8bit_step=0,
                           faint_star_low_snr_detections=0, faint_star_low_snr_matches=0)
 
+    def _store(self, index, catalog):
+        self.catalogues[index] = catalog
+        self.stats['faint_star_frames'] += 1
+        self.stats['faint_star_detections'] += len(catalog.xy)
+        self.stats['faint_star_below_8bit_step'] += int(catalog.below_8bit_step.sum())
+        self.stats['faint_star_low_snr_detections'] += int(catalog.low_snr.sum())
+
     def _catalogue(self, index):
         if index not in self.catalogues:
             mask = self.masks[index] if self.masks is not None else None
             plane, coverage = self.originals.get_full_raw(index, with_coverage=True)
-            catalog = detect_stars(plane, mask, check=self.check, coverage=coverage)
-            self.catalogues[index] = catalog
-            self.stats['faint_star_frames'] += 1
-            self.stats['faint_star_detections'] += len(catalog.xy)
-            self.stats['faint_star_below_8bit_step'] += int(catalog.below_8bit_step.sum())
-            self.stats['faint_star_low_snr_detections'] += int(catalog.low_snr.sum())
+            self._store(index, detect_stars(plane, mask, check=self.check, coverage=coverage))
         return self.catalogues[index]
+
+    def prefetch(self, indices, processes):
+        """Detect these frames in worker processes. On pool failure they are detected lazily, serially."""
+        from .parallel_stars import PoolFailed, detect_catalogues
+        indices = sorted(set(indices) - self.catalogues.keys())
+        if processes < 2 or len(indices) < 2:
+            return
+        try:
+            found = detect_catalogues(self.originals.paths, self.masks, indices, processes, self.check)
+        except PoolFailed as error:
+            self.stats['faint_star_pool_error'] = str(error)
+            logging.getLogger(__name__).warning(tr("并行检测暗星失败，改为逐帧检测：%s"), error)
+            return
+        for index in indices:
+            self._store(index, found[index])
 
     def match(self, pair, seeds):
         if len(seeds) < 4:

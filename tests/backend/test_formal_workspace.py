@@ -1,6 +1,7 @@
 """Tests for formal export reservations and crash recovery."""
 
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,7 @@ from meteor_align import storage
 from meteor_align import formal_workspace as engine
 
 
-class FormalWorkspaceTests(unittest.TestCase):
+class Workspace(unittest.TestCase):
     def setUp(self):
         temp = self.enter_temporary_directory()
         self.root = Path(temp).resolve()
@@ -42,6 +43,8 @@ class FormalWorkspaceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         return temporary.name
 
+
+class FormalWorkspaceTests(Workspace):
     def test_exception_cleans_only_the_registered_paths(self):
         sibling = self.work / "unrelated.txt"
         sibling.write_bytes(b"keep")
@@ -203,6 +206,120 @@ with engine.workspace(Path(sys.argv[2]), Path(sys.argv[3]), 1, 1) as (work, stag
             self.assertEqual(engine.recover_workspaces(), 1)
         self.assertEqual(list(self.work.iterdir()), [])
         self.assertEqual(list(self.output.iterdir()), [])
+
+
+class FormalWorkspaceRefusalTests(Workspace):
+    def run_workspace(self, destination=None, **keywords):
+        with engine.workspace(destination or self.destination, self.work, 1, 1, **keywords) as paths:
+            return paths
+
+    def test_invalid_requests_create_nothing(self):
+        with self.assertRaisesRegex(ValueError, "非负整数"):
+            with engine.workspace(self.destination, self.work, -1, 0):
+                self.fail()
+        self.destination.write_bytes(b"mine")
+        with self.assertRaises(FileExistsError):
+            self.run_workspace()
+        with self.assertRaisesRegex(ValueError, "文件名称无效"):
+            self.run_workspace(Path(str(self.output) + os.sep + ".."))
+        with self.assertRaisesRegex(ValueError, "绝对目录"):
+            self.run_workspace(Path("relative") / "out.tif")
+        with self.assertRaises(FileNotFoundError):
+            self.run_workspace(self.root / "absent" / "out.tif")
+        cache = self.root / "cache" / "inside"
+        cache.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "缓存之外"):
+            self.run_workspace(cache / "out.tif")
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.assertEqual(self.destination.read_bytes(), b"mine")
+
+    def test_occupied_temporary_name_and_failed_setup_leave_no_registration(self):
+        registry = self.config / "formal-exports"
+        with patch.object(engine.os.path, "lexists", side_effect=lambda path: path != self.destination):
+            with self.assertRaisesRegex(FileExistsError, "已被占用"):
+                self.run_workspace()
+        real = Path.mkdir
+
+        def refuse(name):
+            def mkdir(path, *args, **keywords):
+                if path.name.startswith(".meteorcraft-") and path.name.endswith(name):
+                    raise PermissionError("no")
+                return real(path, *args, **keywords)
+            return mkdir
+
+        with patch.object(Path, "mkdir", refuse("")), self.assertRaises(PermissionError):
+            self.run_workspace()
+        with patch.object(Path, "mkdir", refuse(".part")), self.assertRaises(PermissionError):
+            self.run_workspace(directory_output=True)
+        real_write, written = engine._write, []
+
+        def fail_last(slot, record):
+            written.append(record)
+            if record.get("stage_id") is not None:
+                raise OSError("full")
+            real_write(slot, record)
+
+        with patch.object(engine, "_write", fail_last), self.assertRaises(OSError):
+            self.run_workspace(directory_output=True)
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(list(registry.glob("*.json")), [])
+
+    def test_directory_output_is_removed_only_while_its_identity_matches(self):
+        with engine.workspace(self.destination, None, 1, 1, directory_output=True) as (work, stage):
+            self.assertEqual(work.parent, self.output)
+            (stage / "layer.tif").write_bytes(b"x")
+        self.assertEqual(list(self.output.iterdir()), [])
+        with self.assertLogs(engine.__name__):
+            with engine.workspace(self.destination, self.work, 1, 1, directory_output=True) as (work, stage):
+                stage.rename(stage.with_name("moved"))
+                stage.mkdir()
+        self.assertTrue(stage.is_dir())
+
+    def test_published_hard_link_is_recognised_and_a_foreign_one_is_kept(self):
+        with engine.workspace(self.destination, self.work, 1, 1) as (work, stage):
+            stage.write_bytes(b"result")
+            os.link(stage, self.destination)
+        self.assertEqual(self.destination.read_bytes(), b"result")
+        self.assertFalse(stage.exists())
+        other = self.output / "second.tif"
+        with self.assertLogs(engine.__name__):
+            with engine.workspace(other, self.work, 1, 1) as (work, stage):
+                stage.write_bytes(b"partial")
+                os.link(stage, self.output / "somewhere-else")
+        self.assertTrue(stage.exists())
+
+    def test_damaged_and_interrupted_registrations_are_reported_or_reclaimed(self):
+        registry = self.config / "formal-exports"
+        engine.recover_workspaces()
+        (registry / ("1" * 32 + ".json")).write_text("{}", encoding="utf-8")
+        (registry / ("2" * 32 + ".json")).write_text("", encoding="utf-8")
+        record = dict(version=2, pid=1, birth=None, destination="a.tif", work_bytes=0, output_bytes=0)
+        (registry / ("3" * 32 + ".json")).write_text(json.dumps(record), encoding="utf-8")
+        record.update(version=1, work_parent_id=[1], output_parent_id=[1, 2, 3], work_id=None)
+        (registry / ("4" * 32 + ".json")).write_text(json.dumps(record), encoding="utf-8")
+        pending = registry / ("5" * 32 + ".tmp")
+        pending.write_text("half", encoding="utf-8")
+        (registry / "unrelated.tmp").write_text("keep", encoding="utf-8")
+        with self.assertLogs(engine.__name__) as logs:
+            self.assertEqual(engine.recover_workspaces(), 0)
+        self.assertEqual(len(logs.records), 4)
+        self.assertFalse(pending.exists())
+        self.assertTrue((registry / "unrelated.tmp").exists())
+
+    def test_unreadable_registry_is_reported_not_raised(self):
+        self.config.mkdir(exist_ok=True)
+        (self.config / "formal-exports").write_text("not a folder", encoding="utf-8")
+        with self.assertLogs(engine.__name__):
+            self.assertEqual(engine.recover_workspaces(), 0)
+
+    def test_a_parent_replaced_since_registration_blocks_cleanup(self):
+        with self.assertLogs(engine.__name__):
+            with engine.workspace(self.destination, self.work, 1, 1) as (work, stage):
+                stage.write_bytes(b"partial")
+                self.work.rename(self.root / "old-work")
+                self.work.mkdir()
+        self.assertTrue(stage.exists())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,75 @@
+"""The stitch solve sends frames to worker processes once the external chart is verified."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from meteor_align import external_panorama, groups, parallel_align, performance, project as project_files, stitch_meteor
+from meteorcraft_ui.application import relative_tools
+
+
+class ParallelExternalSolveTests(unittest.TestCase):
+    def run_solve(self, folder, saved_chart, camera_chart=False):
+        folder = Path(folder)
+        image = folder / "base.tif"
+        image.write_bytes(b"base")
+        paths = {name: folder / f"{name}.tif" for name in ("a", "b", "c", "d")}
+        for path in paths.values():
+            path.write_bytes(b"frame")
+        chart = dict(kind=0, center=[99.5, 74.5], scale=100., size=[200, 150])
+        record = dict(flavor="external", image=str(image), image_signature=project_files.signature(image))
+        if saved_chart:
+            record["external_chart"] = chart
+        project = dict(reference=str(image), meteorcraft_ui={"selected_reference": record},
+                       sources=[dict(id=name, path=str(path)) for name, path in paths.items()])
+        backend = SimpleNamespace(project=project_files, groups=groups, enabled=lambda *_: True)
+        metrics = {"holdout_stars": 5, "holdout_p95_px": .5}
+        pooled = []
+
+        def align(jobs, processes, check, done):
+            pooled.extend(key for key, _, _ in jobs)
+            done(len(jobs))
+            return {"b": (({"chart": chart}, metrics, [dict(id="pooled")]), None),
+                    "c": (None, "too few shared stars")}  # "d" missing: the loop solves it serially
+
+        with (patch.object(relative_tools, "RelativeBackend", return_value=backend),
+              patch.object(external_panorama, "verified_chart", side_effect=lambda r: r.get("external_chart")),
+              patch.object(external_panorama, "camera_chart", return_value=chart if camera_chart else None),
+              patch.object(external_panorama, "solve", return_value=({"chart": chart}, metrics, chart)) as serial,
+              patch.object(stitch_meteor, "locate_candidates", return_value=[dict(id="serial")]) as locate,
+              patch.object(performance, "workers", return_value=4),
+              patch.object(parallel_align, "align", side_effect=align)):
+            updated, _, outcomes = relative_tools.solve(SimpleNamespace(_backend=backend), (None, None, project),
+                                                        None, lambda: False)
+        sources = {row["id"]: row for row in updated["sources"]}
+        return sources, outcomes, pooled, [call.args[0] for call in serial.call_args_list], locate.call_count, paths
+
+    def test_saved_chart_sends_every_pending_frame_to_the_pool(self):
+        with TemporaryDirectory() as folder:
+            sources, outcomes, pooled, serial, located, paths = self.run_solve(folder, saved_chart=True)
+        self.assertEqual(pooled, ["a", "b", "c", "d"])
+        # "a" and "d" got no pool result and were solved in the loop; "b" kept its pooled candidates.
+        self.assertEqual(serial, [str(paths["a"]), str(paths["d"])])
+        self.assertEqual(located, 2)
+        self.assertEqual([c["id"] for c in sources["b"]["stitch_alignment"]["candidates"]], ["pooled"])
+        self.assertEqual(sources["c"]["error"], "too few shared stars")
+        self.assertNotIn("stitch_alignment", sources["c"])
+        self.assertEqual([name for name, _ in outcomes], ["a", "b", "c", "d"])
+
+    def test_first_frame_settles_the_chart_before_the_pool_starts(self):
+        with TemporaryDirectory() as folder:
+            sources, outcomes, pooled, serial, located, paths = self.run_solve(folder, saved_chart=False)
+        self.assertEqual(pooled, ["b", "c", "d"])
+        self.assertEqual(serial, [str(paths["a"]), str(paths["d"])])
+        self.assertEqual([c["id"] for c in sources["a"]["stitch_alignment"]["candidates"]], ["serial"])
+        self.assertEqual([c["id"] for c in sources["b"]["stitch_alignment"]["candidates"]], ["pooled"])
+
+    def test_a_shared_camera_lens_chart_is_saved_before_any_frame_is_solved(self):
+        with TemporaryDirectory() as folder:
+            sources, outcomes, pooled, serial, located, paths = self.run_solve(folder, False, camera_chart=True)
+        self.assertEqual(pooled, ["a", "b", "c", "d"])
+
+
+if __name__ == "__main__":
+    unittest.main()

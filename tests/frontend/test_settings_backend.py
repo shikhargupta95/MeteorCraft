@@ -30,6 +30,37 @@ class SettingsBackendTest(unittest.TestCase):
         self.backend = SettingsBackend(self.project_root)
         self.storage = self.backend.storage
 
+    def test_native_fault_trace_is_kept_and_reported_at_next_start(self):
+        import faulthandler
+        from meteorcraft_ui import diagnostics
+
+        faults = self.storage.logs_dir() / "faults.log"
+        faults.write_text('Windows fatal exception: access violation\n  File "session.py", line 217 in project\n', encoding="utf-8")
+        with diagnostics.capture_uncaught():
+            self.assertTrue(faulthandler.is_enabled())
+            self.assertEqual(faults.read_text(encoding="utf-8"), "")
+        self.assertFalse(faulthandler.is_enabled())
+        payload = self.backend.diagnostic_log(self.folder / "share.log")
+        self.assertIn("[原生崩溃] Windows fatal exception: access violation", payload)
+        self.assertIn("session.py", payload)
+
+    def test_a_deep_error_keeps_its_caller_and_where_it_was_raised(self):
+        from meteorcraft_ui import diagnostics
+
+        def outermost_caller(depth):
+            return innermost_raise() if depth == 0 else outermost_caller(depth - 1)
+
+        def innermost_raise():
+            raise TypeError("测试：深层错误")
+
+        try:
+            outermost_caller(40)
+        except TypeError as error:
+            diagnostics.record("测试", error, error.__traceback__)
+        payload = self.backend.diagnostic_log(self.folder / "share.log")
+        self.assertIn("test_a_deep_error_keeps_its_caller_and_where_it_was_raised", payload)
+        self.assertIn("innermost_raise", payload)
+
     def test_software_diagnostics_capture_errors_without_exporting_other_files(self):
         from meteorcraft_ui import diagnostics
         from meteorcraft_ui.application.processing_tasks import ProcessingThread
@@ -84,9 +115,13 @@ class SettingsBackendTest(unittest.TestCase):
         with patch.object(self.backend.performance, "available_memory", return_value=32 * 1024 ** 3), \
                 patch.object(self.backend.performance.os, "cpu_count", return_value=12):
             self.assertEqual(self.backend.save({"performance_mode": "custom"})["effective_workers"], 3)
+        # Counts above this machine's cores are kept (settings travel between machines) and clamped at run time.
+        self.assertEqual(self.backend.save({"max_workers": 64, "star_processes": 48})["star_processes"], 48)
+        self.assertEqual(self.backend.save({"star_processes": "auto"})["star_processes"], "auto")
         path = self.settings / "storage.json"
         content = path.read_bytes()
-        for patch_value in ({"cache_dir": "X:/other"}, {"max_workers": True}, {"cache_mb": 5120}):
+        for patch_value in ({"cache_dir": "X:/other"}, {"max_workers": True}, {"cache_mb": 5120},
+                            {"max_workers": 0}, {"star_processes": 0}, {"star_processes": "4"}, {"star_processes": True}):
             with self.assertRaises(ValueError):
                 self.backend.save(patch_value)
             self.assertEqual(path.read_bytes(), content)

@@ -1,0 +1,30 @@
+# Product code only. Line coverage is the gate (tests/run_coverage.py, 95%); branches are reported.
+[run]
+branch = True
+parallel = True
+patch = subprocess, _exit
+data_file = .cache/coverage/.coverage
+relative_files = True
+# By package and with */ omits, so subprocesses started in another directory measure the same scope.
+source_pkgs =
+    meteor_align
+    meteorcraft_ui
+omit =
+    */meteor_align/vendor/*
+    # Not imported by the app; kept, not measured.
+    */meteor_align/calibration_reuse.py
+    */meteor_align/global_background.py
+    */meteor_align/gradient_scene.py
+    */meteor_align/local_coverage.py
+    */meteor_align/panorama_loupe.py
+    */meteor_align/panorama_match.py
+    */meteor_align/render_result.py
+    */meteor_align/ring_hints.py
+    */meteor_align/spatial_background.py
+    */meteor_align/tiled_panorama.py
+    */src/meteorcraft_ui/application/panorama_tasks.py
+    */src/meteorcraft_ui/ui/sky_mask_review.py
+
+[report]
+include_namespace_packages = True
+skip_empty = True

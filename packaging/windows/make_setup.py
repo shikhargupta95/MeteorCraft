@@ -10,7 +10,7 @@ import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from freeze import write_launcher_assembly_info
-from make_msi import build as build_msi, digest, guid
+from make_msi import build as build_msi, digest, guid, release_label
 
 
 def build(freeze, output, msi=None):
@@ -18,6 +18,7 @@ def build(freeze, output, msi=None):
         raise ValueError("Use a new .exe output path")
     manifest = json.loads((freeze / "manifest.json").read_text("utf8"))
     version = manifest["version"]
+    label = release_label(manifest)
     recipe = Path(__file__).resolve().parent
     icon = freeze / "recipe/MeteorCraft.ico"
     if digest(icon) != manifest["files"]["recipe/MeteorCraft.ico"]:
@@ -44,10 +45,10 @@ def build(freeze, output, msi=None):
         finally:
             db.Close()
         if (properties.get("ProductVersion"), properties.get("ProductCode"), properties.get("UpgradeCode")) != (
-            version, guid(version), guid("family")
+            version, guid(label), guid("family")
         ):
             raise ValueError("The MSI does not match the frozen MeteorCraft product and version")
-        info = write_launcher_assembly_info(scratch, version)
+        info = write_launcher_assembly_info(scratch, version, label)
         identity = scratch / "SetupProduct.cs"
         identity.write_text(
             'internal static class SetupProduct {\n'

@@ -1,5 +1,4 @@
 """Small-sample meteor delivery: untouched sky and normal straight-alpha composition."""
-import os
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +17,7 @@ from meteor_align.stitch_meteor_layer import export
 from meteor_align.target_sky import reviewed_mask
 from meteor_align import target_sky, formal_meteor_export as formal
 from meteor_align import stitch_meteor_layer as meteor_layer
+from tests.tempcache import cache_root
 
 
 class StitchLayerTest(unittest.TestCase):
@@ -92,9 +92,7 @@ class StitchLayerTest(unittest.TestCase):
                 self.check_confirmed_trail(alpha_type)
 
     def check_confirmed_trail(self, alpha_type):
-        root = Path(os.getenv("METEORCRAFT_TEST_CACHE_ROOT", ".cache/meteor-layer-tests"))
-        root.mkdir(parents=True,exist_ok=True)
-        with TemporaryDirectory(dir=root) as folder:
+        with TemporaryDirectory(dir=cache_root()) as folder:
             out = Path(folder).resolve()
             source, target, pto = out/"photo.tif", out/"base.tif", out/"geometry.pto"
             profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
@@ -159,7 +157,7 @@ class StitchLayerTest(unittest.TestCase):
             # JSON round trip checks the reviewed matte travels with the project.
             restored = json.loads(json.dumps(project))
             plan = formal.PairPlan(composition, (64,64), chart, [], [],
-                                   [(source, model, [candidate["source"]])], target_sky.load_mask(restored))
+                                   [(source, model, [candidate])], target_sky.load_mask(restored))
             for blocked in (False, True):
                 if blocked:
                     plan.sky = np.zeros_like(sky)
@@ -279,7 +277,7 @@ class StitchLayerTest(unittest.TestCase):
                 stage = out/f"formal-{case}"
                 stage.mkdir()
                 plan = formal.PairPlan(composition, (64,64), chart, [], [],
-                                       [(source, model, [c["source"] for c in candidates])], sky)
+                                       [(source, model, candidates)], sky)
                 formal.write_pair(target,plan,{"percent":100},out,stage,lambda _:None,lambda:False)
                 layer = tifffile.imread(stage/"流星透明层.tif")
                 composite = tifffile.imread(stage/"流星合成图.tif")
@@ -317,7 +315,7 @@ class StitchLayerTest(unittest.TestCase):
             project["meteorcraft_ui"]["ha_adoption"] = effect
             model["candidates"] = [cross]
             plan = formal.PairPlan(composition, (64,64), chart, [], [],
-                                   [(source, model, [cross["source"]])], sky, ha_effect=effect)
+                                   [(source, model, [cross])], sky, ha_effect=effect)
             stage = out/"ha"
             stage.mkdir()
             formal.write_pair(target, plan, {"percent":100}, out, stage, lambda _:None, lambda:False, include_base=True)
@@ -462,7 +460,7 @@ class LongitudeSeamTest(unittest.TestCase):
             for layer_only, filename in ((True, "流星透明层.tif"), (False, "流星合成图.tif")):
                 pixels = tifffile.imread(output/filename)
                 with tifffile.TiffFile(folder/filename) as tif:
-                    self.assertTrue(tif.is_bigtiff)
+                    self.assertFalse(tif.is_bigtiff)
                     np.testing.assert_array_equal(tif.asarray(), pixels)
                 unchanged = np.zeros_like(base) if layer_only else base
                 np.testing.assert_array_equal(pixels[:, 32:96], unchanged[:, 32:96])
@@ -470,6 +468,12 @@ class LongitudeSeamTest(unittest.TestCase):
                 display = display_pixels(pixels, False, profile)
                 preview = meteor_layer.preview_composite(project, lambda: False, layer_only=layer_only)
                 np.testing.assert_array_equal(preview, display)
+                if not layer_only:  # the region preview across the seam is that window of the full one
+                    project["sources"][0]["stitch_alignment"]["candidates"][0].setdefault("id", "c")
+                    (pixels, (left, top, right, bottom)) = meteor_layer._render(
+                        project, lambda: False, preview=True,
+                        focus=("M", project["sources"][0]["stitch_alignment"]["candidates"][0]["id"]))
+                    np.testing.assert_array_equal(pixels, display[top:bottom, left:right])
                 viewport = MeteorViewportSource(project, native_size=size, preview_seams=seams, layer_only=layer_only)
                 renderer = viewport.renderer(*viewport.context)
                 for left, right in ((0, 7), (122, 128), (60, 68)):

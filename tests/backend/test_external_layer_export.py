@@ -201,7 +201,9 @@ class ExternalLayerExportTests(unittest.TestCase):
                     with tifffile.TiffFile(product["path"]) as tif:
                         page = tif.pages[0]
                         self.assertEqual((page.imagewidth, page.imagelength), (40,32))
-                        self.assertEqual((page.bitspersample, page.compression.name), (bits, "LZW"))
+                        # The base TIFF is always written at 16 bits.
+                        self.assertEqual((page.bitspersample, page.compression.name),
+                                         (16 if product["key"] == "base_tif" else bits, "LZW"))
                         self.assertTrue(page.asarray().any())
             pending = session.create_processing_request("export_run")
             staged = session.run_processing_request(pending)
@@ -212,6 +214,43 @@ class ExternalLayerExportTests(unittest.TestCase):
             self.assertFalse(stage.exists())
         finally:
             session.close()
+
+    def test_base_only_delivery_needs_no_meteors_or_ha(self):
+        from meteorcraft_ui.application.session import ProjectSession
+        from tests.frontend.package_fixture import write_project
+        with TemporaryDirectory(dir=Path.cwd()) as directory:
+            root = Path(directory).resolve()
+            pixels = np.full((32, 40, 4), 20000, np.uint16)
+            target = root / "external.tif"
+            tifffile.imwrite(target, pixels, photometric="rgb", extrasamples="unassalpha")
+            stamp = project.signature(target)
+            record = dict(image=str(target), flavor="external", size=[40, 32], dependencies=[], image_signature=stamp)
+            scene = dict(schema_version=1, sources=[], reference=str(target),
+                         meteorcraft_ui=dict(selected_reference=record))
+            path = root / "base.mcproj"
+            write_project(path, scene)
+            session = ProjectSession(Path(__file__).resolve().parents[2])
+            try:
+                session.open(path)
+                session.set_export_settings(dict(output_directory=str(root), base_tif=True, bits=8))
+                for kind in ("export_inspect", "export_run"):
+                    req = session.create_processing_request(kind)
+                    self.assertTrue(req["ha_only"])
+                    result = session.apply_processing_result(req, session.run_processing_request(req))
+                    self.assertEqual(result["state"], "completed", result.get("message"))
+                files = result["delivery"]["files"]
+                self.assertEqual([f["key"] for f in files], ["base_tif"])
+                with tifffile.TiffFile(files[0]["path"]) as tif:
+                    page = tif.pages[0]
+                    self.assertEqual((page.imagewidth, page.imagelength, page.bitspersample, page.compression.name),
+                                     (40, 32, 16, "LZW"))
+                    self.assertTrue(page.asarray().any())
+                session.set_export_settings(dict(base_tif=False))
+                req = session.create_processing_request("export_inspect")
+                result = session.apply_processing_result(req, session.run_processing_request(req))
+                self.assertFalse(result["inspection"]["can_export"])
+            finally:
+                session.close()
 
     def test_untagged_rgb_and_rounded_height_scaling(self):
         from meteor_align.external_tiff import prepare_base

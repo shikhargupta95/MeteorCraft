@@ -150,6 +150,56 @@ class DirectTiffAlignmentTests(TestCase):
         self.assertEqual(reader.timings['proxy_reads'], 0)
         self.assertEqual(reader.bytes, 2 * native.nbytes)
 
+    def _refine_inputs(self):
+        native = 40960 + self.rng.integers(0, 100, (242, 256), dtype=np.uint16)
+        rgb = np.repeat(native[..., None], 3, axis=2)
+        paths = [self.write(f'frame-{i}.tif', rgb) for i in range(5)]
+        points = np.array([(x, y, x + 1., y - 2.) for x in (61, 125, 192) for y in (60, 120, 180)])
+        pairs = [(0, 1), (2, 3), (0, 4), (0, 2), (1, 3), (3, 4)]
+        return paths, dict.fromkeys(pairs, points), native
+
+    def test_parallel_refinement_matches_serial_rows(self):
+        paths, groups, native = self._refine_inputs()
+        serial = panorama_matches._refine(groups, LuminanceReader(paths, max_bytes=2 * native.nbytes),
+                                          lambda: None, lambda _: None)
+        shared = LuminanceReader(paths, max_bytes=10 * native.nbytes)
+        messages = []
+        with patch('meteor_align.performance.workers', return_value=4):
+            parallel = panorama_matches._refine(groups, shared, lambda: None, messages.append)
+        self.assertEqual(parallel, serial)
+        self.assertGreater(len(serial), 0)
+        self.assertEqual(len(messages), 1)
+
+    def test_parallel_refinement_cancel_propagates_and_restores_opencv_threads(self):
+        paths, groups, native = self._refine_inputs()
+        threads = cv2.getNumThreads()
+        calls = []
+
+        def check():
+            calls.append(1)
+            if len(calls) > 3:
+                raise InterruptedError('cancelled')
+
+        with patch('meteor_align.performance.workers', return_value=4), self.assertRaises(InterruptedError):
+            panorama_matches._refine(groups, LuminanceReader(paths, max_bytes=10 * native.nbytes),
+                                     check, lambda _: None)
+        self.assertEqual(cv2.getNumThreads(), threads)
+
+    def test_parallel_thumbnail_features_match_serial_and_keep_order(self):
+        base = cv2.GaussianBlur(self.rng.integers(0, 65536, (400, 500, 3), dtype=np.uint16), (0, 0), 1.5)
+        paths = [self.write(f'f{i}.tif', np.roll(base, 5 * i, axis=1)) for i in range(4)]
+        runs = []
+        for count in (1, 4):
+            messages = []
+            with patch('meteor_align.performance.workers', return_value=count):
+                runs.append((panorama_matches._proxy_features(LuminanceReader(paths), lambda: None,
+                                                              messages.append), messages))
+        (serial, _), (parallel, messages) = runs
+        for a, b in zip(serial, parallel):
+            np.testing.assert_array_equal(a.xy, b.xy)
+            np.testing.assert_array_equal(a.descriptors, b.descriptors)
+        self.assertEqual(sum(m.endswith('/4 张') and '提取' in m for m in messages), 4)
+
     def test_prepare_matches_times_real_pair_matching_without_working_images(self):
         height, width = 384, 512
         pixels = self.rng.integers(0, 65536, (height, width, 3), dtype=np.uint16)

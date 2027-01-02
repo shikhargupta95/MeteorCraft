@@ -4,6 +4,7 @@ Stellar support is measured in sky coordinates. All colour and edge estimates
 stay on the adopted image grid. Neither source-frame weather nor H-alpha
 emission is fed back into this estimate.
 """
+from .i18n import tr
 import math
 
 import cv2 as cv
@@ -42,7 +43,15 @@ def _density_factor(shape, chart):
         u, v = u*axes[0, 0]+v*axes[1, 0], u*axes[0, 1]+v*axes[1, 1]
     kind = chart["kind"]
     if kind == 0:
-        return (1+u*u+v*v)**1.5
+        if "distortion" not in chart:
+            return (1+u*u+v*v)**1.5
+        # A single-photo base's lens bends angle a to a(1+k1 a^2+k2 a^4) (stitch_meteor._distort).
+        k1, k2 = chart["distortion"]
+        a = np.arctan(np.hypot(u, v))
+        bent = a*(1+k1*a**2+k2*a**4)
+        slope = np.maximum(.02, 1+3*k1*a**2+5*k2*a**4)
+        narrow = np.where(a > 1e-4, np.sin(a)/np.sin(np.maximum(bent, 1e-4)), 1.)
+        return (1+u*u+v*v)**1.5 * narrow/slope
     if kind == 1:
         return (1+v*v)**1.5
     if kind == 2:
@@ -51,7 +60,7 @@ def _density_factor(shape, chart):
         return (1+u*u+v*v)**2
     if kind in (5, 6):
         return np.cosh(np.clip(v if kind == 5 else u, -10., 10.))**2
-    raise ValueError("云层遮挡不支持此投影。")
+    raise ValueError(tr("云层遮挡不支持此投影。"))
 
 
 def _features(pixels, radial, cancelled, *, periodic=False):
@@ -316,7 +325,7 @@ def transmission(pixels, hard, chart, cancelled):
         values = values[:, pad:-pad]
     mask = cv.resize(values, hard.shape[::-1], interpolation=cv.INTER_LINEAR).astype(np.float32)*hard
     if not np.isfinite(mask).all():
-        raise ValueError("无法估算此底图的云层遮挡，请重试或导入天空遮罩。")
+        raise ValueError(tr("无法估算此底图的云层遮挡，请重试或导入天空遮罩。"))
     if wrap:
         def padded(a):
             return cv.copyMakeBorder(a, 0, 0, 12, 12, cv.BORDER_WRAP)

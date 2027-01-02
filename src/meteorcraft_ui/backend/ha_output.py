@@ -1,4 +1,6 @@
 """Hα image operations shared by interactive review and final delivery."""
+from meteor_align import export_names
+from meteor_align.i18n import tr
 from pathlib import Path
 
 from ..application.ha import project_signature
@@ -15,20 +17,20 @@ def file_signature(path):
 def resolve_base(base, record, files_dir, cancelled, report):
     if base["kind"] == "project":
         if not record or base["signature"] != project_signature(record):
-            raise ValueError("采用的工程全景已经变化，请重新选定。")
+            raise ValueError(tr("采用的工程全景已经变化，请重新选定。"))
         path = Path(record["image"])
         if file_signature(path) != record["image_signature"][1:]:
-            raise ValueError("采用的工程预览已变化，请重新采用底图。")
+            raise ValueError(tr("采用的工程预览已变化，请重新采用底图。"))
         return path
     path = Path(base["path"])
     if not base["signature"] or file_signature(path) != base["signature"]:
-        raise ValueError("外部底图已移动或修改，请重新选择。")
+        raise ValueError(tr("外部底图已移动或修改，请重新选择。"))
     return path
 
 
 def check_source(layer):
     if not layer["signature"] or file_signature(layer["path"]) != layer["signature"]:
-        raise ValueError("Hα 文件已移动或修改，请重新加入。")
+        raise ValueError(tr("Hα 文件已移动或修改，请重新加入。"))
 
 
 def _next_output(directory, stem):
@@ -53,10 +55,10 @@ def export_layers(base_path, layers, directory, cancelled, report, *, monochrome
         if cancelled():
             break
         source = Path(layer["path"])
-        report(f"正在输出 {source.name}（{index}/{len(layers)}）")
+        report(tr("正在输出 {v0}（{index}/{v2}）", v0=source.name, index=index, v2=len(layers)))
         try:
             check_source(layer)
-            destination = _next_output(directory, source.stem + ("_Ha_单通道" if monochrome else "_Ha_对齐"))
+            destination = _next_output(directory, source.stem + tr(export_names.HA["mono_suffix" if monochrome else "aligned_suffix"]))
             path = ha_image.export_aligned(base_path, source, _sampling_model(layer), destination,
                                            inverse_map=ha_registration.inverse_map, cancelled=cancelled, monochrome=monochrome,
                                            canvas_size=canvas_size, delivery_bits=delivery_bits)
@@ -77,7 +79,7 @@ def _composition_options(base_path, layers, settings, record, cancelled):
     mask = settings.get("mask_path")
     if pairs and settings.get("project_mask"):
         if not record or not record.get("_sky_mask"):
-            raise ValueError("工程天空遮罩已变化或不可用，请在工程中更新遮罩或调整叠加设置。")
+            raise ValueError(tr("工程天空遮罩已变化或不可用，请在工程中更新遮罩或调整叠加设置。"))
         from meteor_align.ha_reference import project_mask
 
         mask = project_mask(record, base_path, cancelled)
@@ -104,4 +106,4 @@ def compose(base_path, layers, settings, cancelled, directory=None, *, record=No
         image = ha_image.preview_composite(base_path, pairs, max_size=1600, view=view, **options)
         return image, ha_image.base_size(base_path)
     title = Path(record["_project_path"]).stem if record else base_path.stem
-    return ha_image.export_composite(base_path, pairs, _next_output(directory, title + "_Ha_合成"), **options)
+    return ha_image.export_composite(base_path, pairs, _next_output(directory, title + tr(export_names.HA["composite_suffix"])), **options)

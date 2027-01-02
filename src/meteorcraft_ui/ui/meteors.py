@@ -1,14 +1,17 @@
 """Meteor detection, candidate review and image inspection."""
 
+import os
+from meteor_align.i18n import tr
 from functools import partial
+from copy import deepcopy
 from math import isfinite
 from pathlib import PureWindowsPath
 
-from PyQt5.QtCore import QSignalBlocker, QTimer, Qt, pyqtSignal
-from PyQt5.QtGui import QImage, QBrush, QColor, QKeySequence, QPen, QPolygonF
+from PyQt5.QtCore import QEvent, QSignalBlocker, QTimer, Qt, pyqtSignal
+from PyQt5.QtGui import QContextMenuEvent, QCursor, QImage, QBrush, QColor, QKeySequence, QPen, QPixmap, QPolygonF
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QDialog, QGridLayout, QHBoxLayout, QPushButton,
-    QShortcut, QSizePolicy, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem,
+    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QGridLayout, QHBoxLayout, QMenu, QPushButton,
+    QShortcut, QSizePolicy, QSpinBox, QStackedWidget, QToolTip, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -16,6 +19,8 @@ from ..application.relative_tools import reference_for
 from ..application.session import ProjectError
 from .manual import ManualDialog, manual_outline, scene_point, source_point
 from .materials import _record, _text, detail_group
+from .meteor_hover import hits, hover_targets, shown_meteors
+from .meteor_lists import MeteorLists
 from .motion import highlight, reveal
 from .panorama import CanvasZoomBar, PreviewImageView, ResetLabel
 from .theme import TOKENS
@@ -24,19 +29,20 @@ from .workflow_motion import EmptyPreviewExit, confirm_review
 
 
 VIEWS = {
-    "source": "原图与选区",
-    "composite": "合成预览",
+    "source": tr("原图与选区"),
+    "composite": tr("合成预览"),
 }
-DECISIONS = {"accepted": "保留", "rejected": "排除", "pending": "待定"}
+REVIEW_TEXT = tr("检查亮轨迹候选")  # also compared against the button text, so keep one value
+DECISIONS = {"accepted": tr("保留"), "rejected": tr("排除"), "pending": tr("待定")}
 FRAME_STATES = {
-    "none": ("未发现候选", "st_idle"),
-    "no_candidates": ("未发现候选", "st_idle"),
-    "skipped": ("未检测", "st_idle"),
+    "none": (tr("未发现候选"), "st_idle"),
+    "no_candidates": (tr("未发现候选"), "st_idle"),
+    "skipped": (tr("未检测"), "st_idle"),
 }
-FAILURES = {"read": "读取失败", "locate": "定位失败", "detect": "检测失败"}
+FAILURES = {"read": tr("读取失败"), "locate": tr("定位失败"), "detect": tr("检测失败")}
 PREVIEW_TERMINALS = ("failed", "stale", "blocked", "cancelled", "canceled")
-PANORAMA_LINK = "前往全景底图"
-PANORAMA_HINT = "请先在全景底图页生成底图或导入外部全景 TIFF。"
+PANORAMA_LINK = tr("前往全景底图")
+PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片 TIFF 作为底图。")
 
 
 def _review_frames(value):
@@ -109,46 +115,46 @@ def _stitch_frame(alignment):
 
 def _status(info, source=None):
     if (source or {}).get("status") == "待处理" and source.get("error") and (not info or info.get("stitch")):
-        return "需处理", "st_err"
+        return tr("需处理"), "st_err"
     if info.get("stitch"):
         rows = info["candidates"]
         accepted = sum(row["status"] == "accepted" for row in rows)
         rejected = sum(row["status"] == "rejected" for row in rows)
         pending = len(rows) - accepted - rejected
         if not rows:
-            return "已检测 · 无候选", "st_ok"
-        state = "检查中" if pending else "已检查"
-        return (f"{state} · 待确认 {pending} · 保留 {accepted} · 排除 {rejected}",
+            return tr("已检测 · 无候选"), "st_ok"
+        state = tr("检查中") if pending else tr("已检查")
+        return (tr("{state} · 待确认 {pending} · 保留 {accepted} · 排除 {rejected}", state=state, pending=pending, accepted=accepted, rejected=rejected),
                 "st_rev" if pending else "st_ok")
     alignment = (source or {}).get("stitch_alignment")
     if alignment and not info:
         if not isinstance(alignment.get("candidates"), list):
-            return "已对齐 · 待检测", "st_rev"
+            return tr("已对齐 · 待检测"), "st_rev"
         count = len(alignment.get("candidates", []))
-        return f"已定位 · 候选 {count}", "st_rev" if count else "st_ok"
+        return tr("已定位 · 候选 {count}", count=count), "st_rev" if count else "st_ok"
     failure = _text(info.get("failure_stage"))
     if failure in FAILURES:
         return FAILURES[failure], "st_err"
     if info.get("alignment_error"):
-        return "定位失败", "st_err"
+        return tr("定位失败"), "st_err"
     state = info.get("status")
     if state == "failed":
-        return "检测失败", "st_err"
+        return tr("检测失败"), "st_err"
     if state == "candidates":
-        return f"候选 {len(info.get('candidates', []))}", "st_rev"
-    return FRAME_STATES.get(state, ("待检测", "st_idle"))
+        return tr("候选 {v0}", v0=len(info.get('candidates', []))), "st_rev"
+    return FRAME_STATES.get(state, (tr("待检测"), "st_idle"))
 
 
 def _candidate_status(candidate):
     if candidate.get("stitch"):
-        return {"accepted": ("已保留", "st_ok"), "rejected": ("已排除", "st_idle")}.get(
-            candidate.get("status"), ("待确认", "st_rev"))
+        return {"accepted": (tr("已保留"), "st_ok"), "rejected": (tr("已排除"), "st_idle")}.get(
+            candidate.get("status"), (tr("待确认"), "st_rev"))
     if candidate.get("applied"):
-        return "已采用", "st_ok"
+        return tr("已采用"), "st_ok"
     if candidate.get("alignment_error"):
-        decision = DECISIONS.get(candidate.get("status"), "待定")
-        return f"{decision} · 定位失败", "st_err"
-    return DECISIONS.get(candidate.get("status"), "待定"), (
+        decision = DECISIONS.get(candidate.get("status"), tr("待定"))
+        return tr("{decision} · 定位失败", decision=decision), "st_err"
+    return DECISIONS.get(candidate.get("status"), tr("待定")), (
         "st_idle" if candidate.get("status") == "rejected" else "st_rev"
     )
 
@@ -173,6 +179,7 @@ class _StatusTreeItem(QTreeWidgetItem):
 
 class MeteorImageView(PreviewImageView):
     source_clicked = pyqtSignal(list)
+    remove_requested = pyqtSignal(str, str)
     """Draw source-coordinate selections over the real downsampled preview."""
 
     def __init__(self, *, viewport_checker=True):
@@ -181,6 +188,12 @@ class MeteorImageView(PreviewImageView):
         self._outlines = []
         self._comparing = False
         self._source_press = None
+        self._targets = []
+        self._hovered = []
+        self._hover_items = []
+        self._hover_point = None
+        self.can_remove = True
+        self.setMouseTracking(True)
         self.compare_toggled.connect(self._hide_outlines)
 
     def mousePressEvent(self, event):
@@ -196,7 +209,90 @@ class MeteorImageView(PreviewImageView):
             if point is not None:
                 self.source_clicked.emit(point)
 
-    def set_preview(self, image, source_size):
+    def set_targets(self, targets):
+        """Kept meteors that can be hovered on the composite (see meteor_hover.hover_targets)."""
+        if targets is self._targets:
+            return
+        self._targets = targets
+        self._hover(None)
+
+    def _hover(self, position):
+        """Highlight and name the meteors under `position` (viewport pixels); None clears."""
+        self._hover_point = position
+        point = source_point(self, position) if position is not None and self._targets else None
+        found = []
+        if point is not None:
+            # Six screen pixels, expressed in base pixels at the current zoom.
+            reach = 6 * self._source_size[0] / (self._pixmap.boundingRect().width() * self.transform().m11())
+            found = hits(self._targets, point, reach)
+        if found == [] and self._hovered == []:
+            return
+        if [t[:3] for t in found] != [t[:3] for t in self._hovered] or (found and not self._hover_items):
+            for item in self._hover_items:
+                self.scene().removeItem(item)
+            self._hover_items = []
+            pen = QPen(QColor(TOKENS["canvas_accent"]))
+            pen.setCosmetic(True)
+            pen.setWidth(2)
+            for target in found:
+                for outline in target[3]:
+                    item = self.scene().addPolygon(
+                        QPolygonF([scene_point(self, (float(x), float(y))) for x, y in outline]), pen)
+                    item.setZValue(5)
+                    item.setVisible(not self._comparing)
+                    self._hover_items.append(item)
+        self._hovered = found
+        text = "\n".join(target[2] for target in found)
+        if text:
+            QToolTip.showText(self.viewport().mapToGlobal(position), text, self.viewport())
+        else:
+            QToolTip.hideText()
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self._hover(None if event.buttons() else event.pos())
+
+    def leaveEvent(self, event):
+        # A context menu takes the mouse away; keep what it is about highlighted.
+        if not isinstance(QApplication.activePopupWidget(), QMenu):
+            self._hover(None)
+        super().leaveEvent(event)
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.ToolTip and self._hovered:
+            return True  # the meteor's name stays instead of the canvas help
+        return super().viewportEvent(event)
+
+    def contextMenuEvent(self, event):
+        if event.reason() == QContextMenuEvent.Keyboard:
+            position = self.viewport().mapFromGlobal(QCursor.pos())
+            position = position if self.viewport().rect().contains(position) else self._hover_point
+        else:
+            position = self.viewport().mapFromGlobal(event.globalPos())
+        self._hover(position)
+        if not self._hovered:
+            return super().contextMenuEvent(event)
+        event.accept()
+        menu = self.removal_menu()
+        menu.exec_(self.viewport().mapToGlobal(position))
+        menu.deleteLater()
+
+    def removal_menu(self):
+        menu = QMenu(self)
+        for source_id, candidate_id, text, _ in self._hovered:
+            action = menu.addAction(tr("从合成中移除：{meteor}", meteor=text))
+            action.setEnabled(self.can_remove)
+            action.triggered.connect(lambda _, key=(source_id, candidate_id): self.remove_requested.emit(*key))
+        return menu
+
+    def set_preview(self, image, source_size, keep_view=False):
+        if (keep_view and self._pixmap is not None and image is not None and not image.isNull()
+                and source_size == self._source_size and image.size() == self._pixmap.pixmap().size()):
+            pixmap = QPixmap.fromImage(image)
+            pixmap.setDevicePixelRatio(1.0)
+            self._pixmap.setPixmap(pixmap)  # zoom and scroll stay where the user put them
+            return
+        self._hovered, self._hover_items = [], []  # set_image clears the scene
         self._source_size = source_size
         self._outlines.clear()
         self.set_image(image)
@@ -248,7 +344,7 @@ class MeteorImageView(PreviewImageView):
 
     def _hide_outlines(self, hidden):
         self._comparing = hidden
-        for item in self._outlines:
+        for item in self._outlines + self._hover_items:
             item.setVisible(not hidden)
 
 class MeteorCanvas(CanvasStage):
@@ -261,8 +357,8 @@ class MeteorCanvas(CanvasStage):
         outer = self.body
 
         self.image = MeteorImageView()
-        self.image.setAccessibleName("流星影像检查画布")
-        self.image.setToolTip("拖动平移，滚轮缩放。原图上按住空格查看无标记影像。")
+        self.image.setAccessibleName(tr("流星影像检查画布"))
+        self.image.setToolTip(tr("拖动平移，滚轮缩放。原图上按住空格查看无标记影像。"))
         self.stack = QStackedWidget()
         self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.stack.addWidget(self.image)
@@ -271,7 +367,7 @@ class MeteorCanvas(CanvasStage):
         self.go_panorama = _button(PANORAMA_LINK, self.panorama_requested.emit, role="subtle")
         self.go_panorama.hide()
         empty.add_action(self.go_panorama)
-        self.retry = _button("重新读取预览", self.retry_requested.emit)
+        self.retry = _button(tr("重新读取预览"), self.retry_requested.emit)
         self.retry.hide()
         empty.add_action(self.retry)
         self.stack.addWidget(empty)
@@ -290,7 +386,7 @@ class MeteorCanvas(CanvasStage):
         self.detail_notice.setMinimumWidth(0)
         self.detail_notice.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         notes.addWidget(self.detail_notice, 1)
-        self.legend = label("实线＝已采用／手工　虚线＝候选", "caption")
+        self.legend = label(tr("实线＝已采用／手工　虚线＝候选"), "caption")
         notes.addWidget(self.legend)
         outer.addLayout(notes)
         for key, action in (
@@ -299,7 +395,7 @@ class MeteorCanvas(CanvasStage):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(action)
-        self.set_preview(None, (), VIEWS["source"], "开始自动标记与对齐后，可在此查看照片与选区。")
+        self.set_preview(None, (), VIEWS["source"], tr("开始自动标记与对齐后，可在此查看照片与选区。"))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -308,22 +404,23 @@ class MeteorCanvas(CanvasStage):
     def show_detail_error(self, error=""):
         message = ""
         if error:
-            if "接缝" in error:
-                message = "普通预览 · 此底图缺少匹配接缝"
-            elif "原片" in error or "素材" in error:
-                message = "普通预览 · 请检查原片"
+            lowered = error.lower()  # messages come from the backend in the active language
+            if "接缝" in error or tr("接缝") in lowered:
+                message = tr("普通预览 · 此底图缺少匹配接缝")
+            elif "原片" in error or "素材" in error or tr("原片") in lowered or tr("素材").lower() in lowered:
+                message = tr("普通预览 · 请检查原片")
             else:
-                message = "普通预览 · 高清补绘不可用"
+                message = tr("普通预览 · 高清补绘不可用")
         self.detail_notice.setText(message)
         self.detail_notice.setVisible(bool(message))
         self.detail_notice.setToolTip(error)
         self.detail_notice.setAccessibleDescription(error)
 
-    def set_preview(self, image, source_size, title, message=""):
+    def set_preview(self, image, source_size, title, message="", keep_view=False):
         self.show_detail_error()
         ready = image is not None and not image.isNull()
         leaving_empty = self.empty_exit.prepare(ready)
-        self.image.set_preview(image, source_size)
+        self.image.set_preview(image, source_size, keep_view)
         self.image.setAccessibleDescription(title)
         self.placeholder.setText(message)
         self.stack.setCurrentIndex(0 if ready else 1)
@@ -344,7 +441,7 @@ class MeteorInspector(QWidget):
         outer = _layout(self)
         content = QWidget()
         groups = _layout(content)
-        self.heading = label("流星标记", "tileTitle")
+        self.heading = label(tr("流星标记"), "tileTitle")
         outer.addWidget(self.heading)
         self.action_hint = label(role="caption", wrap=True)
         outer.addWidget(self.action_hint)
@@ -352,7 +449,7 @@ class MeteorInspector(QWidget):
         set_action_height(self.action)
         outer.addWidget(self.action)
         info = QHBoxLayout()
-        self.badge = label("待检测", "meteorBadge")
+        self.badge = label(tr("待检测"), "meteorBadge")
         self.length = label()
         info.addWidget(self.badge)
         info.addWidget(self.length, 1)
@@ -360,17 +457,17 @@ class MeteorInspector(QWidget):
         self.note = label(role="caption", wrap=True)
         groups.addWidget(self.note)
 
-        self.decision_bar, self.decisions = _segments({"accepted": "保留", "rejected": "排除"}, None)
+        self.decision_bar, self.decisions = _segments({"accepted": tr("保留"), "rejected": tr("排除")}, None)
         for key, button in self.decisions.items():
             button.clicked.connect(owner.keep_candidate if key == "accepted" else owner.reject_candidate)
         self.decision_bar.hide()
         groups.addWidget(self.decision_bar)
 
-        self.edges, fields = detail_group("选区边缘")
+        self.edges, fields = detail_group(tr("选区边缘"))
         self.fields = {}
         for key, title, maximum, default in (
-            ("expansion_px", "外扩（原图像素）", 200, 20),
-            ("feather_px", "羽化（原图像素）", 500, 12),
+            ("expansion_px", tr("外扩（原图像素）"), 200, 20),
+            ("feather_px", tr("羽化（原图像素）"), 500, 12),
         ):
             caption = ResetLabel(title)
             caption.setProperty("role", "caption")
@@ -390,37 +487,43 @@ class MeteorInspector(QWidget):
             field_row.addWidget(caption, 1)
             field_row.addWidget(field)
             fields.addLayout(field_row)
-        fields.addWidget(label("先外扩再羽化。启用的选区最终合入一个透明层。", "caption", wrap=True))
+        fields.addWidget(label(tr("先外扩再羽化。启用的选区最终合入一个透明层。"), "caption", wrap=True))
         groups.addWidget(self.edges)
         if not review:
-            self.reference_card, reference = detail_group("底图与对齐")
-            self.reference_button = _button("底图与对齐…")
+            self.reference_card, reference = detail_group(tr("底图与对齐"))
+            self.reference_button = _button(tr("底图与对齐…"))
             reference.addWidget(self.reference_button)
-            self.review_button = _button("检查亮轨迹候选", owner.open_review)
+            self.review_button = _button(REVIEW_TEXT, owner.open_review)
             groups.addWidget(self.review_button)
+            self.lists = MeteorLists()
+            self.lists.candidate_toggled.connect(owner.toggle_stitch_candidate)
+            self.lists.frame_toggled.connect(owner.toggle_frame)
+            self.lists.retry_requested.connect(owner.alignment_requested)
+            self.lists.radiant_requested.connect(owner.radiant_requested)
+            groups.addWidget(self.lists)
             groups.addWidget(self.reference_card)
-            edit_card, edit = detail_group("编辑选区", expanded=False, hint="补充，正常流程无需手动圈选")
+            edit_card, edit = detail_group(tr("编辑选区"), expanded=False, hint=tr("补充，正常流程无需手动圈选"))
             self.manual_group = edit_card.layout().itemAt(0).widget()
             self.manual_group.toggled.connect(owner.set_manual_mode)
             self.manual_hint = label(role="caption", wrap=True)
             edit.addWidget(self.manual_hint)
-            self.manual_close = _button("闭合选区", owner.close_manual_draft)
-            self.manual_modify = _button("修改已有选区", owner.modify_manual)
-            self.manual_undo = _button("撤销最后选区", owner.undo_manual)
+            self.manual_close = _button(tr("闭合选区"), owner.close_manual_draft)
+            self.manual_modify = _button(tr("修改已有选区"), owner.modify_manual)
+            self.manual_undo = _button(tr("撤销最后选区"), owner.undo_manual)
             for button in (self.manual_close, self.manual_modify, self.manual_undo):
                 edit.addWidget(button)
             groups.addWidget(edit_card)
             self.edit_card = edit_card
 
-        more_card, more_options = detail_group("更多检查方式", expanded=False)
+        more_card, more_options = detail_group(tr("更多检查方式"), expanded=False)
         self.more_card = more_card
         self.view_choice = QComboBox()
-        self.view_choice.setAccessibleName("更多检查方式")
+        self.view_choice.setAccessibleName(tr("更多检查方式"))
         for key, name in VIEWS.items():
             self.view_choice.addItem(name, key)
         self.view_choice.activated[int].connect(lambda index: owner.set_view(self.view_choice.itemData(index)))
         more_options.addWidget(self.view_choice)
-        self.recheck = _button("复查当前照片选区", owner.review_current_stitch)
+        self.recheck = _button(tr("复查当前照片选区"), owner.review_current_stitch)
         more_options.addWidget(self.recheck)
         groups.addWidget(more_card)
         groups.addStretch()
@@ -433,25 +536,25 @@ class MeteorInspector(QWidget):
     def refresh(self, owner, source, info, candidate):
         manual = owner.is_manual_selected
         if manual:
-            self.heading.setText(f"手工选区 #{owner.manual_index + 1}")
-            status, tone = ("原图已变化", "st_err") if owner.manual_selection_stale else ("手工选区", "st_ok")
+            self.heading.setText(tr("手工选区 #{v0}", v0=owner.manual_index + 1))
+            status, tone = (tr("原图已变化"), "st_err") if owner.manual_selection_stale else (tr("手工选区"), "st_ok")
         elif candidate:
             number = next((number for number, item in enumerate(info.get("candidates", []), 1)
                            if item.get("id") == owner.candidate_id), 0)
-            self.heading.setText(f"亮轨迹候选 #{number}")
+            self.heading.setText(tr("亮轨迹候选 #{number}", number=number))
             status, tone = _candidate_status(candidate)
         else:
-            self.heading.setText("当前照片" if source else "流星标记")
+            self.heading.setText(tr("当前照片") if source else tr("流星标记"))
             status, tone = _status(info, source)
         has_base = bool(owner.target_name or owner.valid_base)
         self.details.setVisible(has_base or self.review)
         if not has_base and not self.review:
-            self.heading.setText("流星标记")
+            self.heading.setText(tr("流星标记"))
         self.badge.setVisible(has_base or self.review)
         self.badge.setText(status)
         _shade(self.badge, tone)
         length = candidate.get("length_px")
-        self.length.setText(f"长度 {length:.0f} px" if isinstance(length, (int, float)) else "")
+        self.length.setText(tr("长度 {length:.0f} px", length=length) if isinstance(length, (int, float)) else "")
         notice = _text(candidate.get("hint")) or _text(candidate.get("classification_hint"))
         if not notice:
             notice = _text(candidate.get("reason"))
@@ -462,7 +565,7 @@ class MeteorInspector(QWidget):
             _text(candidate.get("alignment_error")), notice,
         ) if message]
         if info.get("crowded"):
-            details.append("候选较多，仅列出前 80 项，请逐个检查亮轨迹。")
+            details.append(tr("候选较多，仅列出前 80 项，请逐个检查亮轨迹。"))
         self.note.setText("\n".join(dict.fromkeys(details)))
         self.note.setVisible(bool(details))
         self.decision_bar.setVisible(bool(candidate) and not manual and not owner.generated_target)
@@ -489,6 +592,11 @@ class MeteorInspector(QWidget):
         self.more_card.setVisible(not owner.generated_target or bool(source.get("stitch_alignment")))
         self.recheck.setVisible(owner.generated_target and bool(info.get("stitch")))
         self.recheck.setEnabled(not (owner.busy or owner.working or owner.manual_draft))
+        if not self.review:
+            self.lists.setVisible(owner.generated_target)
+            self.lists.setEnabled(not (owner.busy or owner.working or owner.manual_draft))
+            if owner.generated_target:
+                self.lists.refresh(owner.sources, owner.photos, owner.radiant)
 
 
     def refresh_manual(self, owner):
@@ -497,13 +605,13 @@ class MeteorInspector(QWidget):
         self.manual_modify.setEnabled(ready and bool(owner.manual_polygons()) and not owner.manual_draft)
         self.manual_undo.setEnabled(ready and bool(owner.manual_polygons()) and not owner.manual_draft)
         if owner.manual_draft:
-            text = f"已放置 {len(owner.manual_draft)} 个顶点。至少 3 点可闭合，按 Esc 放弃。"
+            text = tr("已放置 {v0} 个顶点。至少 3 点可闭合，按 Esc 放弃。", v0=len(owner.manual_draft))
         elif owner.manual_status.get("reason"):
             text = owner.manual_status["reason"]
         elif ready:
-            text = "正常流程无需手动圈选。单击原图加点，拖动平移。"
+            text = tr("正常流程无需手动圈选。单击原图加点，拖动平移。")
         else:
-            text = "请在原图与选区视图等待当前照片加载。"
+            text = tr("请在原图与选区视图等待当前照片加载。")
         self.manual_hint.setText(text)
 
 
@@ -512,7 +620,7 @@ class MeteorPipelineDialog(QDialog):
 
     def __init__(self, owner, parent):
         super().__init__(parent)
-        self.setWindowTitle("流星处理 · 检查亮轨迹候选")
+        self.setWindowTitle(tr("流星处理 · 检查亮轨迹候选"))
         self.setModal(True)
         self.setMinimumSize(680, 500)
         self.resize(1080, 680)
@@ -522,12 +630,12 @@ class MeteorPipelineDialog(QDialog):
         outer.addLayout(body, 1)
         self.list_panel = frame("panel")
         items = _layout(self.list_panel, (9, 10, 9, 10), 6)
-        items.addWidget(label("照片与候选", "tileTitle"))
+        items.addWidget(label(tr("照片与候选"), "tileTitle"))
         self.counts = label(role="caption", wrap=True)
         items.addWidget(self.counts)
         self.tree = QTreeWidget()
         self.tree.setObjectName("meteorTree")
-        self.tree.setAccessibleName("照片与亮轨迹候选")
+        self.tree.setAccessibleName(tr("照片与亮轨迹候选"))
         self.tree.setHeaderHidden(True)
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.tree.setTextElideMode(Qt.ElideMiddle)
@@ -539,7 +647,7 @@ class MeteorPipelineDialog(QDialog):
         items.addWidget(self.tree, 1)
         batch = QHBoxLayout()
         batch.setSpacing(4)
-        for decision, text in (("accepted", "全部保留"), ("rejected", "全部排除")):
+        for decision, text in (("accepted", tr("全部保留")), ("rejected", tr("全部排除"))):
             action = owner.keep_all if decision == "accepted" else owner.reject_all
             button = _button(text, action)
             batch.addWidget(button, 1)
@@ -570,12 +678,12 @@ class MeteorPipelineDialog(QDialog):
         self.status = label(role="caption")
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         footer.addWidget(self.status, 1)
-        self.stop = _button("停止任务", owner.cancel_requested.emit)
+        self.stop = _button(tr("停止任务"), owner.cancel_requested.emit)
         self.stop.hide()
         footer.addWidget(self.stop)
-        self.retry = _button("重新标记与对齐", owner.start_detection, role="subtle")
+        self.retry = _button(tr("重新标记与对齐"), owner.start_detection, role="subtle")
         footer.addWidget(self.retry)
-        self.close_button = _button("返回流星处理", self.reject, role="subtle")
+        self.close_button = _button(tr("返回流星处理"), self.reject, role="subtle")
         footer.addWidget(self.close_button)
         outer.addLayout(footer)
         self._expanded = False
@@ -603,7 +711,7 @@ class MeteorPipelineDialog(QDialog):
                     info = _record(frames.get(source_id))
                     status, tone = _status(info, source)
                     name = PureWindowsPath(source.get("path", "")).name or source_id
-                    item = _StatusTreeItem(self.tree, f"{name} · {status}", (source_id, ""), tone)
+                    item = _StatusTreeItem(self.tree, f"{name} · {tr(status)}", (source_id, ""), tone)
                     item.setToolTip(0, "\n".join(filter(None, (
                         name, status, _text(info.get("error")), _text(info.get("alignment_error")),
                     ))))
@@ -613,17 +721,17 @@ class MeteorPipelineDialog(QDialog):
                         if not isinstance(candidate_id, str) or not candidate_id:
                             continue
                         state, tone = _candidate_status(candidate)
-                        label = f"手动流星 #{int(candidate_id[7:]) + 1}" if candidate_id.startswith("manual:") and candidate_id[7:].isascii() and candidate_id[7:].isdecimal() and len(candidate_id[7:]) < 8 else f"#{number}"
-                        child = _StatusTreeItem(item, f"{label} · {state}", (source_id, candidate_id), tone)
+                        label = tr("手动流星 #{v0}", v0=int(candidate_id[7:]) + 1) if candidate_id.startswith("manual:") and candidate_id[7:].isascii() and candidate_id[7:].isdecimal() and len(candidate_id[7:]) < 8 else f"#{number}"
+                        child = _StatusTreeItem(item, f"{label} · {tr(state)}", (source_id, candidate_id), tone)
                         detail = _text(candidate.get("alignment_error"))
-                        child.setToolTip(0, f"亮轨迹候选 #{number} · {state}" + (f"\n{detail}" if detail else ""))
+                        child.setToolTip(0, tr("亮轨迹候选 #{number} · {state}", number=number, state=state) + (f"\n{detail}" if detail else ""))
                         self._tree_items[source_id, candidate_id] = child
                     for index in range(manual_counts.get(source_id, 0)):
                         candidate_id = f"manual:{index}"
                         if (source_id, candidate_id) in self._tree_items:
                             continue
                         stale = source_id == stale_manual_source
-                        text = f"手工选区 #{index + 1}" + (" · 待重绘" if stale else "")
+                        text = tr("手工选区 #{v0}", v0=index + 1) + (tr(" · 待重绘") if stale else "")
                         child = _StatusTreeItem(item, text, (source_id, candidate_id), "st_err" if stale else "st_ok")
                         self._tree_items[source_id, candidate_id] = child
                     item.setExpanded(source_id in expanded or source_id == selected[0]
@@ -669,6 +777,9 @@ class MeteorPage(QWidget):
     parameters_requested = pyqtSignal(str, dict)
     preview_requested = pyqtSignal(str, str, str)
     alignment_requested = pyqtSignal()
+    stitch_selection_requested = pyqtSignal(str, str, bool)
+    frame_enabled_requested = pyqtSignal(str, bool)
+    radiant_requested = pyqtSignal(dict)
     stitch_review_requested = pyqtSignal(str, str)
     import_requested = pyqtSignal()
     navigate_requested = pyqtSignal(str)
@@ -686,8 +797,11 @@ class MeteorPage(QWidget):
         self.setMinimumWidth(0)
         self.target_name = ""
         self.generated_target = False
+        self._base_path = ""
         self._adopted_preview = None
         self.sources = {}
+        self.photos = {}
+        self.radiant = None
         self.frames = {}
         self.review = {}
         self.source_id = ""
@@ -702,6 +816,8 @@ class MeteorPage(QWidget):
         self._pending_kind = ""
         self._last_preview = None
         self._preview = (None, {})
+        self._shown_composite = None  # (preview key, image) last drawn, kept while a selection change renders
+        self._targets = (None, [])
         self._project_stamp = None
         self._composite_stamp = ()
         self._ha_effect_stamp = None
@@ -721,12 +837,15 @@ class MeteorPage(QWidget):
         modes, self.view_buttons = self.view_controls()
         toolbar.addWidget(modes)
         toolbar.addStretch()
-        self.sky_mask_button = QPushButton("导入天空遮罩…")
+        self.sky_mask_button = QPushButton(tr("导入天空遮罩…"))
         self.sky_mask_button.hide()
-        self.sky_retry_button = QPushButton("重试生成遮罩")
+        self.sky_retry_button = QPushButton(tr("重试生成遮罩"))
         self.sky_retry_button.hide()
+        self.sky_whole_button = QPushButton(tr("整幅图像作为天空"))
+        self.sky_import_button = QPushButton(tr("导入天空遮罩…（即将推出）"))
+        self.sky_import_button.setEnabled(False)  # shortcut: toolbar import already works; wire this one when it is promoted
         toolbar.addWidget(self.sky_mask_button)
-        self.import_button = _button("导入流星照片", self.import_requested.emit)
+        self.import_button = _button(tr("导入流星照片"), self.import_requested.emit)
         self.compact_action = _button("", self.primary_action, role="primary")
         set_action_height(self.compact_action)
         toolbar.addWidget(self.compact_action)
@@ -744,15 +863,17 @@ class MeteorPage(QWidget):
         mask_actions = QHBoxLayout(self.sky_actions)
         mask_actions.setContentsMargins(0, 0, 0, 0)
         mask_actions.addWidget(self.sky_retry_button)
+        mask_actions.addWidget(self.sky_whole_button)
+        mask_actions.addWidget(self.sky_import_button)
         mask_actions.addStretch()
         notices_box.addWidget(self.sky_actions)
         self.sky_actions.hide()
 
         self.base_update = frame("panel")
         notice = QHBoxLayout(self.base_update)
-        notice.addWidget(label("全景底图已更新", "caption"), 1)
-        self.keep_base_button = QPushButton("继续使用当前底图")
-        self.switch_base_button = QPushButton("切换到新版底图")
+        notice.addWidget(label(tr("全景底图已更新"), "caption"), 1)
+        self.keep_base_button = QPushButton(tr("继续使用当前底图"))
+        self.switch_base_button = QPushButton(tr("切换到新版底图"))
         notice.addWidget(self.keep_base_button)
         notice.addWidget(self.switch_base_button)
         notices_box.addWidget(self.base_update)
@@ -784,6 +905,8 @@ class MeteorPage(QWidget):
         self.dialog.finished.connect(self._closed)
         for canvas in (self.canvas, self.dialog.canvas):
             canvas.panorama_requested.connect(self.go_to_panorama)
+            canvas.image.remove_requested.connect(
+                lambda source_id, candidate_id: self.toggle_stitch_candidate(source_id, candidate_id, False))
         self.manual_dialog = ManualDialog(self, MeteorImageView())
         self.manual_dialog.apply_requested.connect(self.manual_apply_requested.emit)
         self.manual_dialog.finished.connect(lambda _: self._refresh())
@@ -889,11 +1012,11 @@ class MeteorPage(QWidget):
 
     def block_manual_draft(self):
         if self.manual_dialog.isVisible():
-            self.manual_dialog.set_error("请先应用或取消当前选区修改。")
+            self.manual_dialog.set_error(tr("请先应用或取消当前选区修改。"))
             return True
         if not self.manual_draft:
             return False
-        self.manual_draft_blocked.emit("请闭合当前手工选区，或按 Esc 放弃草稿。")
+        self.manual_draft_blocked.emit(tr("请闭合当前手工选区，或按 Esc 放弃草稿。"))
         return True
 
     def start_manual_edit(self, edit, modify):
@@ -967,6 +1090,7 @@ class MeteorPage(QWidget):
             self.toggle_canvas()
         self.target_name = ""
         self.generated_target = False
+        self._base_path = ""
         self.sources = {}
         self.inspector.reference_card.hide()
         self.reference_button.hide()
@@ -981,6 +1105,7 @@ class MeteorPage(QWidget):
         self._ha_effect_stamp = None
         self._last_preview = None
         self._preview = (None, {})
+        self._shown_composite = None
         self._task_message = ""
         self.working = False
         self._preview_timer.stop()
@@ -1025,24 +1150,31 @@ class MeteorPage(QWidget):
             selected = metadata["selected_reference"]
             if selected.get("flavor") == "desktop_stitch":
                 project_name = _text(project.get("name"))
-                name = f"{project_name} · 全景底图" if project_name else "本工程生成的全景"
+                name = tr("{project_name} · 全景底图", project_name=project_name) if project_name else tr("本工程生成的全景")
             from meteor_align.project import spherical_reference
             self.generated_target = spherical_reference(project)
             self.target_name = name
         except ProjectError:
             self.target_name = ""
         review = _record(metadata.get("meteor_review"))
-        self.sources = {
+        self.photos = {
             source["id"]: source for source in project.get("sources", [])
             if source.get("usage") in ("meteor", "both")
-            and source.get("meteor_enabled", source.get("enabled", True))
         }
+        self.sources = {
+            key: source for key, source in self.photos.items()
+            if source.get("meteor_enabled", source.get("enabled", True))
+        }
+        radiant = metadata.get("meteor_radiant")
+        self.radiant = radiant if radiant and radiant.get("base") == signature else None
         self.frames = _review_frames(review.get("frames"))
         if self.generated_target:
             self.frames = {key: _stitch_frame(src["stitch_alignment"])
                            for key, src in self.sources.items()
                            if isinstance(_record(src.get("stitch_alignment")).get("candidates"), list)}
-        self.review = review
+        # set_context supplies valid_base right after this. Dropping it in between would flip the preview
+        # key there and back, leaving the canvas on "loading" with no request for it.
+        self.review = {**({"valid_base": self.review["valid_base"]} if "valid_base" in self.review else {}), **review}
         if self.source_id not in self.sources or not self.source_id:
             self.source_id = next((key for key in self.sources if self.frames.get(key, {}).get("candidates")),
                                   next(iter(self.sources), ""))
@@ -1050,7 +1182,7 @@ class MeteorPage(QWidget):
         if self.manual_draft and (
                 self.source_id != self.manual_guard.get("source_id")
                 or self.manual_polygons() != self.manual_guard.get("polygons")):
-            self.manual_draft_blocked.emit("手工选区来源已变化。请按 Esc 放弃当前草稿后重试。")
+            self.manual_draft_blocked.emit(tr("手工选区来源已变化。请按 Esc 放弃当前草稿后重试。"))
         if self.candidate_id and not self._candidate and not self.is_manual_selected:
             self.candidate_id = ""
         if self.view != "source" and not self._view_available(self.view):
@@ -1059,6 +1191,7 @@ class MeteorPage(QWidget):
         # Full snapshots also arrive when a preview finishes. Refresh that preview
         # only when its actual selection, input frame, or common base changes.
         reference = _record(metadata.get("selected_reference"))
+        self._base_path = os.path.normcase(str(reference.get("image")))
         self.sky_mask_button.setVisible(self.generated_target)
         self.inspector.reference_card.setVisible(bool(self.target_name))
         self.reference_button.setVisible(bool(self.target_name))
@@ -1089,7 +1222,7 @@ class MeteorPage(QWidget):
         running = self.working or self.busy
         self.dialog.stop.setVisible(running)
         self.dialog.stop.setEnabled(self.busy and not stopping)
-        self.dialog.stop.setText("正在停止…" if stopping else "停止任务")
+        self.dialog.stop.setText(tr("正在停止…") if stopping else tr("停止任务"))
         self.dialog.close_button.setEnabled(not running)
         self.manual_dialog.apply_button.setEnabled(not running)
         status = message or self._task_message
@@ -1174,6 +1307,8 @@ class MeteorPage(QWidget):
                 if all_stitch_candidates_rejected(source):
                     continue
                 migration.append(source_id)
+            elif source_id not in self.frames and self._base_path == os.path.normcase(str(source.get("path"))):
+                continue  # the base frame itself needs no alignment
             elif source_id not in self.frames and source.get("stitch_alignment"):
                 missing.append(source_id)
             elif source.get("status") == "待处理" and source.get("error"):
@@ -1192,67 +1327,69 @@ class MeteorPage(QWidget):
         """Return the next action across all participating meteor photos."""
         pending, missing, failed, migration, kept = self.stitch_review_state()
         problems = []
-        for label, ids in (("待检测", missing), ("对齐失败", failed), ("换底图后无法复用定位", migration)):
+        for label, ids in ((tr("待检测"), missing), (tr("对齐失败"), failed), (tr("换底图后无法复用定位"), migration)):
             if ids:
-                names = "、".join(PureWindowsPath(self.sources[i].get("path") or i).name for i in ids)
-                problems.append(f"{label} {len(ids)} 张：{names}")
+                names = tr("、").join(PureWindowsPath(self.sources[i].get("path") or i).name for i in ids)
+                problems.append(tr("{label} {v1} 张：{names}", label=label, v1=len(ids), names=names))
         hint = " · ".join(problems)
         if pending:
             target = next((row for row in pending if row[0] == self.source_id), pending[0])
-            hint = " · ".join(filter(None, (f"整组剩余 {len(pending)} 条待确认", hint)))
-            return "检查下一条待确认", hint, lambda: self._check_stitch_candidate(*target)
+            hint = " · ".join(filter(None, (tr("整组剩余 {v0} 条待确认", v0=len(pending)), hint)))
+            return tr("检查下一条待确认"), hint, lambda: self._check_stitch_candidate(*target)
         if missing:
-            return "对齐星点并检测流星", hint, self.alignment_requested.emit
+            return tr("对齐星点并检测流星"), hint, self.alignment_requested.emit
         if failed:
-            return "重试失败照片", hint, self.alignment_requested.emit
+            return tr("重试失败照片"), hint, self.alignment_requested.emit
         if migration:
-            return "需处理旧底图定位", hint + " · 可切回原底图以保留原定位。", None
+            return tr("需处理旧底图定位"), hint + tr(" · 可切回原底图以保留原定位。"), None
         if not kept:
-            return "返回检查流星选区", "流星检查已完成 · 整组未保留流星，没有可导出的流星。", self._return_to_stitch_review
-        hint = f"流星检查已完成 · 已保留 {kept} 条"
+            return tr("返回检查流星选区"), tr("流星检查已完成 · 整组未保留流星，没有可导出的流星。"), self._return_to_stitch_review
+        hint = tr("流星检查已完成 · 已保留 {kept} 条", kept=kept)
         if self.view == "composite":
             image, record = self._preview
             if self.composite_mask_ready and not self.composite_mask_ready():
-                return "查看整组合成预览", hint, self._group_preview
+                return tr("查看整组合成预览"), hint, self._group_preview
             if self._last_preview == self._preview_key() and record.get("view") == self.view:
                 if record.get("state") == "completed" and image is not None and not image.isNull():
                     if record.get("occluded"):
-                        hint = " · ".join(filter(None, (hint, "完全被前景遮挡：" + "、".join(record["occluded"]))))
+                        hint = " · ".join(filter(None, (hint, tr("完全被前景遮挡：") + tr("、").join(record["occluded"]))))
                     if record.get("outside"):
-                        hint = " · ".join(filter(None, (hint, f"{len(record['outside'])} 条流星位于画布外，未参与合成")))
-                    return "前往检查与导出", hint, lambda: self.navigate("export")
+                        hint = " · ".join(filter(None, (hint, tr("{v0} 条流星位于画布外，未参与合成", v0=len(record['outside'])))))
+                    if record.get("in_base"):
+                        hint = " · ".join(filter(None, (hint, tr("底图本身原片上的 {v0} 条流星已在底图中，不重复合成。", v0=len(record['in_base'])))))
+                    return tr("前往检查与导出"), hint, lambda: self.navigate("export")
                 if record.get("state") in PREVIEW_TERMINALS:
-                    return "重试整组合成预览", record.get("message") or "预览未完成。", self._group_preview
-            return "正在生成整组合成预览…", hint, None
-        return "查看整组合成预览", hint, self._group_preview
+                    return tr("重试整组合成预览"), record.get("message") or tr("预览未完成。"), self._group_preview
+            return tr("正在生成整组合成预览…"), hint, None
+        return tr("查看整组合成预览"), hint, self._group_preview
 
     def action_state(self):
         if self.manual_draft:
-            return "开始自动标记与对齐", False, "请闭合当前选区，或按 Esc 放弃。"
+            return tr("开始自动标记与对齐"), False, tr("请闭合当前选区，或按 Esc 放弃。")
         if self.working:
-            name = "正在采用…" if self._pending_kind == "meteor_adopt" else "正在自动标记与对齐…"
+            name = tr("正在采用…") if self._pending_kind == "meteor_adopt" else tr("正在自动标记与对齐…")
             return name, False, self._task_message
         reason = _text(self.review.get("reason")) or _text(self.review.get("blocked_reason"))
         if self.generated_target or not self.valid_base:
             if not self.target_name:
                 return PANORAMA_LINK, not self.busy, PANORAMA_HINT
             if not self.sources:
-                return "导入流星照片", not self.busy, self.target_name
+                return tr("导入流星照片"), not self.busy, self.target_name
             if self.generated_target:
                 text, hint, action = self._stitch_step()
                 return text, not self.busy and action is not None, hint
-            return "对齐星点并检测流星", not self.busy, f"目标底图 · {self.target_name}"
+            return tr("对齐星点并检测流星"), not self.busy, tr("目标底图 · {v0}", v0=self.target_name)
         if self.review.get("status") == "applied":
-            return "检查与导出 →", not self.busy, ""
+            return tr("检查与导出 →"), not self.busy, ""
         if self.review.get("status") == "ready" and self.review.get("can_adopt"):
             if not self.dialog.isVisible():
-                return "检查亮轨迹候选", not self.busy, ""
-            return "采用保留候选", not self.busy, ""
+                return REVIEW_TEXT, not self.busy, ""
+            return tr("采用保留候选"), not self.busy, ""
         if self.review.get("status") == "ready" and any(
             info.get("candidates") for info in self.frames.values()
         ):
-            return "采用保留候选", False, reason or "保留至少一个可映射的候选。"
-        return ("重新标记与对齐" if self.frames else "开始自动标记与对齐",
+            return tr("采用保留候选"), False, reason or tr("保留至少一个可映射的候选。")
+        return (tr("重新标记与对齐") if self.frames else tr("开始自动标记与对齐"),
                 not self.busy and bool(self.review.get("can_detect")),
                 reason if self.frames or not self.review.get("can_detect") else "")
 
@@ -1291,7 +1428,7 @@ class MeteorPage(QWidget):
     def _start(self, kind, request):
         self._pending_kind = kind
         self.working = True
-        self._task_message = "正在采用保留候选…" if kind == "meteor_adopt" else "正在自动标记与对齐…"
+        self._task_message = tr("正在采用保留候选…") if kind == "meteor_adopt" else tr("正在自动标记与对齐…")
         if self._preview[1].get("state") == "loading":
             self._last_preview = None
         self.set_busy(self.busy, message=self._task_message)
@@ -1326,6 +1463,21 @@ class MeteorPage(QWidget):
 
     def confirm_base_adoption(self):
         highlight(self.inspector.action if self.inspector.action.isVisible() else self.compact_action)
+
+    def toggle_stitch_candidate(self, source_id, candidate_id, selected):
+        candidate = next((item for item in self.frames.get(source_id, {}).get("candidates", [])
+                          if item.get("id") == candidate_id), {})
+        if (selected and candidate_id.startswith("manual:") and candidate.get("status") != "accepted"
+                and not (self.busy or self.working)):
+            self._refresh()  # a hand-added meteor is confirmed in the review, after its preview
+            self._check_stitch_candidate(source_id, candidate_id)
+            return
+        self.stitch_selection_requested.emit(source_id, candidate_id, selected)
+        self._refresh()  # a refused change must not stay ticked
+
+    def toggle_frame(self, source_id, enabled):
+        self.frame_enabled_requested.emit(source_id, enabled)
+        self._refresh()
 
     def keep_candidate(self):
         self.decide("accepted")
@@ -1451,8 +1603,7 @@ class MeteorPage(QWidget):
                 decision = candidate.get(decision_key)
                 counts[decision if decision in counts else "pending"] += 1
         self.dialog.counts.setText(
-            f"{len(self.sources)} 张 · 候选 {sum(counts.values())}\n"
-            f"保留 {counts['accepted']} · 排除 {counts['rejected']} · 待定 {counts['pending']}",
+            tr("{v0} 张 · 候选 {v1}\n保留 {v2} · 排除 {v3} · 待定 {v4}", v0=len(self.sources), v1=sum(counts.values()), v2=counts['accepted'], v3=counts['rejected'], v4=counts['pending']),
         )
         for button in (self.dialog.accepted, self.dialog.rejected):
             button.setVisible(not self.generated_target)
@@ -1475,11 +1626,11 @@ class MeteorPage(QWidget):
         has_base = bool(self.target_name or self.valid_base)
         self.review_button.setVisible(has_base and (
             any(source.get("stitch_alignment") for source in self.sources.values())
-            if self.generated_target else text != "检查亮轨迹候选"))
+            if self.generated_target else text != REVIEW_TEXT))
         stale = not self.generated_target and self.review.get("status") == "stale"
         needs_base = compact and not self.valid_base and not self.target_name
         banner = (PANORAMA_HINT if needs_base else
-                  "底图或流星素材已变化，请重新标记与对齐。")
+                  tr("底图或流星素材已变化，请重新标记与对齐。"))
         self.banner_text.setText(banner if stale or needs_base else "")
         self.base_link.setVisible(needs_base)
         can_navigate = not (self.busy or self.working or self.manual_draft)
@@ -1502,7 +1653,7 @@ class MeteorPage(QWidget):
             return
         key = self._preview_key()
         if self._last_preview != key:
-            self._preview = (None, {
+            self._preview = self._loading_preview(key, {
                 "state": "loading", "source_id": self._preview_source_id, "candidate_id": self._preview_candidate_id,
                 "view": self.view,
             })
@@ -1535,6 +1686,14 @@ class MeteorPage(QWidget):
             stamp = (self._project_stamp, self._info, self.valid_base, self._composite_stamp)
         return self._preview_source_id, self._preview_candidate_id, self.view, stamp
 
+    def _loading_preview(self, key, record):
+        """The composite stays on screen while it renders, if only the selection has changed."""
+        if self._shown_composite is not None and self.generated_target and self.view == "composite":
+            shown, image, size = self._shown_composite
+            if shown[:3] == key[:3] and all(shown[3][i] == key[3][i] for i in (0, 3, 4)):  # base, mask, Hα
+                return image, dict(record, source_size=size)
+        return None, record
+
     def retry_preview(self):
         if not self.busy and not self.working:
             self._last_preview = None
@@ -1561,6 +1720,11 @@ class MeteorPage(QWidget):
         ):
             return
         self._last_preview = self._preview_key()
+        if record.get("state") == "loading":
+            image, record = self._loading_preview(self._last_preview, record)
+        elif (record.get("state") == "completed" and record.get("view") == "composite"
+              and image is not None and not image.isNull()):
+            self._shown_composite = (deepcopy(self._last_preview), image, record.get("source_size"))
         self._preview = (image, record)
         self._show_preview()
         self._refresh_actions()
@@ -1568,6 +1732,14 @@ class MeteorPage(QWidget):
     def show_adopted_preview(self, signature, image):
         self._adopted_preview = (signature, image)
         self._show_preview()
+
+    def _hover_targets(self, image, size, record):
+        hidden = {*(record.get("in_base") or ()), *(record.get("occluded") or ())}
+        rows = shown_meteors(self.sources, self.radiant, hidden)
+        key = (image.cacheKey(), tuple(size), rows)
+        if key != self._targets[0]:
+            self._targets = (key, hover_targets(self.sources, rows, list(size)))
+        return self._targets[1]
 
     def _show_preview(self):
         image, record = self._preview
@@ -1577,19 +1749,19 @@ class MeteorPage(QWidget):
         if self.generated_target and self.view == "composite":
             count = sum(candidate["status"] == "accepted" for frame in self.frames.values()
                         for candidate in frame["candidates"])
-            title = f"整组合成预览 · 已保留 {count} 条"
+            title = tr("整组合成预览 · 已保留 {count} 条", count=count)
         state = record.get("state")
         needs_base = not self.valid_base and not self.target_name
         if state in ("loading", "running"):
-            message = "正在读取预览…"
+            message = tr("正在读取预览…")
         elif state in PREVIEW_TERMINALS:
-            message = _text(record.get("message")) or "读取预览失败。"
+            message = _text(record.get("message")) or tr("读取预览失败。")
         elif needs_base:
             message = PANORAMA_HINT
         elif not self.sources:
-            message = "导入流星照片后，可开始自动标记与对齐。"
+            message = tr("导入流星照片后，可开始自动标记与对齐。")
         else:
-            message = "开始自动标记与对齐后，可在此查看照片与选区。"
+            message = tr("开始自动标记与对齐后，可在此查看照片与选区。")
         size = record.get("source_size")
         if not isinstance(size, (list, tuple)) or len(size) != 2 or not all(
             isinstance(value, (int, float)) and value > 0 for value in size
@@ -1604,17 +1776,22 @@ class MeteorPage(QWidget):
                            for index, polygon in enumerate(self.manual_polygons()) if f"manual:{index}" not in mapped)]
         if getattr(self, "_ha_thumbnail_image", None) is not None and not self.sources:
             image = self._ha_thumbnail_image
-            title = "已采用的 Hα 底图"
+            title = tr("已采用的 Hα 底图")
             size = (image.width(), image.height())
         elif self._adopted_preview and not self.sources:
             _, image = self._adopted_preview
-            title = "本工程生成的全景"
+            title = tr("本工程生成的全景")
             size = (image.width(), image.height())
+        composite = self.generated_target and self.view == "composite" and image is not None and not image.isNull()
+        targets = self._hover_targets(image, size, record) if composite and size else []
         for canvas in (self.canvas, self.dialog.canvas):
             render_key = (image.cacheKey() if image is not None else None, size, title, message)
             if getattr(canvas, "render_key", None) != render_key:
                 canvas.render_key = render_key
-                canvas.set_preview(image, size, title, message)
+                canvas.set_preview(image, size, title, message, composite and getattr(canvas, "composite", False))
+                canvas.composite = composite
+            canvas.image.set_targets(targets)
+            canvas.image.can_remove = not (self.busy or self.working)
             canvas.image.set_outlines(candidates, self.candidate_id)
             if canvas is self.canvas and self.view == "source" and self.manual_draft:
                 canvas.image.set_draft(self.manual_draft)

@@ -1,9 +1,11 @@
 """Manage relative mappings and the membership used by same-lens calibration."""
 
+from meteor_align.i18n import tr
 from copy import deepcopy
 
 from .calibration_actions import _check_current, capture, check_current
 from .preparation import PURPOSES, changed_purposes, role_changes
+from .project_copy import snapshot_copy
 from .session import ProjectError
 from ..backend.relative_tools import RelativeBackend, check_dependencies
 
@@ -17,7 +19,7 @@ def source_for(project, source_id):
     for source in project["sources"]:
         if source["id"] == source_id:
             return source
-    raise ProjectError("找不到所选素材。")
+    raise ProjectError(tr("找不到所选素材。"))
 
 
 def reference_for(project):
@@ -26,13 +28,13 @@ def reference_for(project):
     from ..backend.preparation import mapping
     selected = mapping(mapping(project.get("meteorcraft_ui")).get("selected_reference"))
     if selected.get("flavor") not in ("external", "desktop_stitch") or not reference or selected.get("image") != reference:
-        raise ProjectError("请先在流星处理页选择目标底图。")
+        raise ProjectError(tr("请先在流星处理页选择目标底图。"))
     try:
         current = signature(reference)
     except OSError as error:
-        raise ProjectError("共同底图无法读取，请重新选择。") from error
+        raise ProjectError(tr("共同底图无法读取，请重新选择。")) from error
     if selected.get("image_signature") != current:
-        raise ProjectError("共同底图已变化，请重新选择。")
+        raise ProjectError(tr("共同底图已变化，请重新选择。"))
     return reference
 
 
@@ -50,6 +52,10 @@ def apply(session, captured, project, signatures=None):
 
     chart = external_chart(project)
     chart_changed = chart is not None and chart != external_chart(captured[2])
+    def radiant(document):
+        return document.get("meteorcraft_ui", {}).get("meteor_radiant")
+
+    radiant_changed = radiant(project) != radiant(captured[2])
     groups_changed = project.get("groups") != captured[2].get("groups")
     changed_groups = set()
     for row in project["sources"]:
@@ -67,7 +73,7 @@ def apply(session, captured, project, signatures=None):
     with session._mutex:
         active = _check_current(session, captured)
         check_dependencies(session._backend, signatures or {})
-        if not (changes or groups_changed or chart_changed):
+        if not (changes or groups_changed or chart_changed or radiant_changed):
             return False
 
         def update(document):
@@ -81,6 +87,8 @@ def apply(session, captured, project, signatures=None):
                 metadata = document["meteorcraft_ui"]
                 result["meteorcraft_ui"] = {**metadata, "selected_reference": {
                     **metadata["selected_reference"], "external_chart": deepcopy(chart)}}
+            if radiant_changed:
+                result["meteorcraft_ui"] = {**result["meteorcraft_ui"], "meteor_radiant": deepcopy(radiant(project))}
             if groups_changed:
                 result["groups"] = deepcopy(project["groups"])
             journal = document.get("auto_attempts_v2")
@@ -98,6 +106,118 @@ def apply(session, captured, project, signatures=None):
             active.export_inspection = active.export_delivery = None
         active.changed()
         return True
+
+
+def set_candidate_selected(session, captured, source_id, candidate_id, selected):
+    """The user's own choice; later radiant runs leave it alone."""
+    project = snapshot_copy(captured[2])
+    source = source_for(project, source_id)
+    candidates = (source.get("stitch_alignment") or {}).get("candidates") or ()
+    candidate = next((item for item in candidates if item["id"] == candidate_id), None)
+    if candidate is None:
+        raise ProjectError(tr("轨迹已变化，请重新打开检查窗口。"))
+    if selected:  # the renderer cannot draw an outline that crosses a projection singularity
+        from meteor_align.stitch_meteor_layer import projected_regions
+        model = source["stitch_alignment"]
+        try:
+            projected_regions(candidate.get("outline", candidate["source"]), model, model["chart"]["size"])
+        except ValueError as error:
+            raise ProjectError(str(error)) from error
+    candidate.update(decision="accepted" if selected else "rejected", manual=True)
+    candidate.pop("auto", None)
+    with session.edit():
+        apply(session, captured, project, {row[0]: row for row in source.get("binding", [])[1:]})
+
+
+def _stored_radiant(project, record):
+    """The radiant record made on this base. A typed radiant, an antipode pick and ticks do not outlive it."""
+    stored = project["meteorcraft_ui"].get("meteor_radiant") or {}
+    if stored.get("base") == record["image_signature"]:
+        return stored
+    if stored.get("user") or stored.get("prefer") or stored.get("ticks"):
+        import logging
+        logging.getLogger(__name__).info("radiant: base changed, back to automatic (dropped user=%s prefer=%s ticks=%s)",
+                                         stored.get("user"), stored.get("prefer"), stored.get("ticks"))
+    return {}
+
+
+def _radiant_frames(session, project, record, identity, deps):
+    """(participating meteor sources, those among them aligned to this base); adds their files to `deps`."""
+    from meteor_align import stitch_meteor
+    backend = RelativeBackend(session._backend)
+    participating = [source for source in project["sources"] if session._backend.enabled(source, "meteor")]
+    aligned = []
+    for source in participating:
+        if not identity or not source.get("stitch_alignment") or source.get("status") == "待处理":
+            continue
+        try:
+            binding = backend.project.binding(source["path"], record["image"])
+        except (ValueError, OSError):
+            continue
+        if stitch_meteor.current_alignment(source, binding, identity):
+            aligned.append(source)
+            for signed in binding[1:]:
+                deps.setdefault(signed[0], signed)
+    return participating, aligned
+
+
+def _select_by_radiant(session, project, record, chart, identity, deps):
+    """Auto-select over every frame aligned to this base, not only the group just solved."""
+    from meteor_align import meteor_radiant, target_sky
+    participating, aligned = _radiant_frames(session, project, record, identity, deps)
+    try:
+        mask = target_sky.load_mask(project)
+    except (ValueError, KeyError, TypeError, OSError):
+        mask = None  # not generated yet: an unmeasured direction then shows both radiant and antipode
+    previous = _stored_radiant(project, record)
+    result = meteor_radiant.select(aligned, participating, chart, mask,
+                                   user=previous.get("user"), prefer=previous.get("prefer"),
+                                   ticks=previous.get("ticks"))
+    result["base"] = record["image_signature"]
+    project["meteorcraft_ui"]["meteor_radiant"] = result
+
+
+def set_radiant(session, captured, changes):
+    """Reselect with the user's radiant choice, without aligning again. Returns (project, deps) for apply.
+
+    `changes` replaces "user" (a typed [RA, Dec]; None returns to automatic) or "prefer" (the antipode pick).
+    """
+    from meteor_align import stitch_meteor
+    project = snapshot_copy(captured[2])
+    record = project["meteorcraft_ui"]["selected_reference"]
+    chart, _, geometry_deps = stitch_meteor.geometry(record)
+    identity = stitch_meteor.base_identity(record, chart, geometry_deps)
+    import logging
+    logging.getLogger(__name__).info("radiant: the user chose %s", changes)
+    stored = {**_stored_radiant(project, record), **changes, "base": record["image_signature"]}
+    if changes.get("user") and stored.get("ticks"):  # "select by this radiant" must not meet an old untick
+        from meteor_align.meteor_radiant import set_tick
+        stored["ticks"] = set_tick(stored["ticks"], changes["user"], None)
+    project["meteorcraft_ui"]["meteor_radiant"] = stored
+    deps = {signed[0]: signed for signed in (record["image_signature"], *geometry_deps)}
+    _select_by_radiant(session, project, record, chart, identity, deps)
+    return project, deps
+
+
+def set_radiant_tick(session, captured, index, ticked):
+    """Select or drop one listed radiant's members, without solving again."""
+    from meteor_align import meteor_radiant, stitch_meteor
+    project = snapshot_copy(captured[2])
+    record = project["meteorcraft_ui"]["selected_reference"]
+    stored = _stored_radiant(project, record)
+    if not 0 <= index < len(stored.get("radiants") or ()):
+        raise ProjectError(tr("轨迹已变化，请重新打开检查窗口。"))
+    chart, _, geometry_deps = stitch_meteor.geometry(record)
+    identity = stitch_meteor.base_identity(record, chart, geometry_deps)
+    deps = {signed[0]: signed for signed in (record["image_signature"], *geometry_deps)}
+    _, aligned = _radiant_frames(session, project, record, identity, deps)
+    row = stored["radiants"][index]
+    stored["ticks"] = meteor_radiant.set_tick(stored.get("ticks"), (row["ra_deg"], row["dec_deg"]), ticked)
+    meteor_radiant.apply_ticks(stored)
+    meteor_radiant.decide([(source["stitch_alignment"], item) for source in aligned
+                           for item in source["stitch_alignment"].get("candidates") or ()], stored, chart)
+    with session.edit():
+        apply(session, captured, project, deps)
 
 
 def group_edit(session, captured, group_id, values):
@@ -124,7 +244,7 @@ def _batch_material_changes(session, captured, source_ids, changes_for, affected
     with session._mutex:
         active = _check_current(session, captured)
         if ids - {row["id"] for row in active.loaded["sources"]}:
-            raise ProjectError("所选素材已变化，请重新选择。")
+            raise ProjectError(tr("所选素材已变化，请重新选择。"))
         updates = {}
         stale = set()
         for row in active.loaded["sources"]:
@@ -148,7 +268,7 @@ def _batch_material_changes(session, captured, source_ids, changes_for, affected
 def set_material_usages(session, captured, source_ids, usage):
     """Change the selected rows together using the single-material participation rules."""
     if usage not in (*PURPOSES, "both"):
-        raise ProjectError("无法识别素材用途。")
+        raise ProjectError(tr("无法识别素材用途。"))
     backend = session._backend
 
     def changes_for(row):
@@ -169,7 +289,7 @@ def set_material_usages(session, captured, source_ids, usage):
 
 def set_material_roles(session, captured, source_ids, role):
     if role not in ("sky", "mixed", "ground", "unclassified"):
-        raise ProjectError("无法识别素材分类。")
+        raise ProjectError(tr("无法识别素材分类。"))
     backend = session._backend
     return _batch_material_changes(session, captured, source_ids,
                                    lambda row: role_changes(row, role, backend.signature),
@@ -183,7 +303,7 @@ def manual_result(session, captured, source_id, binding, points, sizes):
     reference = reference_for(project)
     current = backend.project.binding(source["path"], reference)
     if current != binding:
-        raise ValueError("素材或底图已变化，请重新打开人工匹配。")
+        raise ValueError(tr("素材或底图已变化，请重新打开人工匹配。"))
     record = project.get("meteorcraft_ui", {}).get("selected_reference", {})
     if record.get("flavor") == "desktop_stitch" or record.get("external_chart"):
         from meteor_align.stitch_meteor import base_identity, current_alignment, geometry, manual_fit
@@ -193,7 +313,7 @@ def manual_result(session, captured, source_id, binding, points, sizes):
         previous = source.get("stitch_alignment", {})
         repair = bool(source.get("stitch_migration_error"))
         if repair and source.get("binding", [None, None])[1] != binding[1]:
-            raise ProjectError("原片已变化，无法直接沿用原片选区。")
+            raise ProjectError(tr("原片已变化，无法直接沿用原片选区。"))
         if source.get("relinked_review"):
             model["candidates"] = _restore_review(source, model, backend.project.signature)
         elif isinstance(previous.get("candidates"), list) and (repair or current_alignment(source, binding, identity)):
@@ -208,11 +328,11 @@ def manual_result(session, captured, source_id, binding, points, sizes):
                 if repair or np.isfinite(outline).all():
                     model["candidates"].append({**item, "target":outline.tolist() if np.isfinite(outline).all() else [],
                                                 "decision":item.get("decision","pending") if repair else "pending",
-                                                "local_status":"人工定位后待核对"})
+                                                "local_status":tr("人工定位后待核对")})
         backend.groups.invalidate(source)
         source.pop("stitch_migration_error", None)
         source.update(stitch_alignment=model, metrics=metrics, binding=binding,
-                      status="人工星点已核对", manual_points=dict(binding=binding, pairs=points),
+                      status=tr("人工星点已核对"), manual_points=dict(binding=binding, pairs=points),
                       calibration=dict(mode="stitch_manual"))
         model.update(geometry_signature=deps[0], base_identity=identity)
         return apply(session, captured, project, {row[0]: row for row in [*deps, *binding[1:]]})
@@ -221,6 +341,27 @@ def manual_result(session, captured, source_id, binding, points, sizes):
                   points=dict(binding=binding, pairs=points))
     backend.manual.apply_manual(project, source_id, result)
     return apply(session, captured, project, {row[0]: row for row in binding[1:]})
+
+
+def needs_seed(project, source):
+    """A spherical external base with no chart, and no anchored group that already places this frame relatively."""
+    from meteor_align.project import spherical_reference
+    record = project.get("meteorcraft_ui", {}).get("selected_reference") or {}
+    return bool(spherical_reference(project) and record.get("flavor") == "external" and not record.get("external_chart")
+                and not any(row["id"] == source.get("group_id") and row.get("anchor_id") for row in project.get("groups", [])))
+
+
+def seed_result(session, captured, source_id, binding, points, cancelled):
+    """The project holding a projection fitted from stars a person matched; the caller applies it."""
+    backend = RelativeBackend(session._backend)
+    project = deepcopy(captured[2])
+    source = source_for(project, source_id)
+    if backend.project.binding(source["path"], reference_for(project)) != binding:
+        raise ValueError(tr("素材或底图已变化，请重新打开人工匹配。"))
+    from meteor_align import external_panorama
+    record = project["meteorcraft_ui"]["selected_reference"]
+    record["external_chart"] = external_panorama.chart_from_pairs(source["path"], record, *points, cancelled)
+    return project, {row[0]: row for row in binding[1:]}
 
 
 def restore_automatic(session, captured, source_id):
@@ -238,7 +379,7 @@ def _restore_review(source, model, signature):
 
     saved = source["relinked_review"]
     if saved["signature"] != signature(source["path"]):
-        raise ValueError("重关联后的原照片已变化，请重新核对。")
+        raise ValueError(tr("重关联后的原照片已变化，请重新核对。"))
     rows = []
     for item in saved["candidates"]:
         polygon = item.get("outline", item["source"])
@@ -254,20 +395,37 @@ def _restore_review(source, model, signature):
             except ValueError:
                 decision = "pending"
         rows.append({**item, "target": points, "decision": decision,
-                     "local_status": "重关联后请核对落点" if points else "超出投影范围"})
+                     "local_status": tr("重关联后请核对落点") if points else tr("超出投影范围")})
     result = stitched_candidates({**model, "candidates": rows}, source.get("polygons", []))
     source.pop("relinked_review")
     return result
 
 
-def _detect_for_stitch(source, model, reference, cancelled, signature):
+def _inspect_kept(source, candidates):
+    """Candidates saved before trails were checked for smears and blinking are checked once, here."""
+    pending = [item for item in candidates if "smear" not in item and not item["id"].startswith("manual:")]
+    if not pending:
+        return
+    from meteor_align import meteor_filter
+    from meteor_align.detail_cache import read_pixels
+    from tifffile import TiffFileError
+    try:
+        raw = read_pixels(source["path"])
+    except (ValueError, OSError, TiffFileError):  # best effort: an unreadable photo must not stop alignment
+        return
+    for item in pending:
+        item.update(meteor_filter.inspect(raw, item.get("outline", item["source"])))
+
+
+def _detect_for_stitch(source, model, reference, cancelled, signature, fresh=None):
     from meteor_align import stitch_meteor
     from meteor_align.meteor_detect import covered_by_selection
     from .manual import check_selection_signature, stitched_candidates
 
     if source.get("relinked_review"):
         return _restore_review(source, model, signature)
-    fresh = stitch_meteor.locate_candidates(source["path"], model, reference, cancelled)
+    if fresh is None:
+        fresh = stitch_meteor.locate_candidates(source["path"], model, reference, cancelled)
     polygons = source.get("polygons")
     if not polygons:
         return fresh
@@ -281,6 +439,40 @@ def _detect_for_stitch(source, model, reference, cancelled, signature):
         covered_by_selection(item["source"], polygon) for polygon in polygons)] + manual
 
 
+def _parallel_alignments(sources, ids, record, backend, identity, cancelled, report):
+    """Align the remaining frames against the verified external chart in worker processes.
+
+    Mirrors the serial loop's skips so only frames that need a fresh solve are sent. Returns
+    {source id: (value, reason)}; empty when a pool is not worth starting or fails (then serial).
+    """
+    import logging
+    from meteor_align import parallel_align, performance, stitch_meteor
+    jobs = []
+    for source in sources:
+        if source["id"] not in ids or source.get("stitch_migration_error"):
+            continue
+        try:
+            binding = backend.project.binding(source["path"], record["image"])
+        except (ValueError, OSError):
+            continue
+        mode = source.get("calibration", {}).get("mode")
+        if (identity and mode in ("stitch_manual", "stitch_spherical")
+                and stitch_meteor.current_alignment(source, binding, identity)):
+            continue
+        jobs.append((source["id"], source["path"], record))
+    processes = performance.workers(parallel_align.JOB_BYTES, limit=len(jobs))
+    if processes < 2 or len(jobs) < 2:
+        return {}
+    message = lambda count: tr("并行定位流星照片 {v0}/{v1}", v0=count, v1=len(jobs))
+    report(message(0))
+    try:
+        return parallel_align.align(jobs, processes, lambda: stitch_meteor.check(cancelled),
+                                    lambda count: report(message(count), pooled=count))
+    except parallel_align.PoolFailed as error:
+        logging.getLogger(__name__).warning(tr("并行定位流星照片失败，改为逐帧定位：%s"), error)
+        return {}
+
+
 def solve(session, captured, group_id, cancelled, progress=None, *, processed_ids=None, counted=None):
     from meteor_align.project import spherical_reference
     project = deepcopy(captured[2])
@@ -289,7 +481,7 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
            if session._backend.enabled(source, "meteor")
            and (group_id is None or source.get("group_id", "ungrouped") == group_id)}
     if not ids:
-        raise ProjectError("当前范围没有启用流星用途的素材。")
+        raise ProjectError(tr("当前范围没有启用流星用途的素材。"))
     record = project.get("meteorcraft_ui", {}).get("selected_reference", {})
     # A group with an explicitly chosen anchor can still use the relative editing
     # tools before an absolute chart exists. The meteor page aligns all frames.
@@ -308,21 +500,38 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
         identity = stitch_meteor.base_identity(record, chart, geometry_deps) if chart else None
         deps = {sig[0]: sig for sig in [record["image_signature"], *geometry_deps]}
         prepared = None
+        aligned = None  # frames aligned in worker processes once the external chart is verified
         outcomes = []
-        def report(message, stage=0):
+        unfit = 0  # frames that could not place the panorama; each search costs minutes
+        def report(message, stage=0, pooled=0):
+            # pooled: frames already finished by worker processes, ahead of the outcome list
             if counted:
-                counted(message, 2 * len(outcomes) + stage, 2 * len(ids))
+                counted(message, 2 * (len(outcomes) + pooled) + stage, 2 * len(ids))
             elif progress:
                 progress(message)
 
-        report("准备流星照片")
-        for source in project["sources"]:
+        report(tr("准备流星照片"))
+        if external and chart is None:
+            found = external_panorama.camera_chart(
+                record, [row["path"] for row in project["sources"] if row["id"] in ids],
+                cancelled, report)
+            if found:
+                chart = record["external_chart"] = found
+                identity = stitch_meteor.base_identity(record, chart, geometry_deps)
+        if external and chart:
+            # only frames still to be solved need a lens; apply() saves the chart alone, so these are not stored
+            rows = [row for row in project["sources"] if row["id"] in ids]
+            record["camera_lenses"] = external_panorama.other_lenses(chart, [row["path"] for row in rows], [
+                row["path"] for row in rows if not (
+                    isinstance((row.get("stitch_alignment") or {}).get("candidates"), list)
+                    and row["stitch_alignment"].get("base_identity") == identity)], cancelled, report)
+        for position, source in enumerate(project["sources"]):
             if source["id"] not in ids:
                 continue
             stitch_meteor.check(cancelled)
             name = source["id"]
             if source.get("stitch_migration_error"):
-                outcomes.append((name, "待复查 · 请补选同名星"))
+                outcomes.append((name, tr("待复查 · 请补选同名星")))
                 continue
             try:
                 binding = backend.project.binding(source["path"], record["image"])
@@ -331,20 +540,20 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                 source.update(status="待处理", error=str(error))
                 if processed_ids is not None:
                     processed_ids.append(name)
-                outcomes.append((name, "待处理 · " + str(error)))
+                outcomes.append((name, tr("待处理 · ") + str(error)))
                 continue
             for signed in binding[1:]:
                 if deps.setdefault(signed[0], signed) != signed:
-                    raise InterruptedError("星点对齐期间输入发生变化，请重新计算。")
+                    raise InterruptedError(tr("星点对齐期间输入发生变化，请重新计算。"))
             mode = source.get("calibration", {}).get("mode")
             if (identity and mode in ("stitch_manual", "stitch_spherical")
                     and stitch_meteor.current_alignment(source, binding, identity)):
-                label = "人工" if mode == "stitch_manual" else "自动"
+                label = tr("人工") if mode == "stitch_manual" else tr("自动")
                 model = source["stitch_alignment"]
                 if not isinstance(model.get("candidates"), list):
                     if processed_ids is not None:
                         processed_ids.append(name)
-                    report(f"核对轨迹候选 · {name}", 1)
+                    report(tr("核对轨迹候选 · {name}", name=name), 1)
                     try:
                         model["candidates"] = _detect_for_stitch(source, model, record["image"], cancelled,
                                                                 backend.project.signature)
@@ -352,40 +561,68 @@ def solve(session, captured, group_id, cancelled, progress=None, *, processed_id
                         raise
                     except (ValueError, OSError) as error:
                         source.update(status="待处理", error=str(error))
-                        outcomes.append((name, "待处理 · " + str(error)))
+                        outcomes.append((name, tr("待处理 · ") + str(error)))
                         continue
                     source.pop("error", None)
-                    source["status"] = "人工星点已核对" if mode == "stitch_manual" else "星点已核对"
-                outcomes.append((name, f"保留已核对的{label}球面定位"))
+                    source["status"] = tr("人工星点已核对") if mode == "stitch_manual" else tr("星点已核对")
+                else:
+                    _inspect_kept(source, model["candidates"])
+                outcomes.append((name, tr("保留已核对的{label}球面定位", label=label)))
                 continue
             if processed_ids is not None:
                 processed_ids.append(name)
             if not external and prepared is None:
                 prepared = stitch_meteor.prepare(record, cancelled, report)
-            report(f"与外部全景核对星场 · {name}" if external else f"按拼接几何定位 · {name}")
+            if external and aligned is None and external_panorama.verified_chart(record):
+                aligned = _parallel_alignments(project["sources"][position:], ids, record, backend, identity,
+                                               cancelled, report)
+            report(tr("与外部全景核对星场 · {name}", name=name) if external else tr("按拼接几何定位 · {name}", name=name))
             try:
+                previous, previous_binding = source.get("stitch_alignment"), source.get("binding")
                 backend.groups.invalidate(source)
-                if external:
+                fresh = None
+                if external and name in (aligned or {}):
+                    value, reason = aligned[name]
+                    if value is None:
+                        raise ValueError(reason)
+                    model, metrics, fresh = value  # aligned against the chart already on the record
+                elif external:
+                    if unfit >= 3 and not external_panorama.verified_chart(record):
+                        raise ValueError(tr("已有 3 张照片无法在这张外部全景上定位投影，本张已跳过。"))
                     model, metrics, chart = external_panorama.solve(source["path"], record, cancelled, report)
                     record["external_chart"] = chart
                     identity = stitch_meteor.base_identity(record, chart, geometry_deps)
                 else:
                     model, metrics = stitch_meteor.solve(source["path"], prepared, cancelled)
-                report(f"核对轨迹候选 · {name}", 1)
+                report(tr("核对轨迹候选 · {name}", name=name), 1)
                 model["candidates"] = _detect_for_stitch(source, model, record["image"], cancelled,
-                                                        backend.project.signature)
+                                                        backend.project.signature, fresh)
+                from meteor_align.meteor_radiant import carry_decisions
+                carry_decisions(previous, previous_binding, model, binding)
                 model.update(geometry_signature=geometry_deps[0], base_identity=identity)
                 source.update(stitch_alignment=model, metrics=metrics, binding=binding,
-                              calibration=dict(mode="stitch_spherical"), status="星点已核对")
-                outcomes.append((name, f"{metrics['holdout_stars']} 颗留出星，P95 {metrics['holdout_p95_px']:.2f} px"))
+                              calibration=dict(mode="stitch_spherical"), status=tr("星点已核对"))
+                outcomes.append((name, tr("{v0} 颗留出星，P95 {v1:.2f} px", v0=metrics['holdout_stars'], v1=metrics['holdout_p95_px'])))
             except InterruptedError:
                 raise
             except (ValueError, OSError) as error:
                 backend.groups.invalidate(source)
+                if external and isinstance(error, external_panorama.NoProjection):
+                    unfit += 1
+                if stitch_meteor.is_base_frame(source, record):  # its trails are already in the base
+                    source.pop("error", None)
+                    outcomes.append((name, tr("即底图本身 · 无需对齐")))
+                    continue
                 source.update(status="待处理", error=str(error))
-                outcomes.append((name, "待处理 · " + str(error)))
+                outcomes.append((name, tr("待处理 · ") + str(error)))
         stitch_meteor.check(cancelled)
-        report("照片检查完成")
+        report(tr("计算流星辐射点"))
+        _select_by_radiant(session, project, record, chart, identity, deps)
+        report(tr("照片检查完成"))
+        import logging
+        log = logging.getLogger(__name__)
+        for name, outcome in outcomes:  # one line per frame: aligned (holdout stars, P95), kept, or the reason
+            log.info("align %s: %s", name, outcome)
         return project, deps, outcomes
     return RelativeBackend(session._backend).solve(project, ids, cancelled, progress)
 
@@ -398,11 +635,11 @@ def preview(session, captured, source_id, mode, cancelled, progress=None):
     elif mode in ("overlay", "selection"):
         sources = [source_for(project, source_id)]
         if mode == "selection" and not sources[0].get("polygons"):
-            raise ProjectError("当前素材没有手工选区。")
+            raise ProjectError(tr("当前素材没有手工选区。"))
     else:
-        raise ProjectError("无法识别相对预览方式。")
+        raise ProjectError(tr("无法识别相对预览方式。"))
     if not sources:
-        raise ProjectError("没有启用流星用途且带手工选区的素材。")
+        raise ProjectError(tr("没有启用流星用途且带手工选区的素材。"))
     return RelativeBackend(session._backend).preview(project, sources, mode, cancelled, progress)
 
 
@@ -413,7 +650,7 @@ def inspect(session, captured, cancelled, progress=None):
     rows = [source for source in project["sources"]
             if session._backend.enabled(source, "meteor") and source.get("polygons")]
     if not rows:
-        raise ProjectError("没有启用流星用途且带手工选区的素材。请先在流星处理页圈选。")
+        raise ProjectError(tr("没有启用流星用途且带手工选区的素材。请先在流星处理页圈选。"))
     return backend.inspect(project, rows, cancelled, progress)
 
 

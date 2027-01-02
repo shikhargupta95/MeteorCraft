@@ -20,6 +20,20 @@ def digest(path):
     return h.hexdigest()
 
 
+def release_label(manifest):
+    """The installer's display name and product-ID key: 1.3.0, 1.3.0-beta1 or 1.3.0-rc2."""
+    version = manifest["version"]
+    kinds = [kind for kind in ("beta", "rc") if manifest.get(kind) is not None]
+    if len(kinds) > 1:
+        raise ValueError("A build is either a beta or a release candidate, not both")
+    if not kinds:
+        return version
+    number = manifest[kinds[0]]
+    if not (isinstance(number, int) and not isinstance(number, bool) and 1 <= number <= 999):
+        raise ValueError(f"Unexpected {kinds[0]} number")
+    return f"{version}-{kinds[0]}{number}"
+
+
 def guid(key):
     return "{" + str(uuid.uuid5(uuid.NAMESPACE_URL, "MeteorCraft/windows-x64/user/" + key)).upper() + "}"
 
@@ -60,8 +74,9 @@ def build(freeze, output):
             or not application.is_file()
             or f'__version__ = "{version}"' not in application.read_text("utf8").splitlines()):
         raise ValueError("Unexpected release version")
+    label = release_label(manifest)  # MSI compares only the numeric version; a beta or rc gets its own product ID
     output.parent.mkdir(parents=True, exist_ok=True)
-    db = msilib.init_database(str(output), schema, "MeteorCraft "+version, guid(version), version, "MeteorCraft")
+    db = msilib.init_database(str(output), schema, "MeteorCraft "+label, guid(label), version, "MeteorCraft")
     info = db.GetSummaryInformation(20)
     info.SetProperty(msilib.PID_WORDCOUNT,10)   # Compressed, non-elevated install
     info.SetProperty(msilib.PID_TEMPLATE,"x64;1033")
@@ -73,7 +88,7 @@ def build(freeze, output):
     rows("Property", [("UpgradeCode",guid("family")),("ARPNOMODIFY","1"),("DefaultUIFont","AppFont"),
                       ("ARPPRODUCTICON",icon_name)])
     rows("Property", [("SecureCustomProperties", "OLDERPRODUCTS;NEWERPRODUCTS")])
-    rows("Upgrade", [(guid("family"), None, version, None, 1, None, "OLDERPRODUCTS"),
+    rows("Upgrade", [(guid("family"), None, version, None, 1 | 512, None, "OLDERPRODUCTS"),  # 512: same version replaces (beta/rc to rc, rc to final)
                      (guid("family"), version, None, None, 2, None, "NEWERPRODUCTS")])
     rows("LaunchCondition", [("Installed OR NOT NEWERPRODUCTS", "A newer MeteorCraft version is already installed.")])
     rows("LaunchCondition",[("NOT ALLUSERS AND VersionNT64", "Use a per-user installation on 64-bit Windows.")])
@@ -81,7 +96,7 @@ def build(freeze, output):
     rows("Directory",[("TARGETDIR",None,"SourceDir"),("LocalAppDataFolder","TARGETDIR","."),
                       ("ProgramsDir","LocalAppDataFolder","Programs"),("INSTALLDIR","ProgramsDir","METEOR~1|MeteorCraft"),
                       ("ProgramMenuFolder","TARGETDIR","."),("DesktopFolder","TARGETDIR",".")])
-    rows("Feature",[("Application",None,"MeteorCraft "+version,"Panorama and meteor desktop application",1,1,"INSTALLDIR",0)])
+    rows("Feature",[("Application",None,"MeteorCraft "+label,"Panorama and meteor desktop application",1,1,"INSTALLDIR",0)])
     association = "ProjectAssociation"
     # Per-user 64-bit component with an HKCU registry key path.
     rows("Component", [(association, guid("project-association"), "INSTALLDIR", 256 | 4, None, "ProjectType")])
@@ -99,9 +114,9 @@ def build(freeze, output):
                                     for action, condition, position in sequence.InstallExecuteSequence])
     rows("InstallUISequence",[("FindRelatedProducts",None,200),("LaunchConditions",None,300),("CostInitialize",None,800),("FileCost",None,900),("CostFinalize",None,1000),
                               ("Welcome","NOT Installed",1100),("ExecuteAction",None,1300)])
-    dialog = msilib.Dialog(db,"Welcome",50,50,305,104,3,f"MeteorCraft {version} Setup","Install","Install","Cancel")
+    dialog = msilib.Dialog(db,"Welcome",50,50,305,104,3,f"MeteorCraft {label} Setup","Install","Install","Cancel")
     dialog.text("Description",12,14,280,46,3,
-                f"Install MeteorCraft {version} (64-bit) for this Windows user. Setup creates Start menu and Desktop shortcuts.")
+                f"Install MeteorCraft {label} (64-bit) for this Windows user. Setup creates Start menu and Desktop shortcuts.")
     dialog.pushbutton("Install",155,70,65,20,3,"Install","Cancel").event("EndDialog","Return")
     dialog.pushbutton("Cancel",226,70,65,20,3,"Cancel","Install").event("EndDialog","Exit")
     directories = {payload:"INSTALLDIR"}
@@ -144,7 +159,7 @@ def build(freeze, output):
             cabinet.append((str(path),ident))
             batch_bytes += size
         store_cabinet(Path(scratch),len(files))
-    shortcuts = [("StartMeteorCraft", "ProgramMenuFolder", f"METEOR~1|MeteorCraft {version}"),
+    shortcuts = [("StartMeteorCraft", "ProgramMenuFolder", f"METEOR~1|MeteorCraft {label}"),
                  ("DesktopMeteorCraft", "DesktopFolder", "METEOR~2|MeteorCraft")]
     rows("Shortcut", [(shortcut, folder, name, components["INSTALLDIR"], "[INSTALLDIR]MeteorCraft.exe",
                        None, None, None, icon_name, 0, 1, "INSTALLDIR")

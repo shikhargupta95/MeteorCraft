@@ -1,5 +1,7 @@
 """Background work for the fixed-canvas Hα workspace."""
 
+from meteor_align.i18n import tr
+import logging
 from pathlib import Path
 from threading import Event
 
@@ -9,6 +11,9 @@ from PyQt5.QtCore import QObject, QRunnable, QThread, pyqtSignal
 from ..application.ha import project_signature
 from ..backend.ha_output import (_composition_options, _sampling_model, check_source, compose,
                                  export_layers, file_signature, resolve_base)
+
+
+log = logging.getLogger(__name__)
 
 
 class HaJob(QThread):
@@ -34,23 +39,25 @@ class HaJob(QThread):
         except InterruptedError:
             self.cancel.set()
         except Exception as error:
+            log.warning("Hα job failed", exc_info=True)
             self.error = str(error) or type(error).__name__
         finally:
             scratch_directory.reset(token)
 
 
-class _LiveResult(QObject):
+class LiveResult(QObject):
+    """Long-lived signal relay owned by the UI thread; a pool-thread QRunnable must never own a QObject."""
     finished = pyqtSignal(object, object, str)
 
 
 class LivePreview(QRunnable):
     """A replaceable render that leaves the active slider gesture interactive."""
-    def __init__(self, operation, files_dir):
+    def __init__(self, operation, files_dir, result):
         super().__init__()
         self.operation = operation
         self.files_dir = files_dir
         self.cancel = Event()
-        self.result = _LiveResult()
+        self.result = result
 
     def run(self):
         from meteor_align.ha_image import scratch_directory
@@ -61,6 +68,7 @@ class LivePreview(QRunnable):
         except InterruptedError:
             self.result.finished.emit(self.cancel, None, "")
         except Exception as error:
+            log.warning("Hα live preview failed", exc_info=True)
             self.result.finished.emit(self.cancel, None, str(error) or type(error).__name__)
         finally:
             scratch_directory.reset(token)
@@ -77,7 +85,7 @@ def register_layers(base_path, record, layers, cancelled, report, *, expected_ba
 
     def check_base():
         if signature is None or file_signature(base_path) != signature:
-            raise ValueError("配准期间固定底图已变化，请重新选择底图后再处理。")
+            raise ValueError(tr("配准期间固定底图已变化，请重新选择底图后再处理。"))
 
     check_base()
     from meteor_align import ha_panorama
@@ -91,14 +99,14 @@ def register_layers(base_path, record, layers, cancelled, report, *, expected_ba
             break
         check_base()
         source = layer["path"]
-        report(f"正在处理 {Path(source).name}（{len(updates) + 1}/{len(layers)}）", len(updates), len(layers))
+        report(tr("正在处理 {v0}（{v1}/{v2}）", v0=Path(source).name, v1=len(updates) + 1, v2=len(layers)), len(updates), len(layers))
         update = {"path": source, "model": None, "coverage": None, "metrics": None,
                   "output": None, "export_error": ""}
         try:
             check_source(layer)
             if layer["mode"] == "identity":
                 if ha_image.ha_size(source) != size:
-                    raise ValueError("已配准素材的像素尺寸必须与固定底图完全一致。")
+                    raise ValueError(tr("已配准素材的像素尺寸必须与固定底图完全一致。"))
                 model, metrics = {"kind": "identity"}, {}
             elif panorama:
                 model, metrics, seeds = ha_panorama.coarse(panorama, layer, layer.get("pairs") or None)
@@ -108,7 +116,7 @@ def register_layers(base_path, record, layers, cancelled, report, *, expected_ba
                     with sampling(recipe, cancelled) as sampler:
                         pixels = sampler.views()["composite"]
                     provisional((pixels, size, source))
-                report("正在从原片复核独立星点 · " + Path(source).name, len(updates), len(layers))
+                report(tr("正在从原片复核独立星点 · ") + Path(source).name, len(updates), len(layers))
                 if model["kind"] != "local_warp":
                     try:
                         model, metrics = ha_panorama.refine(panorama, layer, model, seeds)
@@ -131,7 +139,7 @@ def register_layers(base_path, record, layers, cancelled, report, *, expected_ba
             coverage = ha_image.coverage_info(base_path, source, None if layer["mode"] == "identity" else model,
                                               inverse_map=ha_registration.inverse_map, cancelled=cancelled, canvas_size=size)
             if not coverage.get("ratio"):
-                raise ValueError("配准结果在底图内没有有效覆盖。")
+                raise ValueError(tr("配准结果在底图内没有有效覆盖。"))
             coverage.update(center=list(coverage["center"]), bbox=list(coverage["bbox"]))
             check_source(layer)
             update.update(model=model, metrics=metrics, coverage=coverage, status="ready", error="")
@@ -140,6 +148,7 @@ def register_layers(base_path, record, layers, cancelled, report, *, expected_ba
         except Exception as error:
             if cancelled():
                 break
+            log.warning("Hα layer %s failed to register", layer.get("path"), exc_info=True)
             update.update(status="failed", error=str(error) or type(error).__name__)
         check_base()
         updates.append(update)
@@ -224,7 +233,7 @@ def adopt_effect(base_path, layers, settings, record, binding, files_dir, draft,
 
     folder = Path(files_dir) / "ha-adopted"
     if folder.resolve() != folder:
-        raise ValueError("工程 Hα 目录不可用。")
+        raise ValueError(tr("工程 Hα 目录不可用。"))
     folder.mkdir(exist_ok=True)
     for layer in layers:
         check_source(layer)
@@ -284,7 +293,7 @@ def render_preview(base_path, layers, settings, cancelled, *, record=None, small
         for path, bytes_, mtime in (record["image_signature"], geometry["pto"], *geometry["sources"]):
             base_inputs[path] = [bytes_, mtime]
     if not signatures_current(base_inputs.items()):
-        raise ValueError("固定底图已变化，请重新选择。")
+        raise ValueError(tr("固定底图已变化，请重新选择。"))
     size = ha_image.base_size(base_path)
     if small_only and size[0] * size[1] > 8_000_000:
         return ()
@@ -315,7 +324,7 @@ def render_preview(base_path, layers, settings, cancelled, *, record=None, small
     else:
         images = {"base": ha_image.preview_composite(base_path, [], max_size=1600, cancelled=cancelled, view="base")}
     if not signatures_current(base_inputs.items()) or not signatures_current(layer_inputs.items()):
-        raise ValueError("生成预览期间有文件发生变化，请更新预览。")
+        raise ValueError(tr("生成预览期间有文件发生变化，请更新预览。"))
     result = images, size, tuple(base_inputs.items()), tuple({**layer_inputs, **base_inputs}.items())
     if record and want_detail and active:
         from meteor_align.ha_panorama import DetailSource

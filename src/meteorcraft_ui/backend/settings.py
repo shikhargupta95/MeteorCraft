@@ -1,5 +1,6 @@
 """Expose the verified backend's runtime settings and confirmed cleanup."""
 
+from meteor_align.i18n import tr
 from pathlib import Path
 
 from .. import __version__
@@ -9,9 +10,10 @@ from .project import ProjectBackend
 class SettingsBackend:
     def __init__(self, backend_root: Path | str):
         backend = ProjectBackend(backend_root)
-        modules = backend._verified_imports(("storage", "performance"))
+        modules = backend._verified_imports(("storage", "performance", "cores"))
         self.storage = modules["storage"]
         self.performance = modules["performance"]
+        self.processor = modules["cores"]
 
     def _describe(self, value):
         return {**{key: value[key] for key in self.storage.EDITABLE_SETTINGS},
@@ -19,29 +21,33 @@ class SettingsBackend:
                 "settings_dir": str(self.storage.settings_home()),
                 "cache_limit_bytes": self.storage.PROJECT_CACHE_LIMIT,
                 "cache_limit_mib": self.storage.DEFAULT_CACHE_MB,
-                "effective_workers": self.performance.workers(), "busy": self.storage.is_busy()}
+                "effective_workers": self.performance.workers(), "cores": self.performance.machine_limits()[0],
+                "star_choices": self.performance.star_choices(), "busy": self.storage.is_busy(),
+                "mixed_cores": self.processor.layout() is not None}
 
     def load(self):
         return self._describe(self.storage.config())
 
     def save(self, patch):
         if not isinstance(patch, dict) or set(patch) - self.storage.EDITABLE_SETTINGS:
-            raise ValueError("无法识别或修改该设置。")
-        return self._describe(self.storage.save_config(patch))
+            raise ValueError(tr("无法识别或修改该设置。"))
+        saved = self.storage.save_config(patch)
+        if "core_use" in patch:
+            self.processor.pin_app()
+        return self._describe(saved)
 
     def diagnostic_log(self, destination):
         if Path(destination).resolve().is_relative_to(self.storage.logs_dir()):
-            raise ValueError("请选择软件日志目录之外的保存位置。")
+            raise ValueError(tr("请选择软件日志目录之外的保存位置。"))
         body = self.storage.recent_software_log()
         return (
-            f"MeteorCraft {__version__} 软件诊断日志\n"
-            "仅含近期软件运行记录，不包含工程文件或照片。错误信息可能含本地路径，请在分享前检查。\n\n"
-            + (body or "暂无可导出的软件运行记录。\n")
+            tr("MeteorCraft {__version__} 软件诊断日志\n仅含近期软件运行记录，不包含工程文件或照片。错误信息可能含本地路径，请在分享前检查。\n\n", __version__=__version__)
+            + (body or tr("暂无可导出的软件运行记录。\n"))
         )
 
     def _validate_kind(self, kind):
         if kind not in self.storage.CACHE_FOLDERS:
-            raise ValueError("无法识别存储类型。")
+            raise ValueError(tr("无法识别存储类型。"))
 
     def usage(self, kind):
         self._validate_kind(kind)

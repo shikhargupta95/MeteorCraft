@@ -1,4 +1,5 @@
 """Run the desktop panorama preview with the project's current base photos."""
+from meteor_align.i18n import tr
 from base64 import b64decode, b64encode
 from contextlib import ExitStack
 from hashlib import sha256
@@ -16,7 +17,7 @@ from .stitch_export import StitchExportWorker
 
 
 # Approximate workflow completion; counted stages advance with actual work units.
-_PREVIEW_STAGES = (
+_PREVIEW_STAGES = (  # i18n: keep (prefixes of the backend progress messages; matched in both languages, never shown)
     ("建立 Hugin", 2, 2), ("匹配同名点并求解", 3, 3),
     ("读取原片缩略亮度", 3, 4), ("提取匹配缩略图特征", 4, 12), ("快速缩略图匹配", 12, 25),
     ("原片精配", 25, 37), ("补搜弱连接", 37, 42),
@@ -34,7 +35,7 @@ _PREVIEW_STAGES = (
 
 def _preview_percent(message, previous):
     for prefix, start, end in _PREVIEW_STAGES:
-        if message.startswith(prefix):
+        if message.startswith((prefix, tr(prefix))):
             fraction = re.search(r"(\d+)/(\d+)", message)
             if fraction and int(fraction[2]):
                 start += (end - start) * min(int(fraction[1]), int(fraction[2])) // int(fraction[2])
@@ -111,6 +112,7 @@ class StitchWorker(QtCore.QThread):
         self.cancelled = Event()
         self.alignment = alignment
         self.rotation = 0.
+        self.hold_focal = False
         self.reused_alignment = False
         self.preview_seams = None
         self.replay_geometry = None
@@ -121,6 +123,7 @@ class StitchWorker(QtCore.QThread):
         self.preview_tiff = None
         self.chosen = ""
         self.composition = self.native_size = None
+        self.colour_outliers = None
         self.error = ""
 
     def run(self):
@@ -146,7 +149,7 @@ class StitchWorker(QtCore.QThread):
                                 _validate_alignment(previous, tuple(path.resolve() for path in self.paths))
                             except (ValueError, KeyError, IndexError):
                                 previous = None
-                                self.progress.emit("已保存的相机解无效，正在重新匹配原片")
+                                self.progress.emit(tr("已保存的相机解无效，正在重新匹配原片"))
                         work = root / "render"
                         work.mkdir()
                         from meteor_align.preview_seams import PreviewSeams
@@ -159,7 +162,7 @@ class StitchWorker(QtCore.QThread):
                             self.preview_tiff = tiff.read_bytes()
                             self.image = QtGui.QImage(str(image))
                             if self.image.isNull():
-                                raise ValueError("无法读取重建的底图预览。")
+                                raise ValueError(tr("无法读取重建的底图预览。"))
                             self.chosen = self.projection
                             self.reused_alignment = True
                             return
@@ -167,18 +170,19 @@ class StitchWorker(QtCore.QThread):
                                                 self.progress.emit, self.cancelled.is_set,
                                                 alignment=previous, rotation=self.rotation,
                                                 on_composition_frame=self.publish_frame,
-                                                preview_seams=self.preview_seams)
+                                                preview_seams=self.preview_seams, hold_focal=self.hold_focal)
                         if self.cancelled.is_set():
                             return
                         self.image = QtGui.QImage(str(result["image"]))
                         if self.image.isNull():
-                            raise ValueError("无法读取生成的预览。")
+                            raise ValueError(tr("无法读取生成的预览。"))
                         display_space = QtGui.QColorSpace(QtGui.QColorSpace.SRgb)
                         if self.image.colorSpace().isValid() and self.image.colorSpace() != display_space:
                             self.image = self.image.convertedToColorSpace(display_space)
                         self.source_profile_name = result.get('source_profile_name')
                         self.preview_tiff = Path(result["tiff"]).read_bytes()
                         self.chosen = result["projection"]
+                        self.colour_outliers = result.get("colour_outliers", [])
                         self.composition = result["composition"]
                         self.native_size = result["native_size"]
                         if self.preview_seams is not None:
@@ -219,7 +223,7 @@ class OverviewWorker(QtCore.QThread):
                               lambda _: None, self.isInterruptionRequested)
                 self.image = QtGui.QImage(str(png))
                 if self.image.isNull():
-                    raise ValueError("无法读取高清总览。")
+                    raise ValueError(tr("无法读取高清总览。"))
         except Exception as exc:
             self.error = str(exc)
 
@@ -231,6 +235,7 @@ class StitchController(QtCore.QObject):
         self.page = owner.window._panorama
         self.overview_worker = None
         self.page.rotation.editingFinished.connect(self._rotate)
+        self.page.hold_focal.toggled.connect(self._hold_focal_changed)
         slider = self.page.rotation_slider
         slider.valueChanged.connect(self._slide)
         slider.sliderReleased.connect(self._rotate)
@@ -252,11 +257,13 @@ class StitchController(QtCore.QObject):
         self.source_profile_name = None
         self.preview_tiff = None
         self.outcome = None
+        self.colour_outliers = None  # None: no verdict; []: the preview has no outliers
         self.preview_seams = None
         self.page.mode.activated.connect(self.set_mode)
         self.page.projection.activated.connect(self.set_projection)
         self.page.start.clicked.connect(self.start)
         self.page.export_button.clicked.connect(self.choose_export)
+        self.page.photos.toggled.connect(self._toggle_photo)
         owner.window.cancel_processing_requested.connect(self.cancel)
         owner.window.settings_project_busy_changed.connect(self.busy_changed)
         from meteor_align import storage
@@ -295,7 +302,7 @@ class StitchController(QtCore.QObject):
     def _loupe_renderer(self, composition, size, paths):
         seams = self.preview_seams
         if seams is None:
-            raise ValueError("当前构图没有可用的圆镜接缝。")
+            raise ValueError(tr("当前构图没有可用的圆镜接缝。"))
         return seams.renderer(composition, size, paths)
 
     def _set_loupe(self, enabled):
@@ -347,6 +354,12 @@ class StitchController(QtCore.QObject):
         with QtCore.QSignalBlocker(self.page.rotation_slider):
             self.page.rotation_slider.setValue(round(angle*10))
 
+    def _hold_focal_changed(self):
+        if self.owner.busy or not self.view_key:
+            return
+        self.alignment = None  # the saved camera solve used the other lens setting
+        self._start_preview()
+
     def _rotate(self):
         if self.owner.busy or not self.view_key or self.view_key[1] != "surround":
             return
@@ -383,12 +396,13 @@ class StitchController(QtCore.QObject):
                 encode_panorama(output, png, dict(format="png", bits=8, color="srgb"))
                 image = QtGui.QImage(str(png))
                 if image.isNull():
-                    raise ValueError("无法读取旋转构图。")
+                    raise ValueError(tr("无法读取旋转构图。"))
                 tiff = output.read_bytes()
             record = generated_image(session, (None, session.path), tiff, framed,
                                      [row[:3] for row in self.geometry_key[1]])
             record.update(mode="surround", projection="surround", rotation=angle, native_size=list(native),
-                          source_profile=self.source_profile_name, rotation_ready=True)
+                          source_profile=self.source_profile_name, rotation_ready=True,
+                          colour_outliers=self.colour_outliers)
             if original_record:
                 record["rotation_origin"] = original_record
             seams = None
@@ -443,7 +457,7 @@ class StitchController(QtCore.QObject):
         self.overview_worker = None
         if worker.key == self.view_key and not self.owner.busy and not worker.isInterruptionRequested():
             if worker.error:
-                self.page.status.setToolTip("高清总览：" + worker.error)
+                self.page.status.setToolTip(tr("高清总览：") + worker.error)
             elif self.page.view._fit and not self.page.rotation_slider.isSliderDown():
                 self.page.view.set_image(worker.image, self.page.view.frame_scale)
                 self.page.status.setToolTip("")
@@ -493,8 +507,6 @@ class StitchController(QtCore.QObject):
         external = reference if (reference.get("flavor") == "external" and reference.get("image_signature")
                                  and reference.get("image") == project.get("reference")) else None
         self.page.set_shared_reference(external, self.owner.session.path)
-        self.page.has_ha = any(row.get("usage") == "ha" and row.get("ha_enabled", row.get("enabled", True))
-                               for row in project.get("sources", []))
         mode = panorama_mode(project) if project.get("panorama_mode_confirmed") else ""
         projection = "surround" if mode == "surround" else panorama_parameters(project)["projection"]
         paths = _selection(project)
@@ -521,27 +533,56 @@ class StitchController(QtCore.QObject):
             self.source_profile_name = None
             self.preview_tiff = None
             self.preview_image = None
-            self.outcome = None
+            self.outcome = self.colour_outliers = None
             self.composition = self.native_size = None
             self.view_key = view
             self._restore_preview(project, signatures, mode, projection)
             if mode == "local" and self.composition and self.frame_record:
                 self.local.load(dict(self.frame_record,native_size=list(self.native_size),projection=projection))
         self.page.loupe_enabled.setToolTip(
-            "按住左键在指针旁查看 50% 原片细节，松开收起；直接拖动可平移。"
+            tr("按住左键在指针旁查看 50% 原片细节，松开收起；直接拖动可平移。")
             if self.preview_seams is not None and self.preview_seams.owners is not None
-            else "生成融合预览并取得当前构图接缝后，可按住左键查看原片细节。")
+            else tr("生成融合预览并取得当前构图接缝后，可按住左键查看原片细节。"))
         self.controls = mode, projection, len(paths)
+        self._show_photos(project)
         self.page.update(*self.controls, self.owner.busy, self._display_outcome(),
                          can_export=self.composition is not None)
 
     def _display_outcome(self):
         from meteor_align.desktop_stitch import mercator_notice
-        notice = mercator_notice(self.composition)
-        if self.outcome and notice:
+        notices = [mercator_notice(self.composition)]
+        if self.colour_outliers:
+            names = tr("、").join(Path(row["path"]).stem for row in self.colour_outliers)
+            notices.append(tr("色彩异常原片：{names}", names=names))
+        notices = list(filter(None, notices))
+        if self.outcome and notices:
             title, message = self.outcome
-            return title, message + ' · ' + notice
+            return title, ' · '.join((message, *notices))
         return self.outcome
+
+    def _show_photos(self, project):
+        # By position in the selection, which the shown verdicts always belong to; paths may be spelled differently.
+        selection = _selection(project)
+        shares = {selection[row["index"]]: row["share"] for row in self.colour_outliers or ()}
+        rows = []
+        for source in project.get("sources", []):
+            if source.get("usage") not in ("base", "both"):
+                continue
+            path = Path(source["path"])
+            checked = bool(source.get("base_enabled", source.get("enabled", True)))
+            share = shares.get(path)
+            status = ("neutral" if self.colour_outliers is None or not checked
+                      else "ok" if share is None else "warning")
+            tip = str(path)
+            if status == "warning":
+                tip = tr("色彩与相邻原片不一致，涉及 {percent}% 的重叠区域", percent=round(share * 100)) + "\n" + tip
+            rows.append((source["id"], path.name, checked, status, tip))
+        self.page.photos.set_rows(rows)
+
+    def _toggle_photo(self, source_id, checked):
+        # Same request as the Materials table, so both views show one participation flag.
+        self.owner.window.material_enabled_requested.emit(source_id, "base", checked)
+        self._show_photos(self.owner.session.project or {})  # a refused change must not stay ticked
 
     def _restore_preview(self, project, signatures, mode, projection):
         from meteor_align.desktop_stitch import _Native, _native_size, _export_layout, _composition_parts, _panorama_fields
@@ -558,7 +599,7 @@ class StitchController(QtCore.QObject):
                 if [Path(row[0]) for row in geometry["sources"]] != list(_selection(project)):
                     return
             elif geometry["sources"] != [list(row[:3]) for row in signatures]:
-                self.outcome = "请检查底图原片", "原片不可用或参与拼接的素材已变化，已暂停恢复已保存的几何与接缝。"
+                self.outcome = tr("请检查底图原片"), tr("原片不可用或参与拼接的素材已变化，已暂停恢复已保存的几何与接缝。")
                 return
             if record.get("rotation", 0.) != self.view_key[3]:
                 return
@@ -568,10 +609,10 @@ class StitchController(QtCore.QObject):
             def verified(signed, suffix):
                 path = _plain_path(Path(signed[0]))
                 if path.parent != root or path.suffix != suffix or self.owner.session._backend.signature(path) != signed:
-                    raise ValueError("工程预览文件已变化")
+                    raise ValueError(tr("工程预览文件已变化"))
                 data = path.read_bytes()
                 if sha256(data).hexdigest() != path.stem:
-                    raise ValueError("工程预览内容已变化")
+                    raise ValueError(tr("工程预览内容已变化"))
                 return data
             composition = verified(geometry["pto"], ".pto")
             if "mode" not in record:
@@ -588,7 +629,7 @@ class StitchController(QtCore.QObject):
                     return
                 if missing_inputs:
                     self.page.view.set_image(image)
-                    self.outcome = "请检查底图原片", "当前显示已保存的普通预览。重新连接原片后可查看高清细节。"
+                    self.outcome = tr("请检查底图原片"), tr("当前显示已保存的普通预览。重新连接原片后可查看高清细节。")
                     return
                 native = record.get("native_size") or _native_size(_Native(directory, lambda: False),
                     _export_layout(composition, directory / "layout.pto", record["size"]))
@@ -596,6 +637,7 @@ class StitchController(QtCore.QObject):
             self.composition, self.native_size = composition, tuple(native)
             self.source_profile_name = record.get("source_profile")
             self.frame_record = record
+            self.colour_outliers = record.get("colour_outliers")
             from meteor_align.preview_seams import PreviewSeams
             archive = None
             if record.get("preview_ownership"):
@@ -628,7 +670,7 @@ class StitchController(QtCore.QObject):
                 if original:
                     try:
                         if original["stitch_geometry"]["sources"] != geometry["sources"]:
-                            raise ValueError("旋转前后的参与原片不一致。")
+                            raise ValueError(tr("旋转前后的参与原片不一致。"))
                         original_pixels = verified(original["image_signature"], ".tif")
                         original_pto = verified(original["stitch_geometry"]["pto"], ".pto")
                         original_size = original["native_size"]
@@ -654,7 +696,7 @@ class StitchController(QtCore.QObject):
                                 if (geometry_lines(expected) != geometry_lines(composition)
                                         or tuple(native) != tuple(expected_size)
                                         or not np.array_equal(tifffile.imread(replay), tifffile.imread(io.BytesIO(pixels)))):
-                                    raise ValueError("旋转谱系与当前画面或机位不一致。")
+                                    raise ValueError(tr("旋转谱系与当前画面或机位不一致。"))
                             seams = origin.rotated(composition, pixels, delta, factor)
                             migrated = dict(record)
                             save_preview_ownership(self.owner.session, migrated, seams, composition, pixels)
@@ -662,15 +704,15 @@ class StitchController(QtCore.QObject):
                             self.preview_seams, record = seams, migrated
                     except (KeyError, OSError, TypeError, ValueError, MemoryError) as error:
                         import logging
-                        logging.getLogger(__name__).info("旋转接缝未恢复：%s", error)
+                        logging.getLogger(__name__).info(tr("旋转接缝未恢复：%s"), error)
                 self.frame_record = dict(record, native_size=list(native))
             self.page.view.set_image(image, scale)
             self.overview_timer.start()
-            self.outcome = "检查底图预览", f"已恢复工程预览 · {image.width()} × {image.height()} 像素"
+            self.outcome = tr("检查底图预览"), tr("已恢复工程预览 · {v0} × {v1} 像素", v0=image.width(), v1=image.height())
             if self.preview_seams is None and _composition_parts(composition)[-1]:
-                self.page.show_detail_error("此环绕底图缺少匹配接缝。请点“重新生成预览”补建高清细节。")
+                self.page.show_detail_error(tr("此环绕底图缺少匹配接缝。请点“重新生成预览”补建高清细节。"))
             if self.preview_seams is None and self.page.loupe_enabled.isChecked():
-                self.outcome = self.outcome[0], self.outcome[1] + " · 此构图缺少匹配的接缝，圆镜暂不可用。"
+                self.outcome = self.outcome[0], self.outcome[1] + tr(" · 此构图缺少匹配的接缝，圆镜暂不可用。")
         except (KeyError, OSError, ValueError, IndexError, TypeError):
             return
 
@@ -682,7 +724,7 @@ class StitchController(QtCore.QObject):
             return
         self.refresh(self.owner.session.project)
         if self.composition is None:
-            self.owner.window.show_error("素材或构图已变化，请先重新生成底图预览。")
+            self.owner.window.show_error(tr("素材或构图已变化，请先重新生成底图预览。"))
             return
         dialog = StitchExportDialog(self.native_size, self.owner.window, composition=self.composition,
                                     source_profile_name=self.source_profile_name, default_directory=self.owner.session.path.parent)
@@ -694,9 +736,9 @@ class StitchController(QtCore.QObject):
         finally:
             dialog.deleteLater()
         extension = Path(filename(options)).suffix
-        suggested = self.owner.session.path.with_name(self.owner.session.path.stem + "-全景" + extension)
+        suggested = self.owner.session.path.with_name(self.owner.session.path.stem + tr("-全景") + extension)
         target, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self.owner.window, "导出全景图（新文件）", str(suggested),
+            self.owner.window, tr("导出全景图（新文件）"), str(suggested),
             f"{options['format'].upper()} (*{extension})", options=QtWidgets.QFileDialog.DontConfirmOverwrite)
         if target:
             dest = Path(target)
@@ -704,7 +746,7 @@ class StitchController(QtCore.QObject):
                 dest = dest.with_suffix(extension)
             valid = {"tiff": {".tif", ".tiff"}, "png": {".png"}, "jpeg": {".jpg", ".jpeg"}}
             if dest.suffix.lower() not in valid[options["format"]]:
-                self.owner.window.show_error("文件扩展名与选定的导出格式不一致。")
+                self.owner.window.show_error(tr("文件扩展名与选定的导出格式不一致。"))
                 return
             self.start_export(dest, options, work_parent=work_parent)
 
@@ -714,7 +756,7 @@ class StitchController(QtCore.QObject):
         project = self.owner.session.project
         self.refresh(project)
         if self.composition is None:
-            self.owner.window.show_error("请先重新生成底图预览。")
+            self.owner.window.show_error(tr("请先重新生成底图预览。"))
             return
         try:
             self.owner.tasks.begin("stitch_export")
@@ -727,24 +769,24 @@ class StitchController(QtCore.QObject):
         self.worker.total_progress.connect(self.progress)
         self.worker.finished.connect(self.export_finished)
         self.owner.window.show_error("")
-        self.progress("正在检查导出空间和原片…")
+        self.progress(tr("正在检查导出空间和原片…"))
         self.worker.start()
 
     def export_finished(self):
         worker = self.worker
         worker.wait()
         if worker.published:
-            state, title, message = "completed", "全景图已导出", str(worker.destination)
+            state, title, message = "completed", tr("全景图已导出"), str(worker.destination)
         elif worker.cancelled.is_set():
-            state, title, message = "cancelled", "导出已停止", "可调整设置后再次导出。"
+            state, title, message = "cancelled", tr("导出已停止"), tr("可调整设置后再次导出。")
         else:
-            state, title, message = "failed", "导出未完成", worker.error
+            state, title, message = "failed", tr("导出未完成"), worker.error
         self.worker = None
         self.owner.busy = False
         self.outcome = title, message
         details = "\n".join(filter(None, (message, worker.color_detail)))
         if worker.published:
-            self.owner.window.progress_overlay.finish_progress(True, "全景图已导出")
+            self.owner.window.progress_overlay.finish_progress(True, tr("全景图已导出"))
         self.owner.tasks.finish({"state": state, "message": details})
         self.owner.window.set_processing_state(False)
         self.owner._refresh()
@@ -765,7 +807,7 @@ class StitchController(QtCore.QObject):
             return
         try:
             if _signature(paths) != self.geometry_key[1]:
-                raise ValueError("原片刚刚发生变化，请重新生成预览。")
+                raise ValueError(tr("原片刚刚发生变化，请重新生成预览。"))
             self.owner.tasks.begin("stitch_preview")
         except Exception as error:
             self.owner.window.show_error(str(error))
@@ -780,15 +822,17 @@ class StitchController(QtCore.QObject):
             from meteor_align.desktop_stitch import _composition_parts
             if _composition_parts(self.composition)[-1]:
                 self.worker.replay_geometry = self.composition, self.native_size, self.source_profile_name
+                self.worker.colour_outliers = self.colour_outliers  # same composition, not re-checked
         self.worker.previous_frame = self.page.view._source_image, self.page.view.frame_scale
         self.worker.rotation = angle
+        self.worker.hold_focal = self.page.hold_focal.isChecked()
         self.preview_percent = 1
         self.worker.project_path = self.owner.session.path
         self.worker.progress.connect(self.progress)
         self.worker.composition_frame.connect(self.show_composition_frame)
         self.worker.finished.connect(self.finished)
         self.owner.window.show_error("")
-        self.progress("正在准备照片…")
+        self.progress(tr("正在准备照片…"))
         self.worker.start()
 
     def show_composition_frame(self, image):
@@ -799,17 +843,17 @@ class StitchController(QtCore.QObject):
             else:
                 self.page.view.set_image(image)
             if self.worker.showing_composition:
-                self.page.step.setText("构图预览 · 正在处理曝光与融合")
+                self.page.step.setText(tr("构图预览 · 正在处理曝光与融合"))
 
     def progress(self, message, export_percent=1):
         if self.worker is None or self.worker.cancelled.is_set():
             return
         if isinstance(self.worker, StitchExportWorker):
-            self.page.step.setText("正在导出全景图")
+            self.page.step.setText(tr("正在导出全景图"))
         elif self.worker.showing_composition:
-            self.page.step.setText("构图预览 · 正在处理曝光与融合")
+            self.page.step.setText(tr("构图预览 · 正在处理曝光与融合"))
         else:
-            self.page.step.setText("正在生成底图预览")
+            self.page.step.setText(tr("正在生成底图预览"))
         self.page.hint.setText(message)
         done = total = 0
         if isinstance(self.worker, StitchExportWorker):
@@ -823,8 +867,8 @@ class StitchController(QtCore.QObject):
     def cancel(self):
         if self.worker:
             self.worker.cancelled.set()
-            self.owner.tasks.progress(0, 0, "正在停止拼接…", True)
-            self.owner.window.set_processing_state(True, message="正在停止拼接…", stopping=True)
+            self.owner.tasks.progress(0, 0, tr("正在停止拼接…"), True)
+            self.owner.window.set_processing_state(True, message=tr("正在停止拼接…"), stopping=True)
 
     def finished(self):
         worker = self.worker
@@ -834,20 +878,21 @@ class StitchController(QtCore.QObject):
         self.owner.busy = False
         self.refresh(self.owner.session.project or {})
         if cancelled:
-            state, title, message = "cancelled", "预览已停止", "可重新生成预览。"
+            state, title, message = "cancelled", tr("预览已停止"), tr("可重新生成预览。")
         elif self.view_key != self.job_key:
-            state, title, message = "stale", "素材已变化", "请重新生成预览。"
+            state, title, message = "stale", tr("素材已变化"), tr("请重新生成预览。")
         elif worker.error:
             state, title, message = "failed", "预览未完成", worker.error
         else:
-            state, title = "completed", "检查底图预览"
-            message = f"预览完成 100% · {PROJECTION_LABELS.get(worker.chosen, worker.chosen)} · {worker.image.width()} × {worker.image.height()} 像素"
+            state, title = "completed", tr("检查底图预览")
+            message = tr("预览完成 100% · {v0} · {v1} × {v2} 像素", v0=PROJECTION_LABELS.get(worker.chosen, worker.chosen), v1=worker.image.width(), v2=worker.image.height())
             self.page.view.set_image(worker.image)
             self.frame_base = self.frame_record = None
             self.overview_timer.start()
             self.preview_image = worker.image
             self.source_profile_name = worker.source_profile_name
             self.preview_tiff = worker.preview_tiff
+            self.colour_outliers = worker.colour_outliers
             if not worker.reused_alignment:
                 self.owner.session.store_camera_solution({
                     "solver": worker.solver, "sources": [list(item) for item in self.geometry_key[1]],
@@ -864,14 +909,14 @@ class StitchController(QtCore.QObject):
                                          worker.composition, [row[:3] for row in self.geometry_key[1]])
                 self.frame_record = dict(record, mode=self.view_key[1], projection=self.view_key[2],
                     rotation=worker.rotation, rotation_ready=True, native_size=list(worker.native_size),
-                    source_profile=worker.source_profile_name)
+                    source_profile=worker.source_profile_name, colour_outliers=worker.colour_outliers)
                 if self.preview_seams is not None and self.preview_seams.owners is not None:
                     from .application.reference_actions import save_preview_ownership
                     try:
                         save_preview_ownership(self.owner.session, self.frame_record, self.preview_seams,
                                                worker.composition, worker.preview_tiff)
                     except (OSError, ValueError, MemoryError) as error:
-                        message += f" · 高清接缝未能随工程保存：{error}"
+                        message += tr(" · 高清接缝未能随工程保存：{error}", error=error)
                 self.owner.session.store_stitch_preview(self.frame_record)
                 if self.view_key[1] == "local":
                     self.local.load(self.frame_record)
@@ -880,7 +925,7 @@ class StitchController(QtCore.QObject):
                         self.local.changed()
                         self.local.commit()
             except (OSError, ValueError) as error:
-                message += f" · 预览未能随工程保存：{error}"
+                message += tr(" · 预览未能随工程保存：{error}", error=error)
         if state != "completed" and worker.showing_composition and self.view_key == self.job_key:
             self.page.view.set_image(*worker.previous_frame)
         self.outcome = title, message
