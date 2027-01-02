@@ -13,7 +13,7 @@ def release(version="1.2.3", mac=False, **extra):
         "tag_name": tag, "published_at": "2026-01-01T00:00:00Z", "draft": False,
         "prerelease": False,
         "assets": [{"name": name, "size": 1048576, "state": "uploaded",
-                    "browser_download_url": f"{links.RELEASES}/download/{tag}/{name}",
+                    "browser_download_url": f"{links.releases_url('macOS' if mac else 'Windows')}/download/{tag}/{name}",
                     "digest": "sha256:" + "a" * 64}], **extra,
     }
 
@@ -48,6 +48,15 @@ class DownloadTests(unittest.TestCase):
                 pkg = links.latest_installers([*self.current, newer])
                 self.assertEqual(pkg["macOS"].version, "1.2.3")
 
+    def test_each_platform_comes_from_its_own_repository(self):
+        elsewhere = release("9.0.0")
+        asset = elsewhere["assets"][0]
+        asset["browser_download_url"] = asset["browser_download_url"].replace("shikhargupta95", "MenYa-sky")
+        packages = links.latest_installers([*self.current, elsewhere])
+        self.assertEqual(packages["Windows"].version, "1.2.3")
+        self.assertIn("shikhargupta95", packages["Windows"].url)
+        self.assertIn("MenYa-sky", packages["macOS"].url)
+
     def test_no_suitable_package_stops_the_update(self):
         with self.assertRaises(ValueError):
             links.latest_installers([release()])
@@ -61,7 +70,7 @@ class DownloadTests(unittest.TestCase):
                 self.assertEqual(updated, links.render(updated, packages, chinese))
                 for package in packages.values():
                     self.assertIn(package.url, updated)
-                    self.assertIn(f"{links.RELEASES}/tag/{package.tag}", updated)
+                    self.assertIn(f"{package.releases}/tag/{package.tag}", updated)
                 self.assertIn("Get-FileHash .\\MeteorCraft-1.3.4-windows-x64.exe", updated)
                 self.assertIn("shasum -a 256 MeteorCraft-1.5.7-macOS-arm64.pkg", updated)
                 self.assertIn("下载 PKG" if chinese else "Download PKG", updated)
@@ -79,7 +88,7 @@ class DownloadTests(unittest.TestCase):
                 links.replace_block(broken, "table", "new")
 
     def test_missing_english_marker_prevents_partial_update_across_pages(self):
-        pages = json.dumps([[release("9.1.1")], [release("8.2.2", True)]])
+        pages = json.dumps([[release("9.1.1")], [release("8.2.2", True)]])  # returned for each repository
         original = (links.ROOT / "README.md").read_text(encoding="utf-8")
         with patch.object(links.subprocess, "check_output", return_value=pages), \
                 patch.object(links.Path, "read_text", side_effect=[original, "invalid"]), \
