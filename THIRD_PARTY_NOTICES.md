@@ -6,6 +6,7 @@
 | OpenCV、tetra3 | Apache-2.0 |
 | LibRaw（随 rawpy 分发） | LGPL v2.1 / CDDL 1.0 |
 | rawpy | MIT |
+| HoshinoPanoAssistant（随附源码 hgmeteor） | 未找到许可证声明 |
 | skyseg、ONNX Runtime、astroalign、Pillow | MIT |
 | NumPy、SciPy、tifffile、imagecodecs | BSD-3-Clause |
 
