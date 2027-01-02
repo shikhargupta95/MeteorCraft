@@ -187,6 +187,22 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(self.window.allow_close)
         self.assertEqual(self.session.path, path)
 
+    def test_quit_stops_a_running_overview_render(self):
+        class Render(QtCore.QThread):
+            def run(self):
+                while not self.isInterruptionRequested():
+                    self.msleep(10)
+        self._create()
+        render = self.controller.stitching.overview_worker = Render(self.controller.stitching)
+        render.start()
+        self.addCleanup(render.wait)
+        self.addCleanup(render.requestInterruption)
+        self.controller.request_close()
+        deadline = time.monotonic() + 10
+        while self.window.isVisible() and time.monotonic() < deadline:
+            self.app.processEvents()
+        self.assertTrue(render.isFinished())  # a running QThread aborts the process when destroyed
+
     def test_window_close_releases_session_on_first_request(self):
         self._create()
         self.window.close()
