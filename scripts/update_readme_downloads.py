@@ -7,8 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-REPO = "MenYa-sky/MeteorCraft"
-RELEASES = f"https://github.com/{REPO}/releases"
+# This fork builds the Windows installer; the macOS one comes from the original project.
+REPOS = {"Windows": "shikhargupta95/MeteorCraft", "macOS": "MenYa-sky/MeteorCraft"}
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {"Windows": "windows-x64.exe", "macOS": "macOS-arm64.pkg"}
 
@@ -22,8 +22,16 @@ class Installer:
     digest: str
 
     @property
+    def releases(self):
+        return releases_url("Windows" if self.name.endswith(FILES["Windows"]) else "macOS")
+
+    @property
     def url(self):
-        return f"{RELEASES}/download/{self.tag}/{self.name}"
+        return f"{self.releases}/download/{self.tag}/{self.name}"
+
+
+def releases_url(platform):
+    return f"https://github.com/{REPOS[platform]}/releases"
 
 
 def latest_installers(releases):
@@ -82,7 +90,7 @@ def render(text, installers, chinese):
     }
     for platform in FILES:
         item = installers[platform]
-        page = f"{RELEASES}/tag/{item.tag}"
+        page = f"{item.releases}/tag/{item.tag}"
         label = f"{platform} v{item.version}"
         badges.append(f'  <a href="{page}"><img src="https://img.shields.io/badge/'
                       f'{platform}-v{item.version}-5268d9?style=flat-square" alt="{label}" /></a>')
@@ -103,10 +111,13 @@ def render(text, installers, chinese):
 
 
 def main():
-    pages = json.loads(subprocess.check_output([
-        "gh", "api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100",
-    ]))
-    installers = latest_installers(r for page in pages for r in page)
+    releases = []
+    for repo in REPOS.values():  # an asset only counts when its address is in that platform's repository
+        pages = json.loads(subprocess.check_output([
+            "gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100",
+        ]))
+        releases += [r for page in pages for r in page]
+    installers = latest_installers(releases)
     for item in installers.values():
         print(f"{item.name} ({item.size} bytes)")
     # Validate both languages before changing either file.
