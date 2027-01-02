@@ -23,6 +23,8 @@ class ToolLookupTests(unittest.TestCase):
                     hugin_geometry.tool("planted")
             with patch.dict(os.environ, {"PATH": str(root / "bin")}):
                 self.assertEqual(Path(hugin_geometry.tool("planted")), root / "bin" / "planted.exe")
+                (root / "bin" / "bare").write_bytes(b"")
+                self.assertEqual(Path(hugin_geometry.tool("bare")), root / "bin" / "bare")
             os.chdir(before)
 
 

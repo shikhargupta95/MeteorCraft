@@ -27,7 +27,8 @@ def tool(name):
     if env_dir := os.environ.get('HUGIN_BIN'):
         candidates.append(Path(env_dir) / exe)
     # Not shutil.which: on Windows it looks in the current folder first, which may be a downloaded photo folder.
-    candidates.extend(Path(folder) / exe for folder in os.get_exec_path() if os.path.isabs(folder))
+    candidates.extend(Path(folder) / file for folder in os.get_exec_path() if os.path.isabs(folder)
+                      for file in (exe, name))  # the bare name is how it is installed outside Windows
     for root in (os.environ.get('ProgramFiles'), os.environ.get('ProgramFiles(x86)')):
         if root:
             candidates.append(Path(root) / 'Hugin/bin' / exe)
