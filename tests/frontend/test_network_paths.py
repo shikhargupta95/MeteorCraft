@@ -31,10 +31,10 @@ class NetworkPathTests(unittest.TestCase):
     def test_hosts_are_found_in_every_place_a_path_can_hide(self):
         path = self.package(
             {"sources": [{"path": r"\\One\share\a.tif", "binding": ["x", ["//two/share/b", 1, 2]]},
-                         {"path": r"\\?\UNC\three\share\c.tif"}, {"path": r"\\?\C:\d.tif"}, {"path": "files/e.tif"}]},
+                         {"path": r"\\?\UNC\three\share\c.tif"}, {"path": r"\\?\C:\d.tif"}, {"path": "files/e.tif"}, {"path": r"\\?\GLOBALROOT\Device\Mup\six\share"}]},
             [("files/job.json", json.dumps({r"\\four\share\f": 1})),
              ("files/pano.pto", 'i w1 h1 n"\\\\five\\share\\g.tif"\n')])
-        self.assertEqual(network_paths.project_hosts(path), {"one", "two", "three", "four", "five"})
+        self.assertEqual(network_paths.project_hosts(path), {"one", "two", "three", "four", "five", "globalroot"})
 
     def test_the_user_is_asked_once_per_computer_and_no_is_respected(self):
         path = self.package({"reference": r"\\nas\share\a.tif"})
