@@ -13,6 +13,7 @@ from ..application.project_package import _open_package
 from .last_folder import _settings
 
 _UNC = re.compile(r"^[\\/]{2}(?:[?.][\\/]UNC[\\/])?([^\\/?.][^\\/]*)", re.IGNORECASE)
+_DEVICE = re.compile(r"^[\\/]{2}[?.][\\/](?![a-z]:|UNC[\\/]|Volume\{)([^\\/]+)", re.IGNORECASE)
 _PTO_NAME = re.compile(r'n"([^"]*)"')
 _KEY = "approved_network_hosts"
 
@@ -29,7 +30,7 @@ def _strings(value):
 
 
 def _host(text):
-    match = _UNC.match(text)
+    match = _UNC.match(text) or _DEVICE.match(text)  # e.g. \\?\GLOBALROOT can lead to another computer
     return match.group(1).lower() if match else None
 
 
