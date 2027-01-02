@@ -2963,5 +2963,17 @@
   "这组照片的地面没有错位，未做地面对齐。": "The ground in this set is not out of place, so it was left as it is.",
   "照片缺少拍摄时间，无法对齐地面。": "The photos have no capture time, so the ground cannot be aligned.",
   "地面对齐未成功，显示的是普通拼接结果。": "Ground alignment did not work; this is the ordinary stitch.",
-  "将丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。": "This discards the saved camera and colour solve and the previews, and stitches from the start. Your meteor decisions and exported files are kept."
+  "将丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。": "This discards the saved camera and colour solve and the previews, and stitches from the start. Your meteor decisions and exported files are kept.",
+ "正式大图保守预估需 {v0:.1f} GB 可用内存。": "The full-size export needs about {v0:.1f} GB of free memory (conservative estimate).",
+ "工程盘空间不足，无法继续保存正式输出检查点。": "Not enough space on the project drive to keep saving export checkpoints.",
+ "目标盘空间不足，无法写入正式输出。": "Not enough space on the destination drive to write the export.",
+ "流星范围与已确认的部分裁切选区不一致。": "The meteor areas no longer match the partly cropped selections you confirmed.",
+ "正式导出暂存目录已变化。": "The export staging folder has changed.",
+ "正式导出的输入已变化，请重新检查。": "The export inputs have changed. Check them again.",
+ "有流星选区未生成有效范围内像素，无法发布正式输出。": "A meteor selection produced no pixels inside the canvas, so the export cannot be published.",
+ "未从验证的检查点继续，无法发布正式输出。": "The export did not resume from the verified checkpoint, so it cannot be published.",
+ "正式导出过程中输入已变化，未发布成品。": "The inputs changed during the export, so nothing was published.",
+ "正式导出请求超出当前任务目录。": "The export request is outside the current task folder.",
+ "正式导出请求在任务启动前已变化。": "The export request changed before the task started.",
+ "正式导出目录与工程不一致。": "The export folder does not belong to this project."
 }

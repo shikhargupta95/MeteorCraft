@@ -12,9 +12,9 @@ CATALOG = json.loads((ROOT / "meteor_align/locales/en.json").read_text("utf-8"))
 def literals():
     """Every Chinese-bearing string literal in the app: data values shown through tr(variable)."""
     out = set()
-    for folder in ("src", "meteor_align"):
+    for folder in ("src", "meteor_align", "scripts"):
         for path in (ROOT / folder).rglob("*.py"):
-            if "vendor" not in path.parts:
+            if not {"vendor", "diagnostics"} & set(path.parts):
                 out |= {n.value for n in ast.walk(ast.parse(path.read_text("utf-8-sig")))
                         if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     return out
@@ -22,9 +22,9 @@ def literals():
 
 def used_keys():
     keys = set()
-    for folder in ("src", "meteor_align"):
+    for folder in ("src", "meteor_align", "scripts"):
         for path in (ROOT / folder).rglob("*.py"):
-            if "vendor" in path.parts:
+            if {"vendor", "diagnostics"} & set(path.parts):
                 continue
             for node in ast.walk(ast.parse(path.read_text("utf-8-sig"))):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "tr"
