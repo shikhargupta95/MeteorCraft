@@ -112,10 +112,10 @@ def main():
         print(f"{item.name} ({item.size} bytes)")
     # Validate both languages before changing either file.
     edits = {}
-    for filename in ("README.md", "README.en.md"):
+    for filename in ("README.md", "README.zh-CN.md"):
         path = ROOT / filename
         original = path.read_text(encoding="utf-8")
-        updated = render(original, installers, filename == "README.md")
+        updated = render(original, installers, filename == "README.zh-CN.md")
         if original != updated:
             edits[path] = updated
     for path, updated in edits.items():

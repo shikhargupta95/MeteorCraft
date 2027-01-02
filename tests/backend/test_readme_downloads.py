@@ -54,7 +54,7 @@ class DownloadTests(unittest.TestCase):
 
     def test_both_languages_keep_unmanaged_text_and_converge(self):
         packages = links.latest_installers([release("1.3.4"), release("1.5.7", True)])
-        for filename, chinese in (("README.md", True), ("README.en.md", False)):
+        for filename, chinese in (("README.zh-CN.md", True), ("README.md", False)):
             with self.subTest(filename=filename):
                 source = (links.ROOT / filename).read_text(encoding="utf-8")
                 updated = links.render(source, packages, chinese)

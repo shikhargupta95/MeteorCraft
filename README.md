@@ -4,55 +4,55 @@
 
 <h1 align="center">MeteorCraft</h1>
 
-<p align="center"><strong>银河全景拼接、Hα 星云叠加与流星合成工具</strong></p>
-<p align="center">原片只读，照片留在本机，离线完成拼接与合成</p>
+<p align="center"><strong>Stitch Milky Way panoramas and blend Hα nebulae and meteors</strong></p>
+<p align="center">Stitch and blend offline. Your original photos stay on your computer, unchanged.</p>
 
 <p align="center">
 <!-- installers:badges -->
-  <a href="https://github.com/MenYa-sky/MeteorCraft/releases/tag/v1.2.3"><img src="https://img.shields.io/badge/Windows-v1.2.3-5268d9?style=flat-square" alt="Windows v1.2.3" /></a>
+  <a href="https://github.com/shikhargupta95/MeteorCraft/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/Windows-v1.3.0-5268d9?style=flat-square" alt="Windows v1.3.0" /></a>
   <a href="https://github.com/MenYa-sky/MeteorCraft/releases/tag/v1.2.3-macos"><img src="https://img.shields.io/badge/macOS-v1.2.3-5268d9?style=flat-square" alt="macOS v1.2.3" /></a>
 <!-- /installers:badges -->
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPL%20v3-5268d9?style=flat-square" alt="GPL v3" /></a>
 </p>
 
 <p align="center">
-  <a href="#下载">下载</a> · <a href="#功能">功能</a> · <a href="#截图">截图</a> · <a href="#从源码运行">从源码运行</a> · <a href="#路线图">路线图</a>
+  <a href="#download">Download</a> · <a href="#features">Features</a> · <a href="#screenshots">Screenshots</a> · <a href="#run-from-source">Run from source</a> · <a href="#roadmap">Roadmap</a>
 </p>
 <p align="center">
-  <strong>简体中文</strong> · <a href="./README.en.md">English</a>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-## 下载
+## Download
 
 <!-- installers:table -->
 
-| 平台与版本说明 | 安装包 | 大小 | 系统要求 |
+| Platform and release notes | Installer | Size | Requirements |
 | --- | --- | ---: | --- |
-| [Windows v1.2.3](https://github.com/MenYa-sky/MeteorCraft/releases/tag/v1.2.3) | [下载 EXE](https://github.com/MenYa-sky/MeteorCraft/releases/download/v1.2.3/MeteorCraft-1.2.3-windows-x64.exe) | 430.8 MiB | Windows 64 位（x64） |
-| [macOS v1.2.3](https://github.com/MenYa-sky/MeteorCraft/releases/tag/v1.2.3-macos) | [下载 PKG](https://github.com/MenYa-sky/MeteorCraft/releases/download/v1.2.3-macos/MeteorCraft-1.2.3-macOS-arm64.pkg) | 506.9 MiB | Apple Silicon，macOS 14 或更高版本 |
+| [Windows v1.3.0](https://github.com/shikhargupta95/MeteorCraft/releases/tag/v1.3.0) | [Download EXE](https://github.com/shikhargupta95/MeteorCraft/releases/download/v1.3.0/MeteorCraft-1.3.0-windows-x64.exe) | 431.1 MiB | 64-bit Windows (x64) |
+| [macOS v1.2.3](https://github.com/MenYa-sky/MeteorCraft/releases/tag/v1.2.3-macos) | [Download PKG](https://github.com/MenYa-sky/MeteorCraft/releases/download/v1.2.3-macos/MeteorCraft-1.2.3-macOS-arm64.pkg) | 506.9 MiB | Apple Silicon, macOS 14 or later |
 
 <!-- /installers:table -->
 
-**Windows**　双击 EXE 启动向导，按提示选择安装位置。安装包内置 Python、Qt、Hugin、Enblend、星表和天空分割模型，无需另外安装或下载源码。
+**Windows** — Open the EXE and choose an installation folder. Python, Qt, Hugin, Enblend, the star catalogue and the sky segmentation model are included. You can skip the source archives.
 
-**macOS**　双击 PKG 安装。Mac 版由 [macos 分支](https://github.com/MenYa-sky/MeteorCraft/tree/macos) 单独维护。
+**macOS** — Open the PKG to install the app. The [macos branch](https://github.com/MenYa-sky/MeteorCraft/tree/macos) is maintained separately.
 
-两个平台独立发布，版本和功能可能不同。Windows 安装包未签名，macOS 安装包未经 Developer ID 签名和 Apple 公证。安装前请核对 SHA-256。
+Versions and features may differ across platforms. Both installers are unsigned and the Mac package has not been notarized by Apple. Verify the SHA-256 before installing.
 
 <details>
-<summary>查看校验命令</summary>
+<summary>Verify a download</summary>
 
-在下载目录中运行对应平台的命令，将结果与安装包的 SHA-256 比对。
+Run the command for your platform in your downloads folder and compare the result with the installer’s SHA-256.
 
 <!-- installers:checks -->
 
-**Windows v1.2.3**
+**Windows v1.3.0**
 
 ```powershell
-Get-FileHash .\MeteorCraft-1.2.3-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\MeteorCraft-1.3.0-windows-x64.exe -Algorithm SHA256
 ```
 
-SHA-256 `1f912a5c420641c1bbb7ad3f51b6b38b1673e8fbdd37396f88d3ae58383b482a`
+SHA-256 `c6ca1f12f75d6acdbebbc943fc3fc0651d6b6c448ebed024b0aae8dce9908611`
 
 **macOS v1.2.3**
 
@@ -66,47 +66,62 @@ SHA-256 `82238e4fdcc23830b53a2ca5061f9ae6bac72d179a7b4dd4d1f44216b6b04a90`
 
 </details>
 
-## 功能
+## Features
 
-将多张照片拼成一幅银河全景，或从已拼好的 TIFF 开始。MeteorCraft 用星点把不同时刻拍到的流星和 Hα 星云对齐到同一片天空。只拍了银河，也可以单独导出全景。
+Start with overlapping nightscapes or a stitched TIFF. MeteorCraft uses stars to align meteor trails and Hα exposures taken at different times. If all you need is a Milky Way panorama, export it directly.
 
-**Windows 1.2.3 支持自动云层遮挡。** 流星穿过薄云时会逐渐变暗，进入厚云时可被遮住。程序依据已采用的最终底图在后台估算透过率，只调整流星层，保留底图和 Hα 的亮度。无需调节参数。手动导入的天空遮罩优先。[查看自 1.2.1 以来的更新](./docs/releases/v1.2.3.md)
+**New in Windows 1.3.0** (see the [release notes](./docs/releases/v1.3.0.md); the macOS build is older and may lack these):
 
-| 工作步骤 | 可以做什么 |
+- The whole app is available in English.
+- Meteors can be aligned onto a single photo, or onto a panorama stitched in the app.
+- The night's radiants are found and named, and one tick selects a shower's meteors.
+- Satellites, aircraft and smeared stars are listed apart from meteors.
+- Work that is likely to crash runs outside the main app. If the app still crashes, it reopens with your project.
+- Large projects, stitching, alignment and export are much faster.
+
+Meteor trails also fade behind thin clouds and can disappear behind dense ones. MeteorCraft estimates cloud transmission from the final panorama and attenuates only the meteor layer. Manually imported sky masks take priority.
+
+| Step | What you can do |
 | --- | --- |
-| **1 · 导入素材** | 按底图、Hα 和流星分组，支持拖放和 8/16 位 TIFF，兼容直通和预乘 Alpha。保存为 `.mcproj` 工程，支持撤销、恢复和移动原片后的重新关联。请保留原片。 |
-| **2 · 拼接全景** | 选择局部接片或 360° 全景。自动推荐或手动选择投影，实时调整构图，自动选缝并进行多频段融合。也可导入外部全景 TIFF。 |
-| **3 · 叠加 Hα** | 批量对齐窄带素材，闪烁对比星点，逐张调节背景分离和恒星保护。没有 Hα 素材可跳过。 |
-| **4 · 合成流星** | 逐条保留、排除或手工补选轨迹，支持跨越 360° 接缝的流星。AI 天空遮罩隔开前景，支持 DirectML 加速，设备不可用时回退到 CPU。 |
-| **5 · 检查与导出** | 滚轮放大后查看原片局部细节。按需输出全景底图、合并或逐张对齐的 Hα 图、透明流星层和完整合成图，支持 8/16 位 LZW TIFF 和大幅 BigTIFF，可保留源 ICC 或转为 sRGB。 |
+| **1 · Organize** | Drag in 8/16-bit TIFFs, including straight or premultiplied alpha. Group panorama, Hα and meteor frames in a `.mcproj` project. Undo edits, recover a session or relink moved originals. Keep the source files. |
+| **2 · Stitch** | Build a partial or 360° panorama. Use the suggested projection or choose your own. Adjust framing live, then blend with automatic seams and multiband blending. You can also import a panorama TIFF. |
+| **3 · Blend Hα** | Register narrowband frames in batches, blink between images to check star alignment and tune background separation and star protection per frame. Skip this step if you have no Hα data. |
+| **4 · Add meteors** | Review candidate trails, keep or reject them, or trace a missed trail by hand. Trails can cross the 360° seam. AI sky segmentation masks the foreground and uses DirectML with a CPU fallback. |
+| **5 · Inspect and export** | Zoom in for detail rendered from the original frames. Export a panorama, merged or individually aligned Hα images, a transparent meteor layer and the final composite. Choose 8/16-bit LZW TIFF or BigTIFF for large images. Keep the source ICC profile or convert to sRGB. |
 
-> 在全景底图上按住鼠标可查看 50% 原片细节。常用快捷键有 `F` 展开画布、`0` 适应窗口、`1` 还原 100%、`Space` 对比底图或暂时隐藏标记。
+> Hold the mouse button on the panorama for a 50% detail loupe. Press `F` to expand the canvas, `0` to fit, `1` for 100%, or hold `Space` to compare the background or hide annotations.
 
-## 截图
+## Screenshots
 
-### 敦煌 · 360° 银河与流星
+Taken in MeteorCraft 1.3.0 for Windows.
 
-<img src="./docs/images/panorama-meteor-composite.jpg" width="100%" alt="敦煌石柱上空的银河全景与多帧流星合成，摄影 Roger_Niu" />
+### Stitch a Milky Way panorama
 
-*原始摄影素材由 Roger_Niu 提供。下图为 100% 局部对照。*
+<img src="./docs/images/app-panorama.jpg" width="100%" alt="Base step showing a stitched Milky Way panorama" />
 
-| 星点对齐与流星融合 | 石柱等前景的遮挡效果 |
+### Find meteors and radiants
+
+<img src="./docs/images/app-meteors.jpg" width="100%" alt="Meteors step with a detected trail and the radiant list" />
+
+### Preview the blend
+
+<img src="./docs/images/app-blend.jpg" width="100%" alt="Blend preview with all kept meteors over the base photo" />
+
+### Review and export
+
+<img src="./docs/images/app-export.jpg" width="100%" alt="Review and export step with output settings" />
+
+### Hα blend (from version 1.2)
+
+| Separate nebular emission from the background | Inspect the composite |
 | --- | --- |
-| ![左侧是底图，右侧是对齐后的流星](./docs/images/meteor-blend-100pct.jpg) | ![前景遮罩生效前后，流星在石柱处被遮住](./docs/images/meteor-occlusion-100pct.jpg) |
+| ![Hα frames and background separation](./docs/images/workflow-ha-emission.jpg) | ![Hα composite preview and layers](./docs/images/workflow-ha-composite.jpg) |
 
-### 猎户座与巴纳德环 · Hα 叠加
+## Run from source
 
-<img src="./docs/images/ha-nebula-blend.jpg" width="100%" alt="左侧为冬季银河底图，右侧为对齐并叠加 Hα 后的巴纳德环与猎户座" />
+The `main` branch targets Windows x64. Install 64-bit Python 3.10 and Hugin 2026 with Enblend. The source tree excludes these binaries. If MeteorCraft cannot find Hugin, set `HUGIN_BIN` to its `bin` directory or add that directory to `PATH`.
 
-| 逐张分离星云与背景 | 在同一画布检查合成 |
-| --- | --- |
-| ![Hα 原片缩略图与背景分离](./docs/images/workflow-ha-emission.jpg) | ![Hα 合成预览与参与图层数](./docs/images/workflow-ha-composite.jpg) |
-
-## 从源码运行
-
-`main` 分支面向 Windows x64。准备 64 位 Python 3.10 及 Hugin 2026（含 Enblend）。源码仓库不包含这些工具的二进制文件。若程序无法找到 Hugin，可将 `HUGIN_BIN` 指向它的 `bin` 目录，或把该目录加入 `PATH`。
-
-在仓库根目录运行以下 PowerShell 命令。首次安装依赖和准备资源需要联网，处理照片时可以离线运行。
+Run these PowerShell commands from the repository root. Initial setup downloads dependencies and resources. Photo processing works offline.
 
 ```powershell
 py -3.10-64 -m venv .venv
@@ -116,14 +131,14 @@ py -3.10-64 -m venv .venv
 .\.venv\Scripts\python.exe launch.py
 ```
 
-`--check` 检查启动环境。实际拼接还需要 Hugin 和 Enblend。详情见 [Windows EXE 构建说明](./packaging/windows/README.md) 和 [第三方来源与资源清单](./docs/development/第三方来源与资源清单.md)。
+`--check` verifies the startup environment. Stitching also requires Hugin and Enblend. See the [Windows EXE build instructions](./packaging/windows/README.md) and [third-party resource manifest](./docs/development/第三方来源与资源清单.md).
 
-## 路线图
+## Roadmap
 
-[Windows 1.2.3 更新记录](./docs/releases/v1.2.3.md) 汇总了自 1.2.1 以来的变化。想了解后续方向或提出需求，可查看 [GitHub Issues](https://github.com/MenYa-sky/MeteorCraft/issues)。反馈时请注明系统、软件版本和复现步骤，无需公开原片。
+The [Windows 1.3.0 release notes](./docs/releases/v1.3.0.md) cover all changes since 1.2.3. Follow or suggest improvements in [GitHub Issues](https://github.com/MenYa-sky/MeteorCraft/issues). Please include your OS, app version and steps to reproduce a problem. You can keep your original photos private.
 
-## 许可与致谢
+## License and credits
 
-作者：门涯（MenYa）、EnderBull、Shikhar Gupta。
+By MenYa, EnderBull and Shikhar Gupta.
 
-项目采用 [GNU GPL v3](./LICENSE)。感谢 Hugin、Enblend、Qt、PyQt、OpenCV、天空分割与星表项目的维护者，以及提供实拍素材和反馈的摄影师。详见[第三方声明](./THIRD_PARTY_NOTICES.md)。
+MeteorCraft is licensed under the [GNU GPL v3](./LICENSE). Thanks to the maintainers of Hugin, Enblend, Qt, PyQt, OpenCV, the sky segmentation model and star catalogues, and to the photographers who shared their work and feedback. See [third-party notices](./THIRD_PARTY_NOTICES.md).
