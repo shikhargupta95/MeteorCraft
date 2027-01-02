@@ -137,11 +137,13 @@ def free_space(controller):
 
 def reset_stitch(controller, rows):
     """Redevelop the base photos and forget the saved stitch; True when a fresh preview may start."""
+    count = len(developed(rows))
+    message = (tr("将从 RAW 重新显影 {count} 张底图照片，丢弃已保存的相机解、曝光解和预览，然后从头拼接。"
+                  "流星取舍和导出的文件保留。如果显影结果与原来不同，需要重新生成并采用底图，相关流星帧需要重新对齐。",
+                  count=count) if count else
+               tr("将丢弃已保存的相机解、曝光解和预览，然后从头拼接。流星取舍和导出的文件保留。"))
     answer = QtWidgets.QMessageBox.question(
-        controller.window, tr("重置拼接"),
-        tr("将从 RAW 重新显影 {count} 张底图照片，丢弃已保存的相机解、曝光解和预览，然后从头拼接。"
-           "流星取舍和导出的文件保留。如果显影结果与原来不同，需要重新生成并采用底图，相关流星帧需要重新对齐。",
-           count=len(developed(rows))),
+        controller.window, tr("重置拼接"), message,
         QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
     if answer != QtWidgets.QMessageBox.Yes or controller.busy or controller.recovery.capturing:
         return False

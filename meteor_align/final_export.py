@@ -41,6 +41,8 @@ def original_file(item):
     """The file that bounds the delivery size. A developed raw is its own original: the raw may be gone,
     and its sensor size can differ from the developed frame by orientation or border pixels."""
     path=item.get('original_path') or item['path']
+    if raw_input.is_jpeg(path):
+        return item['path']  # its TIFF has every pixel, upright
     if (Path(path).suffix.lower() in raw_input.RAW_SUFFIXES
             and (not Path(path).is_file() or raw_input.is_developed(item['path']))):
         return item['path']

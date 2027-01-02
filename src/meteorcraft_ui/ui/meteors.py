@@ -1,6 +1,7 @@
 """Meteor detection, candidate review and image inspection."""
 
 import os
+from meteor_align import raw_input, raw_workspace
 from meteor_align.i18n import tr
 from functools import partial
 from copy import deepcopy
@@ -17,6 +18,7 @@ from PyQt5.QtWidgets import (
 
 from ..application.raw_restore import releasable_rows, releasable_size
 from ..application.relative_tools import reference_for
+from .settings import _jpeg_hint
 from .working_folder import gigabytes
 from ..application.session import ProjectError
 from .manual import ManualDialog, manual_outline, scene_point, source_point
@@ -25,6 +27,7 @@ from .meteor_hover import hits, hover_targets, shown_meteors
 from .meteor_lists import MeteorLists
 from .motion import highlight, reveal
 from .panorama import CanvasZoomBar, PreviewImageView, ResetLabel
+from .preparation import PanoramaChoice
 from .theme import TOKENS
 from .widgets import CanvasEmptyState, CanvasStage, PhotoStepper, frame, label, scroll_area, set_action_height
 from .workflow_motion import EmptyPreviewExit, confirm_review
@@ -44,7 +47,7 @@ FRAME_STATES = {
 FAILURES = {"read": tr("读取失败"), "locate": tr("定位失败"), "detect": tr("检测失败")}
 PREVIEW_TERMINALS = ("failed", "stale", "blocked", "cancelled", "canceled")
 PANORAMA_LINK = tr("前往全景底图")
-PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片（TIFF 或 RAW）作为底图。")
+PANORAMA_HINT = tr("请先在全景底图页拼接底图，或导入全景或单张照片（TIFF、RAW 或 JPG）作为底图。")
 
 
 def _review_frames(value):
@@ -165,6 +168,13 @@ def _shade(widget, tone):
     widget.setProperty("tone", tone)
     widget.style().unpolish(widget)
     widget.style().polish(widget)
+
+
+class _FormatChoice(PanoramaChoice):
+    """Draws its own arrow; a choice saved at once must not change when the wheel passes over it."""
+
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 class _StatusTreeItem(QTreeWidgetItem):
@@ -844,6 +854,11 @@ class MeteorPage(QWidget):
         modes, self.view_buttons = self.view_controls()
         toolbar.addWidget(modes)
         toolbar.addStretch()
+        # Options for a generated base sit under the image: in the toolbar they squeezed the view switch in English.
+        options_widget = QWidget()
+        options = QHBoxLayout(options_widget)
+        options.setContentsMargins(0, 0, 0, 0)
+        options.addStretch()
         self.sky_mask_button = QPushButton(tr("导入天空遮罩…"))
         self.sky_mask_button.hide()
         self.sky_retry_button = QPushButton(tr("重试生成遮罩"))
@@ -851,15 +866,29 @@ class MeteorPage(QWidget):
         self.sky_whole_button = QPushButton(tr("整幅图像作为天空"))
         self.sky_import_button = QPushButton(tr("导入天空遮罩…（即将推出）"))
         self.sky_import_button.setEnabled(False)  # shortcut: toolbar import already works; wire this one when it is promoted
-        toolbar.addWidget(self.sky_mask_button)
+        options.addWidget(self.sky_mask_button)
         self.cloud_box = QCheckBox(tr("按云层减弱流星"))
         self.cloud_box.setToolTip(tr("晴朗夜空下若地平线附近的流星变淡，请取消勾选。"))
         self.cloud_box.hide()
-        toolbar.addWidget(self.cloud_box)
+        options.addWidget(self.cloud_box)
         self.import_button = _button(tr("导入流星照片"), self.import_requested.emit)
         self.compact_action = _button("", self.primary_action, role="primary")
         set_action_height(self.compact_action)
         toolbar.addWidget(self.compact_action)
+        # The same setting as in Settings, where it applies to the import next to it.
+        self.format_box = _FormatChoice()
+        self.format_box.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.format_box.setStyleSheet(f"QComboBox {{ border: 1px solid {TOKENS['text_tertiary']}; }}")
+        self.format_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.format_box.setMinimumContentsLength(11)  # the list shows "(experimental)" in full
+        self.format_box.setAccessibleName(tr("流星帧格式"))
+        self.format_box.addItem("RAW → TIFF", raw_input.TIFF16)
+        self.format_box.addItem(tr("RAW → JPEG（实验）"), raw_input.JPEG)
+        self.format_box.setToolTip(tr("导入 RAW 流星帧时生成的文件：TIFF 为 16 位；JPEG 为 8 位，约小 5 倍。已显影的文件不会改动。"))
+        self.format_box.activated.connect(lambda: self._set_format(self.format_box.currentData()))
+        toolbar.addWidget(self.format_box)
+        self.format_hint = _jpeg_hint()
+        toolbar.addWidget(self.format_hint)
         toolbar.addWidget(self.import_button)
         outer.addWidget(toolbar_widget)
         self.canvas = MeteorCanvas()
@@ -867,6 +896,7 @@ class MeteorPage(QWidget):
         notices = QWidget()
         notices_box = _layout(notices)
         self.canvas.body.insertWidget(1, notices)
+        self.canvas.body.addWidget(options_widget)
         self.sky_status = label("", "caption", wrap=True)
         notices_box.addWidget(self.sky_status)
         self.sky_status.hide()
@@ -1228,6 +1258,13 @@ class MeteorPage(QWidget):
             self.view = "source"
         self._refresh()
         self._schedule_preview()
+
+    def _set_format(self, encoding):
+        try:
+            raw_workspace.set_meteor_encoding(encoding)
+        except ValueError as error:
+            self.window().show_error(str(error))
+        self._refresh()
 
     def set_busy(self, busy, stopping=False, message="", done=0, total=0):
         was_busy = self.busy
@@ -1595,6 +1632,8 @@ class MeteorPage(QWidget):
                 control.setEnabled(enabled)
                 control.setChecked(view == self.view)
         self.import_button.setEnabled(not self.busy and not self.working and not self.manual_draft)
+        self.format_box.setEnabled(self.import_button.isEnabled())
+        self.format_box.setCurrentIndex(self.format_box.findData(raw_workspace.meteor_encoding()))
         self._refresh_actions()
         self.review_button.setEnabled(bool(self.sources) and not self.busy and not self.working)
         manual_counts = {source_id: len(self.manual_polygons(source_id)) for source_id in self.sources}
@@ -1637,6 +1676,8 @@ class MeteorPage(QWidget):
         self.compact_action.setEnabled(enabled)
         self.compact_action.setToolTip(hint)
         self.compact_action.setVisible(compact)
+        for widget in (self.format_box, self.format_hint):  # no room in a narrow window; Settings has it too
+            widget.setVisible(not compact)
         has_base = bool(self.target_name or self.valid_base)
         self.review_button.setVisible(has_base and (
             any(source.get("stitch_alignment") for source in self.sources.values())

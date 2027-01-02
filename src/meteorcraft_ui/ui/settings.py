@@ -3,11 +3,11 @@
 from PyQt5.QtCore import QSize, Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from meteor_align import raw_workspace
+from meteor_align import raw_input, raw_workspace
 from meteor_align.i18n import LANGUAGES, language, tr
 from .. import __version__
 from .materials import detail_group
@@ -207,6 +207,21 @@ class _ClickedChoice(QComboBox):
         event.ignore()
 
 
+def _jpeg_hint():
+    """The "?" beside the frame format: what choosing JPEG can cost, shown on hover."""
+    text = tr("实验功能。JPEG 只有 8 位，精度低于 16 位 TIFF。在 67 张照片的测试中，约四分之一的检测结果与 TIFF 不同：多为很暗的痕迹，但也漏掉过一条清晰可见的轨迹。大幅提亮时暗部还可能出现色阶。重要素材请用 TIFF。")
+    mark = QLabel("?")
+    mark.setObjectName("jpegHint")
+    mark.setAccessibleName(tr("JPEG 精度说明"))
+    mark.setAccessibleDescription(text)
+    mark.setToolTip(f"<p>{text}</p>")  # rich text, so the tooltip wraps
+    mark.setAlignment(Qt.AlignCenter)
+    mark.setFixedSize(18, 18)
+    mark.setStyleSheet("border: 1px solid palette(mid); border-radius: 9px;")
+    mark.setCursor(Qt.WhatsThisCursor)
+    return mark
+
+
 class RawFolderCard(QWidget):
     """The working folder and the converter are applied at once, outside the page's save button."""
 
@@ -215,7 +230,7 @@ class RawFolderCard(QWidget):
         self._busy = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        card, box = _card(tr("RAW 照片文件夹"))
+        card, box = _card(tr("RAW／JPG 照片文件夹"))
         layout.addWidget(card)
         form = _form()
         box.addLayout(form)
@@ -223,7 +238,7 @@ class RawFolderCard(QWidget):
         row.setSpacing(7)
         self.directory = QLineEdit()
         self.directory.setReadOnly(True)
-        self.directory.setAccessibleName(tr("RAW 照片文件夹"))
+        self.directory.setAccessibleName(tr("RAW／JPG 照片文件夹"))
         self.directory.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(self.directory, 1)
         self.change = _button(tr("更换文件夹…"), self._change)
@@ -253,6 +268,33 @@ class RawFolderCard(QWidget):
         self.calculate.setEnabled(False)
         self.open.setEnabled(False)
         self._converter(box)
+        self._meteor_format(box)
+
+    def _meteor_format(self, box):
+        form = _form()
+        box.addLayout(form)
+        self.encoding = _ClickedChoice()
+        self.encoding.setObjectName("settingsValue")
+        self.encoding.setAccessibleName(tr("流星帧格式"))
+        self.encoding.addItem(tr("TIFF，16 位（默认）"), raw_input.TIFF16)
+        self.encoding.addItem(tr("JPEG（实验功能，约小 5 倍，8 位）"), raw_input.JPEG)
+        self.encoding.activated.connect(lambda: self._set_encoding(self.encoding.currentData()))
+        row = QHBoxLayout()
+        row.setSpacing(7)
+        row.addWidget(self.encoding, 1)
+        row.addWidget(_jpeg_hint())
+        form.addRow(_field_label(tr("流星帧格式")), row)
+        box.addWidget(label(tr("只用于由 RAW 显影的流星帧；底图始终是 16 位 TIFF。已显影的文件不会改动。"),
+                            "caption", wrap=True))
+
+    def _set_encoding(self, encoding):
+        try:
+            raw_workspace.set_meteor_encoding(encoding)
+        except ValueError as error:
+            self.state.setText(str(error))
+            self.state.show()
+            return
+        self.refresh()
 
     def _converter(self, box):
         form = _form()
@@ -299,6 +341,7 @@ class RawFolderCard(QWidget):
         enabled = raw_workspace.adobe_enabled()
         converter = raw_workspace.adobe_converter()
         self.decoder.setCurrentIndex(self.decoder.findData(enabled))
+        self.encoding.setCurrentIndex(self.encoding.findData(raw_workspace.meteor_encoding()))
         self.converter.setText(str(converter or ""))
         self.converter.setPlaceholderText(tr("未安装") if enabled else tr("未使用"))
         self.converter.setCursorPosition(0)
@@ -333,7 +376,7 @@ class RawFolderCard(QWidget):
     def _change(self):
         current = raw_workspace.working_folder()
         chosen = QFileDialog.getExistingDirectory(
-            self, tr("选择 RAW 照片文件夹"), str(current) if current else "")
+            self, tr("选择 RAW／JPG 照片文件夹"), str(current) if current else "")
         if not chosen:
             return
         try:

@@ -1,7 +1,7 @@
 """Read-only material jobs. Session changes always happen on the GUI thread."""
 
 from meteor_align.i18n import tr
-from meteor_align import raw_frames, raw_input
+from meteor_align import raw_frames, raw_input, raw_workspace
 import os
 from pathlib import Path
 from threading import Event
@@ -26,6 +26,18 @@ class MaterialScanThread(QtCore.QThread):
         self.folder = folder  # set when the batch has camera raws
         self.skipped = tuple(skipped)
         self.space_answered = Event()
+        # Only meteor frames may be stored smaller; a base or Hα photo is always 16-bit.
+        self.encoding = raw_workspace.meteor_encoding() if purpose == "meteor" else raw_input.TIFF16
+        self.known = {os.path.normcase(row["original_path"]): row["path"]
+                      for row in (session.project or {}).get("sources", []) if row.get("original_path")} if folder else {}
+
+    def _in_project(self, raw):
+        """The TIFF the project already has for `raw`, if it will do: re-importing must not develop another."""
+        path = self.known.get(os.path.normcase(raw))
+        if (path and raw_input.made_from(path, raw)
+                and (self.purpose == "meteor" or not raw_input.is_jpeg_frame(path))):
+            return path
+        return None
 
     def run(self):
         try:
@@ -51,10 +63,14 @@ class MaterialScanThread(QtCore.QThread):
 
     def _develop(self):
         """Develop the raws: (paths to scan, {developed TIFF: raw}, issues)."""
-        batch = [str(Path(path).resolve()) if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES else path
+        batch = [str(Path(path).resolve()) if raw_input.needs_tiff(path) else path
                  for path in self.paths]
-        raws = [path for path in batch if Path(path).suffix.lower() in raw_input.RAW_SUFFIXES]
+        raws = [path for path in batch if raw_input.needs_tiff(path)]
         usable, failed, developed = [], [], {}
+        for raw in raws:
+            if path := self._in_project(raw):
+                developed[os.path.normcase(raw)] = path
+        raws = [raw for raw in raws if os.path.normcase(raw) not in developed]
         for index, raw in enumerate(raws, 1):
             if self.cancelled.is_set():
                 break
@@ -62,7 +78,7 @@ class MaterialScanThread(QtCore.QThread):
                 usable.append((raw, raw_input.raw_info(raw)))
             except (OSError, ValueError) as error:
                 usable.append((raw, error))  # only matters if it still has to be developed
-            self.progress.emit(index, len(raws), tr("正在读取 RAW 原片"))
+            self.progress.emit(index, len(raws), tr("正在读取原照片"))
         while not self.cancelled.is_set():
             folder = self.folder
             pending = []
@@ -70,7 +86,7 @@ class MaterialScanThread(QtCore.QThread):
                 if self.cancelled.is_set():
                     return (), {}, failed
                 try:
-                    if not raw_input.is_current(raw, folder):
+                    if not raw_input.is_current(raw, folder, encoding=self.encoding):
                         if isinstance(info, Exception):
                             raise info
                         pending.append(info)
@@ -80,21 +96,22 @@ class MaterialScanThread(QtCore.QThread):
             if not pending:
                 break
             self.space_answered.clear()
-            self.space_requested.emit(len(pending), sum(map(raw_input.estimated_bytes, pending)))
+            self.space_requested.emit(
+                len(pending), sum(raw_input.estimated_bytes(info, self.encoding) for info in pending))
             while not self.space_answered.wait(.1) and not self.cancelled.is_set():
                 pass
             if self.folder == folder:  # else it was changed in the dialog: what is developed there differs
                 break
         if usable and not self.cancelled.is_set():
             for row in raw_input.develop([raw for raw, _ in usable], self.folder,
-                                         self.progress.emit, self.cancelled.is_set):
+                                         self.progress.emit, self.cancelled.is_set, encoding=self.encoding):
                 if "error" in row:
                     failed.append({"path": row["raw"], "reason": row["error"]})
                 else:
                     developed[os.path.normcase(row["raw"])] = str(Path(row["path"]).resolve())
         paths, origins = [], {}
         for path in batch:
-            if Path(path).suffix.lower() not in raw_input.RAW_SUFFIXES:
+            if not raw_input.needs_tiff(path):
                 paths.append(path)
             elif tiff := developed.get(os.path.normcase(path)):
                 paths.append(tiff)

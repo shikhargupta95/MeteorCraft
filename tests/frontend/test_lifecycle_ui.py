@@ -84,7 +84,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(page.image.isVisible())
         self.assertFalse(page.skip_button.isVisible())
         self.assertFalse(page.adopt_button.isVisible())
-        hint = "请先在全景底图页拼接底图，或导入全景或单张照片（TIFF 或 RAW）作为底图。"
+        hint = "请先在全景底图页拼接底图，或导入全景或单张照片（TIFF、RAW 或 JPG）作为底图。"
         for caption, role in ((page.canvas_hint, "muted"), (page.panorama_hint, "caption")):
             self.assertTrue(caption.isVisible())
             self.assertEqual(caption.text(), hint)

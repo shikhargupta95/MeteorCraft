@@ -223,6 +223,22 @@ class WorkingFolderTests(unittest.TestCase):
         self.assertEqual((card.converter.text(), card.converter.placeholderText()), ("", "未使用"))
         page.deleteLater()
 
+    def test_settings_card_chooses_the_meteor_frame_format(self):
+        page = SettingsPage()
+        card = page.raw_folder
+        card.refresh()
+        self.assertEqual(card.encoding.currentData(), "tiff16")
+        card.encoding.setCurrentIndex(1)
+        card.encoding.activated.emit(1)
+        self.assertEqual(raw_workspace.meteor_encoding(), "jpeg")
+        card.refresh()
+        self.assertEqual(card.encoding.currentData(), "jpeg")
+        with patch.object(raw_workspace, "_write", side_effect=OSError("full")):
+            card.encoding.setCurrentIndex(0)
+            card.encoding.activated.emit(0)
+        self.assertIn("full", card.state.text())
+        page.deleteLater()
+
     def test_scrolling_over_the_converter_choice_changes_nothing(self):
         page = SettingsPage()
         card = page.raw_folder

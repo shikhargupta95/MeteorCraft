@@ -253,6 +253,12 @@ def freeze(destination, rc=None, beta=None):
                     "assert codecs.cms_profile('srgb')\n"
                     "assert codecs.lzw_decode(codecs.lzw_encode(b'MeteorCraft')) == b'MeteorCraft'"],
                    cwd=app, check=True)
+    # The app runs with bytecode writing off, so without these every start compiles every module again.
+    subprocess.run([str(runtime / "python.exe"), "-I", "-B", "-c",
+                    "import compileall, os, py_compile, sys\n"
+                    "mode = py_compile.PycInvalidationMode.UNCHECKED_HASH\n"
+                    "sys.exit(not compileall.compile_dir(os.getcwd(), quiet=1, stripdir=os.getcwd(), invalidation_mode=mode))"],
+                   cwd=app, check=True)
     manifest = {"version": VERSION, **prerelease, "base_commit": subprocess.check_output(["git","rev-parse","HEAD"], cwd=REPO,text=True).strip(),
                 "wheels": {name: dist.version for name,dist in sorted(deps.items())}, "hugin_msi_sha256": HUGIN_SHA,
                 "files": {p.relative_to(destination).as_posix(): digest(p) for p in sorted(destination.rglob("*")) if p.is_file()}}

@@ -1,4 +1,4 @@
-"""Develop camera raw files into the TIFF photos the rest of the app reads.
+"""Develop camera raw files (and unpack JPG photos) into the TIFF photos the rest of the app reads.
 
 LibRaw develops everything, in worker processes. A file it cannot decode (Nikon High Efficiency NEF) is first
 converted to a temporary lossless DNG by Adobe DNG Converter, when the user has one.
@@ -25,6 +25,13 @@ SOFTWARE_PREFIX = "MeteorCraft raw develop"
 # Raise the number when the pixels of a developed TIFF would change.
 SOFTWARE = SOFTWARE_PREFIX + " 1"
 SHADOW_SOFTWARE = SOFTWARE_PREFIX + " 2"  # with the shadow correction
+JPEG_SUFFIXES = frozenset((".jpg", ".jpeg"))
+# Not SOFTWARE_PREFIX: a camera may have corrected the lens, and a JPG's TIFF is never emptied or rebuilt.
+JPEG_SOFTWARE = "MeteorCraft JPEG import 1"
+# TIFF16 is the only encoding a base photo may have. JPEG, inside a .tif, is for meteor frames alone.
+TIFF16, JPEG = "tiff16", "jpeg"
+_SUFFIX = {TIFF16: ".tif", JPEG: "-jpeg.tif"}
+_JPEG_QUALITY = 95
 _BYTES_PER_PIXEL = 42  # measured peak of one worker: 27 per pixel with the shadow correction, plus room
 _CONVERSIONS = 4       # parallel Adobe conversions; 1 in 80 then ends without a DNG, so each gets a second try
 _CONVERT_SECONDS = 300
@@ -38,6 +45,53 @@ _threads = 1
 def is_raw(path):
     """By file name only."""
     return Path(path).suffix.lower() in RAW_SUFFIXES
+
+
+def is_jpeg(path):
+    return Path(path).suffix.lower() in JPEG_SUFFIXES
+
+
+def needs_tiff(path):
+    """True for a photo the app reads only through a TIFF made by develop()."""
+    return is_raw(path) or is_jpeg(path)
+
+
+def _open_jpeg(path):
+    from PIL import Image
+
+    try:
+        image = Image.open(path)
+    except Image.DecompressionBombError as error:
+        raise ValueError(tr("此 JPG 的像素过多，无法导入。请改用 TIFF。")) from error
+    except (OSError, SyntaxError) as error:
+        raise ValueError(tr("无法读取此 JPG：文件已损坏或不完整。")) from error
+    if image.format not in ("JPEG", "MPO") or image.mode not in ("RGB", "L"):  # MPO: a camera JPG with a preview
+        image.close()
+        raise ValueError(tr("不支持此 JPG：需要 RGB 或灰度 JPEG。"))
+    return image
+
+
+def _decode_jpeg(path):
+    """Upright 8-bit RGB pixels, colour profile, IFD0, Exif IFD, and whether width and height swapped."""
+    import numpy as np
+    from PIL import ImageOps
+
+    with _open_jpeg(path) as image:
+        try:
+            rotated = image.getexif().get(274) in (5, 6, 7, 8)
+            pixels = np.array(ImageOps.exif_transpose(image).convert("RGB"))
+        except (OSError, SyntaxError) as error:
+            raise ValueError(tr("无法读取此 JPG：文件已损坏或不完整。")) from error
+        profile = image.info.get("icc_profile") if image.mode == "RGB" else None  # a grey profile cannot tag RGB
+        blob = image.info.get("exif", b"")[6:]  # after "Exif\0\0": a TIFF structure, like a raw's
+    top, exif = {}, {}
+    try:
+        top = _ifd(io.BytesIO(blob))
+        if 34665 in top:
+            exif = _ifd(io.BytesIO(blob), top[34665], 34665)
+    except (OSError, KeyError, TypeError, ValueError, SyntaxError, struct.error):
+        pass  # EXIF is extra
+    return pixels, profile or _srgb_profile(), top, exif, rotated
 
 
 def _converter():
@@ -177,6 +231,12 @@ def raw_info(path):
     A file that needs Adobe DNG Converter also has dng_bytes, the room its temporary DNG takes.
     Raises ValueError with a translated reason when the file cannot be developed.
     """
+    if is_jpeg(path):
+        with _open_jpeg(path) as image:
+            width, height = image.size
+            if image.getexif().get(274) in (5, 6, 7, 8):
+                width, height = height, width
+        return dict(width=width, height=height, bit_depth=8)
     import rawpy
 
     high_efficiency = Path(path).suffix.lower() == ".nef" and _high_efficiency(path)
@@ -198,18 +258,22 @@ def raw_info(path):
     return info
 
 
-def estimated_bytes(info):
+def estimated_bytes(info, encoding=TIFF16):
     """Upper bound of the developed TIFF's size on disk, with its temporary DNG when one is needed."""
-    pixels = info["width"] * info["height"] * 6
+    # A camera JPG is already 8-bit: storing it as JPEG again would only lose more.
+    jpeg = encoding == JPEG and info.get("bit_depth", 16) > 8
+    pixels = info["width"] * info["height"] * 3 * (1 if jpeg else info.get("bit_depth", 16) // 8)
     return pixels + pixels // 1000 + (1 << 20) + info.get("dng_bytes", 0)  # deflate can grow noise slightly
 
 
-def developed_path(raw, folder, shadows=None):
+def developed_path(raw, folder, shadows=None, encoding=TIFF16):
     """Where `raw` is developed to: stable, and distinct for equal names from different folders."""
     raw = Path(raw).resolve()
     digest = hashlib.sha1(os.path.normcase(str(raw)).encode("utf-8", "surrogatepass")).hexdigest()[:8]
-    suffix = "-shadow" if _shadows(shadows) else ""  # its own file: projects using the other keep theirs
-    return Path(folder) / f"{raw.stem}-{digest}{suffix}.tif"
+    if is_jpeg(raw):  # an imported JPG has one form only
+        return Path(folder) / f"{raw.stem}-{digest}.tif"
+    shadow = "-shadow" if _shadows(shadows) else ""  # its own file: projects using the other keep theirs
+    return Path(folder) / f"{raw.stem}-{digest}{shadow}{_SUFFIX[encoding]}"
 
 
 def _shadows(choice):
@@ -237,22 +301,82 @@ def is_developed(path):
     return _tag(path, 305).startswith(SOFTWARE_PREFIX)
 
 
-def is_current(raw, folder, shadows=None):
-    """True when developed_path holds pixels made from this exact raw file by the current recipe.
+def is_converted(path):
+    """True for any TIFF written by develop(), from a raw or a JPG."""
+    return is_developed(path) or _tag(path, 305) == JPEG_SOFTWARE
 
-    How it was decoded does not count: a TIFF stays current when Adobe DNG Converter is added or removed.
+
+def _record(path):
+    try:
+        record = json.loads(_tag(path, 270))
+    except ValueError:
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def is_jpeg_frame(path):
+    """True for a developed meteor frame stored as JPEG; it must never be a base or Hα photo."""
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(path) as image:
+            page = image.pages[0]
+            return page.compression == 7 and str(page.tags.valueof(305, "")).startswith(SOFTWARE_PREFIX)
+    except (OSError, ValueError, IndexError, struct.error, tifffile.TiffFileError):
+        return False
+
+
+def raw_identity(path):
+    """What two developed TIFFs of one raw share, in either encoding; None for any other file.
+
+    Fixed-size raws can share a size and a coarse file time, so the capture time counts too.
     """
+    import tifffile
+
+    if not is_developed(path):
+        return None
+    record = _record(path)
+    try:
+        with tifffile.TiffFile(path) as image:
+            exif = image.pages[0].tags.valueof("ExifTag") or {}
+        return (record["raw_size"], record["raw_mtime_ns"], exif.get("DateTimeOriginal"),
+                exif.get("SubsecTimeOriginal"))
+    except (OSError, KeyError, ValueError, struct.error, tifffile.TiffFileError):
+        return None
+
+
+def made_from(target, raw, shadows=None):
+    """True when the TIFF at `target` holds this exact raw file, developed by the current recipe."""
     from . import raw_frames
 
-    shadows = _shadows(shadows)
-    target = developed_path(raw, folder, shadows)
-    if _tag(target, 305) != (SHADOW_SOFTWARE if shadows else SOFTWARE) or raw_frames.is_hollow(target):
+    expected = JPEG_SOFTWARE if is_jpeg(raw) else SHADOW_SOFTWARE if _shadows(shadows) else SOFTWARE
+    if _tag(target, 305) != expected or raw_frames.is_hollow(target):
         return False
+    record = _record(target)
     try:
-        record, stat = json.loads(_tag(target, 270)), os.stat(raw)
-        return record["raw_size"] == stat.st_size and record["raw_mtime_ns"] == stat.st_mtime_ns
-    except (OSError, ValueError, KeyError, TypeError):
+        stat = os.stat(raw)
+    except OSError:
         return False
+    return record.get("raw_size") == stat.st_size and record.get("raw_mtime_ns") == stat.st_mtime_ns
+
+
+def current_path(raw, folder, encoding=TIFF16, shadows=None):
+    """The developed TIFF that answers a request for `encoding`, or None when `raw` must be developed.
+
+    It must come from this exact raw file and the current recipe. A request for JPEG may be answered by a
+    TIFF16, never the other way round. How it was decoded does not count: a TIFF stays current when Adobe
+    DNG Converter is added or removed.
+    """
+    for kind in dict.fromkeys((encoding, TIFF16)):
+        target = developed_path(raw, folder, shadows, kind)
+        if made_from(target, raw, shadows):
+            return target
+    return None
+
+
+def is_current(raw, folder, shadows=None, encoding=TIFF16):
+    """True when current_path has an answer; that need not be developed_path of the same encoding."""
+    return current_path(raw, folder, encoding, shadows) is not None
 
 
 def _srgb_profile():
@@ -445,7 +569,31 @@ def _decode_converted(converter, raw, scratch, shadows):
             raise ValueError(tr("Adobe DNG Converter 无法转换此文件。")) from error
 
 
-def _write(raw, target, part, converter, scratch, shadows):
+def _write_jpeg(photo, target, part):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from .working_image import _write_srgb_tiff
+
+    before = os.stat(photo)
+    pixels, profile, top, exif, rotated = _decode_jpeg(photo)
+    height, width = pixels.shape[:2]
+    names = [(code, "s", 0, _text(top.get(code)).encode("utf-8"), False) for code in (271, 272)]
+    record = dict(raw_size=before.st_size, raw_mtime_ns=before.st_mtime_ns, engine="jpeg")
+    nothing = SimpleNamespace(model="", focal_length=0, timestamp=datetime(1970, 1, 1))  # LibRaw's fallbacks
+    with open(part, "w+b") as stream:
+        _write_srgb_tiff(stream, pixels, profile, [row for row in names if row[3]],
+                         _exif((top, exif, {}), nothing, nothing, (width, height), rotated), record,
+                         software=JPEG_SOFTWARE, compression="zlib", compressionargs=dict(level=1), predictor=True,
+                         rowsperstrip=64, maxworkers=_threads)
+    after = os.stat(photo)
+    if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+        raise ValueError(tr("读取期间源文件变化"))
+    os.replace(part, target)
+
+
+def _write(raw, target, part, converter, scratch, shadows, encoding):
+    if is_jpeg(raw):
+        return _write_jpeg(raw, target, part)
     import rawpy
     from . import raw_frames
     from .working_image import _write_srgb_tiff
@@ -462,6 +610,13 @@ def _write(raw, target, part, converter, scratch, shadows):
             pixels, lens, other, rotated = _decode_converted(converter, raw, scratch, shadows)
         except ValueError:  # parallel conversions occasionally end without a DNG and exit code 0
             pixels, lens, other, rotated = _decode_converted(converter, raw, scratch, shadows)
+    if encoding == JPEG:
+        import cv2
+
+        pixels = cv2.convertScaleAbs(pixels, alpha=1 / 257)  # rounds, as (v + 128) // 257; no temporaries
+        options = dict(compression="jpeg", compressionargs=dict(level=_JPEG_QUALITY, outcolorspace="rgb"))
+    else:
+        options = dict(compression="zlib", compressionargs=dict(level=1), predictor=True)
     source = _metadata(raw)
     height, width = pixels.shape[:2]
     names = [(code, "s", 0, _text(source[0].get(code)).encode("utf-8"), False) for code in (271, 272)]
@@ -471,8 +626,7 @@ def _write(raw, target, part, converter, scratch, shadows):
         _write_srgb_tiff(stream, pixels, _srgb_profile(), [row for row in names if row[3]],
                          _exif(source, lens, other, (width, height), rotated), record,
                          software=SHADOW_SOFTWARE if shadows else SOFTWARE,
-                         compression="zlib", compressionargs=dict(level=1), predictor=True, rowsperstrip=64,
-                         maxworkers=_threads)
+                         rowsperstrip=64, maxworkers=_threads, **options)
     after = os.stat(raw)
     if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
         raise ValueError(tr("读取期间源文件变化"))
@@ -480,12 +634,12 @@ def _write(raw, target, part, converter, scratch, shadows):
     os.replace(part, target)
 
 
-def _job(raw, target, part, converter, scratch, shadows=False):
+def _job(raw, target, part, converter, scratch, shadows=False, encoding=TIFF16):
     """In a worker: None when the TIFF is published, else the reason as text (a raise would end the batch)."""
     import rawpy
 
     try:
-        _write(raw, target, part, converter, scratch, shadows)
+        _write(raw, target, part, converter, scratch, shadows, encoding)
         return None
     except rawpy.LibRawError:
         return _no_converter(Path(raw).suffix.lower() == ".nef" and _high_efficiency(raw))
@@ -512,11 +666,12 @@ def _init(parent, threads):
     threading.Thread(target=_watch, args=(parent,), daemon=True).start()
 
 
-def develop(raws, folder, progress=None, cancelled=None, shadows=None):
+def develop(raws, folder, progress=None, cancelled=None, shadows=None, encoding=TIFF16):
     """Develop outside this process, reusing current results. progress(done, total, message).
 
     Returns [dict(raw=str, path=str) or dict(raw=str, error=str)] in input order; unfinished rows are left out
-    after cancellation. Each TIFF appears complete or not at all.
+    after cancellation. Each TIFF appears complete or not at all. Ask for JPEG only for meteor frames; the
+    returned path may still be a current TIFF16 (see current_path).
     """
     from . import worker_pool
     from .performance import workers
@@ -529,8 +684,9 @@ def develop(raws, folder, progress=None, cancelled=None, shadows=None):
     for raw in raws:
         if cancelled and cancelled():
             break
-        target = targets[raw] = str(developed_path(raw, folder, shadows))
-        if target in pending or is_current(raw, folder, shadows):
+        have = current_path(raw, folder, encoding, shadows)
+        target = targets[raw] = str(have or developed_path(raw, folder, shadows, encoding))
+        if have or target in pending:
             continue
         try:
             info = raw_info(raw)
@@ -546,7 +702,7 @@ def develop(raws, folder, progress=None, cancelled=None, shadows=None):
     def report(count=0):
         if progress:
             done = min(len(raws), settled + len(outcomes) + count)
-            progress(done, len(raws), tr("正在显影 RAW 照片 {v0}/{v1}", v0=done, v1=len(raws)))
+            progress(done, len(raws), tr("正在转换照片 {v0}/{v1}", v0=done, v1=len(raws)))
 
     def check():
         if cancelled and cancelled():
@@ -564,7 +720,7 @@ def develop(raws, folder, progress=None, cancelled=None, shadows=None):
         parts = {target: f"{target}.{os.getpid()}.part" for target in pending}
 
         def run(keys, count):
-            jobs = [(key, _job, (pending[key], key, parts[key], converter, scratch, shadows)) for key in keys]
+            jobs = [(key, _job, (pending[key], key, parts[key], converter, scratch, shadows, encoding)) for key in keys]
             return worker_pool.run(jobs, count, _init, (os.getpid(), threads), check, report,
                                    suspect=lambda value: value is not None)
 
@@ -577,7 +733,7 @@ def develop(raws, folder, progress=None, cancelled=None, shadows=None):
                 logging.getLogger(__name__).warning("raw development pool failed: %s", error)
                 for target, raw in pending.items():
                     check()
-                    if is_current(raw, folder):
+                    if made_from(target, raw, shadows):
                         continue
                     try:
                         outcomes.update(run([target], 1))
@@ -598,6 +754,6 @@ def develop(raws, folder, progress=None, cancelled=None, shadows=None):
         error = failed.get(raw) or outcomes.get(target)
         if error:
             rows.append(dict(raw=raw, error=error))
-        elif target and (target in outcomes or is_current(raw, folder)):
+        elif target and (target in outcomes or made_from(target, raw, shadows)):
             rows.append(dict(raw=raw, path=target))
     return rows

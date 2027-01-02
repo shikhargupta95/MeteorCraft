@@ -70,7 +70,7 @@ def _dialog_layout(dialog, title):
 
 def _path_field(path=""):
     field = QLineEdit(str(path))
-    field.setAccessibleName(tr("RAW 照片文件夹"))
+    field.setAccessibleName(tr("RAW／JPG 照片文件夹"))
     field.setCursorPosition(0)
     return field
 
@@ -85,9 +85,9 @@ class _Dialog(QDialog):
 class WorkingFolderDialog(_Dialog):
     def __init__(self, parent=None, later=True):
         super().__init__(parent)
-        layout = _dialog_layout(self, tr("选择 RAW 照片文件夹"))
+        layout = _dialog_layout(self, tr("选择 RAW／JPG 照片文件夹"))
         for text in (
-            tr("RAW 照片会先转换为体积较大的 TIFF 文件，并保存在这个文件夹中。原始 RAW 文件不会被修改。"),
+            tr("RAW 和 JPG 照片会先转换为体积较大的 TIFF 文件，并保存在这个文件夹中。原始文件不会被修改。"),
             tr("一张 2400 万像素的照片约占 100–150 MB，800 张约需 100 GB。请选择空间充足的磁盘。"),
         ):
             layout.addWidget(label(text, wrap=True))
@@ -133,7 +133,7 @@ class WorkingFolderDialog(_Dialog):
 
     def _browse(self):
         path = Path(self.field.text().strip() or Path.home())
-        chosen = QFileDialog.getExistingDirectory(self, tr("选择 RAW 照片文件夹"), _existing(path))
+        chosen = QFileDialog.getExistingDirectory(self, tr("选择 RAW／JPG 照片文件夹"), _existing(path))
         if chosen:
             self.field.setText(str(Path(chosen)))
 
@@ -174,7 +174,7 @@ class ConfirmSpaceDialog(_Dialog):
     def __init__(self, count, required, folder, parent=None):
         super().__init__(parent)
         self.required, self.folder = required, folder
-        layout = _dialog_layout(self, tr("转换 RAW 照片"))
+        layout = _dialog_layout(self, tr("转换照片"))
         self.summary = label(wrap=True)
         layout.addWidget(self.summary)
         self.field = _path_field()

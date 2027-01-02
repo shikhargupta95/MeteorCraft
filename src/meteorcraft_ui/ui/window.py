@@ -467,7 +467,7 @@ class MainWindow(QMainWindow):
         files = _collect_dropped_tiffs(paths)
         if not files:
             event.ignore()
-            self.show_error(tr("仅支持导入 TIFF 或 RAW 照片。"))
+            self.show_error(tr("仅支持导入 TIFF、RAW 或 JPG 照片。"))
             return
 
         event.setDropAction(Qt.CopyAction)

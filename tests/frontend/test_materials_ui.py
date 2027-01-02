@@ -234,7 +234,7 @@ class MaterialsUiTests(unittest.TestCase):
 
     def test_unsupported_drop_shows_non_modal_notice(self):
         folder = self.drop_folder()
-        paths = [folder / "photo.jpg", folder / "notes.txt"]
+        paths = [folder / "photo.png", folder / "notes.txt"]
         for path in paths:
             path.touch()
         imports = QSignalSpy(self.window.import_material_files_requested)
@@ -246,7 +246,7 @@ class MaterialsUiTests(unittest.TestCase):
             self.assertFalse(self.window._drop_overlay.isVisible())
             self.assertIsNone(self.app.activeModalWidget())
             self.assertTrue(self.window._banner.isVisible())
-            self.assertEqual(self.window._banner_text.text(), "仅支持导入 TIFF 或 RAW 照片。")
+            self.assertEqual(self.window._banner_text.text(), "仅支持导入 TIFF、RAW 或 JPG 照片。")
         self.assertEqual(list(imports), [])
         self.assertEqual(self.model.rowCount(), 0)
 

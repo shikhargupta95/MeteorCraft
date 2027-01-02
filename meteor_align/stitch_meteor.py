@@ -17,6 +17,7 @@ from .external_placer import shift as local_shift
 from .desktop_stitch import _Native, _composition_parts, _field_radius, _panorama_fields, _validate_alignment
 from .hugin_geometry import tool
 from .project import signature
+from .raw_input import raw_identity
 from .reuse_cache import fingerprint
 from .stitch_stars import camera_rays, check, engine, monotone, peaks, rotation, solve_photo
 
@@ -90,12 +91,15 @@ def all_stitch_candidates_rejected(row):
 def is_base_frame(source, record):
     """Whether a source photo is the adopted base image itself, so its trails are already in the base."""
     base = record.get("image")
+    # A JPEG meteor frame and the TIFF16 base developed from one raw differ byte for byte.
+    identity = base and raw_identity(base)
     for path in {source.get("path"), source.get("original_path")}:
         if not path or not base:
             continue
         try:
             # filecmp also catches a copy of the frame; it stops at the first differing block.
-            if os.path.samefile(path, base) or filecmp.cmp(path, base, shallow=False):
+            if (os.path.samefile(path, base) or filecmp.cmp(path, base, shallow=False)
+                    or identity and raw_identity(path) == identity):
                 return True
         except OSError:
             pass
