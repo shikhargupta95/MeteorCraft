@@ -22,7 +22,7 @@ from .ui.appearance import saved_theme
 from .ui.last_folder import PROJECT, SOURCE, remember, start_folder
 from .ui.frames_prompt import MeteorFramesDialog
 from . import raw_restore
-from .ui import working_folder
+from .ui import network_paths, working_folder
 from .ui.materials import photo_filters, prefer_tiff
 from .ui.window import MainWindow, _collect_dropped_tiffs
 from .ui.working_folder import offer_working_folder
@@ -781,7 +781,7 @@ class ProjectController(QtCore.QObject):
             self.open_project(path)
 
     def open_project(self, path: str | Path) -> bool:
-        if not self._may_leave():
+        if not self._may_leave() or not network_paths.may_open(self.window, path):
             return False
         token = self._take_recovery_retirement()
         previous = self.session.material_token

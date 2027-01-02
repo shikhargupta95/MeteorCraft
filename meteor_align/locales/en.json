@@ -2975,5 +2975,7 @@
  "正式导出过程中输入已变化，未发布成品。": "The inputs changed during the export, so nothing was published.",
  "正式导出请求超出当前任务目录。": "The export request is outside the current task folder.",
  "正式导出请求在任务启动前已变化。": "The export request changed before the task started.",
- "正式导出目录与工程不一致。": "The export folder does not belong to this project."
+ "正式导出目录与工程不一致。": "The export folder does not belong to this project.",
+ "连接网络位置": "Connect to network location",
+ "此工程引用了其他网络电脑上的文件：\n\n{hosts}\n\n打开工程会连接这些电脑，并可能向其发送你的 Windows 登录凭据。仅在认识并信任它们时继续。要打开吗？": "This project refers to files on other network computers:\n\n{hosts}\n\nOpening it connects to them, and Windows may send them your sign-in details. Continue only if you know and trust them. Open it?"
 }
