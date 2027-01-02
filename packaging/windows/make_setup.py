@@ -54,6 +54,8 @@ def build(freeze, output, msi=None):
             'internal static class SetupProduct {\n'
             f'    internal const string Code = "{properties["ProductCode"]}";\n'
             f'    internal const string Family = "{properties["UpgradeCode"]}";\n'
+            # Set only for a beta or rc: the MSI cannot tell it from the final of the same number, which it would replace.
+            f'    internal const string FinalCode = "{guid(version) if label != version else ""}";\n'
             f'    internal const string RootComponent = "{guid(".")}";\n'
             '}\n',
             encoding="ascii",
